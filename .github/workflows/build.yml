@@ -88,9 +88,16 @@ jobs:
             platform: windows
             args: ""
             bundle: target/release/bundle
-    runs-on: ${{ matrix.os }}
+    # Fork: macOS builds on Lars's own Mac (a self-hosted runner; GitHub's macOS machines queued
+    # for a day and were cancelled), except for pull requests: a pull request's code never runs
+    # there. The runner is GitHub's actions-runner in ~/actions-runner, registered to this fork.
+    runs-on: ${{ matrix.platform == 'macos' && github.event_name != 'pull_request' && fromJSON('["self-hosted", "macOS", "ARM64"]') || matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # On the own Mac, keep target/ and node_modules between builds (tracked files are
+          # still reset): incremental builds.
+          clean: ${{ runner.environment != 'self-hosted' }}
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -105,6 +112,8 @@ jobs:
           targets: ${{ startsWith(matrix.os, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        # The own Mac keeps its target/: nothing to save or restore.
+        if: runner.environment != 'self-hosted'
 
       - name: Linux dependencies
         if: startsWith(matrix.os, 'ubuntu')
@@ -190,9 +199,13 @@ jobs:
           fi
           key="$RUNNER_TEMP/AuthKey.p8"
           printf '%s\n' "$API_PRIVATE_KEY" > "$key"
+          # On the own Mac the certificate is already in the login keychain: sign with it there,
+          # rather than have Tauri add a temporary keychain to the user's keychain list.
+          if [ "$RUNNER_ENVIRONMENT" != "self-hosted" ]; then
+            echo "APPLE_CERTIFICATE=$CERTIFICATE" >> "$GITHUB_ENV"
+            echo "APPLE_CERTIFICATE_PASSWORD=$CERTIFICATE_PASSWORD" >> "$GITHUB_ENV"
+          fi
           {
-            echo "APPLE_CERTIFICATE=$CERTIFICATE"
-            echo "APPLE_CERTIFICATE_PASSWORD=$CERTIFICATE_PASSWORD"
             echo "APPLE_SIGNING_IDENTITY=$SIGNING_IDENTITY"
             echo "APPLE_API_ISSUER=$API_ISSUER"
             echo "APPLE_API_KEY=$API_KEY"
