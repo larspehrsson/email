@@ -340,3 +340,15 @@ jobs:
           gh release view latest --json assets | node .github/release-notes.js "$APP_VERSION" "$GITHUB_SHA" "$REPO" "$MAC_SIGNED" "$GITHUB_REF_NAME" "$RUNNER_TEMP/changes.tsv" "${PREV_VERSION:-}" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
           gh release edit latest --notes-file "$RUNNER_TEMP/notes.md"
+
+      # Fork: GitHub dates a release by when it was first published, which editing it doesn't
+      # change, so the repository page called every build as old as the first. A draft published
+      # again is dated now. (For a second its files are a draft's: an update check then fails and
+      # comes again later.) Cosmetic, last: a failure leaves it as it was.
+      - name: Date the release now
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit latest --draft=true >/dev/null
+          gh release edit latest --draft=false --latest
