@@ -256,8 +256,10 @@ jobs:
                  "$BUNDLE"/*/*.sig "$BUNDLE"/macos/*.app.tar.gz)
           if [ ${#files[@]} -eq 0 ]; then echo "nothing to publish"; exit 0; fi
           # The first build creates the release (the platforms may try at once: one wins).
+          # Fork: a full release marked Latest, not a pre-release, so GitHub's repository page
+          # links its version straight to the downloads (it leaves pre-releases out of "Latest").
           gh release view latest >/dev/null 2>&1 \
-            || gh release create latest --prerelease --target "$GITHUB_SHA" --title "Latest build" \
+            || gh release create latest --latest --target "$GITHUB_SHA" --title "Latest build" \
                  --notes "The newest build of release/current. Unsigned on Linux and Windows; on macOS signed and notarized when built with the Apple secrets, otherwise signed ad-hoc." \
             || gh release view latest >/dev/null
           for a in $(gh release view latest --json assets --jq '.assets[].name'); do
@@ -300,7 +302,7 @@ jobs:
           git push --force origin "$GITHUB_SHA:refs/tags/latest"
           # The date in the title: GitHub shows when the release was first published, which
           # editing it doesn't change.
-          gh release edit latest --prerelease --title "Latest build ($v, $(LC_ALL=C date -u '+%b %-d, %Y'))" \
+          gh release edit latest --prerelease=false --latest --title "Latest build ($v, $(LC_ALL=C date -u '+%b %-d, %Y'))" \
             --notes "Version $v, built from ${GITHUB_SHA:0:7}. Unsigned on Linux and Windows; on macOS signed and notarized when built with the Apple secrets, otherwise signed ad-hoc."
           echo "APP_VERSION=$v" >> "$GITHUB_ENV"
 
