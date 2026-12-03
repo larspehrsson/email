@@ -7,7 +7,8 @@
 #   scripts/build-mac.sh [--no-notarize] [--install] [--open]
 #
 #   --no-notarize   sign only (enough for this Mac)
-#   --install       put it in ~/Applications (quitting the copy that's running)
+#   --install       put it in /Applications (quitting the copy that's running); another place
+#                   with INSTALL_DIR=…
 #   --open          open it afterwards
 #
 # Settings, from the environment or from scripts/mac-signing.env (not committed):
@@ -123,19 +124,21 @@ ok "$ZIP"
 
 # ---- install
 if [[ "$INSTALL" == 1 ]]; then
-  if pgrep -qf "$HOME/Applications/Email.app/Contents/MacOS/"; then
+  # Fork: /Applications (beside the copies from GitHub), not ~/Applications.
+  DEST="${INSTALL_DIR:-/Applications}"
+  if pgrep -qf "$DEST/Email.app/Contents/MacOS/"; then
     info "Quitting the Email that's running"
     osascript -e 'quit app "Email"' >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
-      pgrep -qf "$HOME/Applications/Email.app/Contents/MacOS/" || break
+      pgrep -qf "$DEST/Email.app/Contents/MacOS/" || break
       sleep 0.5
     done
   fi
-  mkdir -p "$HOME/Applications"
-  rm -rf "$HOME/Applications/Email.app"
-  ditto "$APP" "$HOME/Applications/Email.app"
-  ok "Installed in ~/Applications"
-  APP="$HOME/Applications/Email.app"
+  mkdir -p "$DEST"
+  rm -rf "$DEST/Email.app"
+  ditto "$APP" "$DEST/Email.app"
+  ok "Installed in $DEST"
+  APP="$DEST/Email.app"
 fi
 [[ "$OPEN" == 1 ]] && open "$APP"
 exit 0
