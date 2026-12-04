@@ -3080,6 +3080,45 @@ describe('read state', () => {
   });
 });
 
+describe("the webview's own menu", () => {
+  // A right-click's event, as the webview gets it: true when its own menu would show.
+  const nativeMenu = (page, selector) =>
+    page.evaluate((sel) => {
+      const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 });
+      document.querySelector(sel).dispatchEvent(e);
+      return !e.defaultPrevented;
+    }, selector);
+
+  test('in a release build, only in a field or on selected text; a dev build has it everywhere', async () => {
+    const dev = await open({ threaded: false });
+    try {
+      assert.equal(await nativeMenu(dev.page, '.reader'), true, 'dev: everywhere');
+      assert.deepEqual(dev.errors, []);
+    } finally {
+      await dev.close();
+    }
+    const { page, errors, close } = await open({ threaded: false, query: '&release-menu' });
+    try {
+      await page.locator('.folder-layer .row').first().click();
+      await page.locator('.reader-head').first().waitFor();
+      assert.equal(await nativeMenu(page, '.reader-head'), false, 'not on the reader');
+      assert.equal(await nativeMenu(page, '.sidebar'), false, 'not on the sidebar');
+      assert.equal(await nativeMenu(page, '.search-field input'), true, 'in a field: cut, copy, paste');
+      // Selected text: Copy.
+      await page.evaluate(() => {
+        const r = document.createRange();
+        r.selectNodeContents(document.querySelector('.reader-head'));
+        getSelection().removeAllRanges();
+        getSelection().addRange(r);
+      });
+      assert.equal(await nativeMenu(page, '.reader-head'), true, 'on selected text');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('folder menu', () => {
   test('right-click a folder: Mark all as read', async () => {
     const { page, errors, close } = await open({ threaded: false });

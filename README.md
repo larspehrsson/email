@@ -298,8 +298,10 @@ cd app && npm run test:ui         # the interface, driven in a browser against t
 
 ### Debug
 
-- **The interface:** Developer Tools are in the View menu (⌥⌘I, or Ctrl+Alt+I), in dev and
-  release builds alike.
+- **The interface:** Developer Tools are in Settings › Troubleshooting, and on a Mac in the Help
+  menu (⌥⌘I, or Ctrl+Alt+I), in dev and release builds alike. A release build's right-click menu
+  has no Inspect Element: the webview's own menu shows only in text fields and on selected text
+  (`app/src/lib/nativeMenu.ts`); a dev build keeps it everywhere.
 - **The core:** it logs to the terminal under `npm run tauri dev`, and always to `email.log`
   (`~/Library/Logs/dev.mailclient.desktop/` on macOS, `~/.local/share/dev.mailclient.desktop/logs/`
   on Linux). Set `RUST_LOG` for more, for example `RUST_LOG=debug npm run tauri dev`, or

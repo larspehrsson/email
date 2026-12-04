@@ -3,7 +3,10 @@ import { render } from 'solid-js/web';
 import './lib/platform';
 import './lib/theme';
 import { isComposeWindow, isSettingsWindow } from './lib/windows';
+import { limitNativeMenu } from './lib/nativeMenu';
 import './styles.css';
+
+limitNativeMenu();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root missing');
