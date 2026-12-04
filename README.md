@@ -186,7 +186,8 @@ that follows).
 server; right-click a folder › Rename folder… or Delete folder… (its subfolders go along). Deleted, a
 folder goes into Trash with its mail (Undo puts it back), and deleting it from there removes it for
 good, asked first. On Gmail it's the label that goes: its mail keeps its other labels and stays in
-All Mail.
+All Mail. Right-click Trash or Spam › Empty Trash… (or Empty Spam…) deletes everything in it for
+good, asked first; Undo takes it back for a few seconds.
 
 ![The sidebar as a rail, with all folders slid out](docs/screenshots/rail.png)
 ![The folder switcher](docs/screenshots/goto.png)

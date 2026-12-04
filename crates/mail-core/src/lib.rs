@@ -1641,6 +1641,24 @@ impl Core {
         Ok(ids.len())
     }
 
+    /// Delete every message in Trash or Spam for good (on the server too, a few hundred to a
+    /// command), after the undo window as any action. Only the ones already synced: mail that
+    /// arrives meanwhile stays.
+    pub fn empty_folder(&self, folder_id: i64) -> Result<FolderEmptied> {
+        let (account_id, _) = self.store.folder(folder_id)?.ok_or_else(|| anyhow!("unknown folder"))?;
+        let role = self.store.folders(account_id)?.into_iter().find(|f| f.id == folder_id).and_then(|f| f.role);
+        if !matches!(role, Some(model::FolderRole::Trash | model::FolderRole::Junk)) {
+            bail!("Only Trash and Spam can be emptied.");
+        }
+        let ids = self.store.all_in_folder(folder_id)?;
+        let action = if ids.is_empty() {
+            ActionResult { op_id: None, undoable: false }
+        } else {
+            self.apply_action(actions::Action::DeleteForever, &ids, folder_id)?
+        };
+        Ok(FolderEmptied { count: ids.len(), action })
+    }
+
     /// Undo an action that hasn't been sent yet (within the undo window).
     pub fn undo_action(&self, op_id: i64) -> Result<()> {
         let snapshot = self

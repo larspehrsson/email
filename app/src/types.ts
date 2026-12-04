@@ -82,6 +82,11 @@ export interface Folder {
   syncedCount: number;
 }
 
+/** What empty_folder did: how many messages, and the action, to undo while it waits. */
+export interface FolderEmptied extends ActionResult {
+  count: number;
+}
+
 /** What delete_folder did: not deleted when the folder has more messages than `seen`. */
 export interface FolderDeleted {
   deleted: boolean;
@@ -794,6 +799,7 @@ export interface CommandMap {
   apply_action: { args: { action: Action; messageIds: number[]; folderId: number }; ret: ActionResult };
   undo_action: { args: { opId: number }; ret: void };
   mark_folder_read: { args: { folderId: number }; ret: number };
+  empty_folder: { args: { folderId: number }; ret: FolderEmptied };
   create_folder: { args: { accountId: number; parentId: number | null; name: string }; ret: number };
   delete_folder: { args: { folderId: number; seen: number }; ret: FolderDeleted };
   rename_folder: { args: { folderId: number; name: string }; ret: void };

@@ -305,6 +305,46 @@ async fn actions_reach_the_server_and_undo_stops_them() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn emptying_trash_deletes_its_mail_on_the_server_and_only_that() {
+    let Some(s) = servers() else { return };
+    let user = new_user("empty");
+    let mut other = other_client(&s, &user).await;
+    for n in 1..=4 {
+        append(&mut other, "Trash", &raw_message("Jane Doe <jane@example.test>", &user, &format!("Old {n}"), n), None).await;
+    }
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Keep me", 5), None).await;
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    until("4 in Trash", 30, || a.messages(FolderRole::Trash).len() == 4).await;
+    until("the Inbox's", 30, || a.messages(FolderRole::Inbox).len() == 1).await;
+    // Only Trash and Spam.
+    assert!(a.core.empty_folder(a.folder(FolderRole::Inbox).id).is_err());
+
+    let done = a.core.empty_folder(a.folder(FolderRole::Trash).id).unwrap();
+    assert_eq!(done.count, 4);
+    assert!(done.action.undoable);
+    assert!(a.messages(FolderRole::Trash).is_empty(), "gone here at once");
+    // Arriving meanwhile: not among those it was asked to delete.
+    append(&mut other, "Trash", &raw_message("Jane Doe <jane@example.test>", &user, "Just deleted", 6), None).await;
+
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let mut left = 0;
+        for n in 1..=4 {
+            left += on_server(&mut other, "Trash", &format!("Old {n}")).await.len();
+        }
+        if left == 0 {
+            break;
+        }
+        assert!(Instant::now() < end, "Trash was never emptied on the server ({left} left)");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(on_server(&mut other, "Trash", "Just deleted").await.len(), 1, "what came after stays");
+    assert_eq!(on_server(&mut other, "INBOX", "Keep me").await.len(), 1, "other folders untouched");
+    until("the late one shows here", 20, || a.subjects(FolderRole::Trash) == ["Just deleted"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn acting_on_a_message_just_moved_reaches_the_server() {
     // Out of Trash into the Inbox, then (before the move has even been sent) deleted again or
     // starred there: the copy in the Inbox has no UID yet, so those find it by Message-ID.

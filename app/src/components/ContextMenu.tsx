@@ -7,6 +7,7 @@ import { revealFolder } from './Sidebar';
 import { favoriteFolders, favoriteIndex, isFavorite, moveFavorite, toggleFavorite } from '../lib/favorites';
 import { fmtNum } from '../lib/format';
 import { hideToast, showToast } from './Toast';
+import { UNDO_WINDOW_MS } from '../lib/actions';
 import { CheckIcon } from './Icons';
 
 // A right-click menu: the webview's own (Reload, Inspect…) is replaced by the app's, at the
@@ -53,6 +54,48 @@ export function markFolderRead(f: Folder): void {
     (n) => showToast({ kind: 'ok', text: n === 0 ? 'Nothing unread' : `Marked ${fmtNum(n)} ${n === 1 ? 'message' : 'messages'} as read`, ms: 3000 }),
     (err) => showToast({ kind: 'error', text: errorMessage(err) }),
   );
+}
+
+/** Trash or Spam: everything in it deleted for good, after asking. Like any delete for good,
+ *  it waits a few seconds before going to the server, so the toast offers Undo meanwhile. */
+export async function emptyFolder(f: Folder): Promise<void> {
+  const n = Math.max(f.total, f.syncedCount);
+  const what = f.role === 'junk' ? 'Spam' : 'Trash';
+  const ok = await confirmDialog(
+    `Delete ${n === 1 ? 'the message' : `all ${fmtNum(n)} messages`} in ${what} for good? This can't be undone.`,
+    `Empty ${what}`,
+  );
+  if (!ok) return;
+  const started = Date.now();
+  let r;
+  try {
+    r = await api.emptyFolder(f.id);
+  } catch (err) {
+    showToast({ kind: 'error', text: errorMessage(err) });
+    return;
+  }
+  if (r.count === 0) {
+    showToast({ kind: 'ok', text: `${what} is already empty`, ms: 3000 });
+    return;
+  }
+  const opId = r.opId;
+  // Undo offered only while it can still work (less a moment for the click to get there).
+  const undoLeft = opId != null && r.undoable ? started + UNDO_WINDOW_MS - 300 - Date.now() : 0;
+  const toast = showToast({
+    kind: 'ok',
+    text: `Emptied ${what}: deleted ${r.count === 1 ? '1 message' : `${fmtNum(r.count)} messages`}`,
+    ms: undoLeft >= 1000 ? undoLeft : 5000,
+    action:
+      undoLeft >= 1000
+        ? {
+            label: 'Undo',
+            run: () => {
+              hideToast(toast);
+              void api.undoAction(opId!).catch((err) => showToast({ kind: 'error', text: errorMessage(err) }));
+            },
+          }
+        : undefined,
+  });
 }
 
 /** Gmail's own folders ("[Gmail]/Sent Mail" and such). */
@@ -244,6 +287,13 @@ export function folderMenu(e: MouseEvent, f: Folder): void {
         run: () => markFolderRead(f),
       },
     );
+    if (f.role === 'trash' || f.role === 'junk') {
+      items.push({
+        label: f.role === 'junk' ? 'Empty Spam…' : 'Empty Trash…',
+        disabled: Math.max(f.total, f.syncedCount) === 0,
+        run: () => void emptyFolder(f),
+      });
+    }
   }
   if (takesSubfolder(f)) items.push({ label: 'New subfolder…', separatorBefore: items.length > 0, run: () => newFolder(f.accountId, f) });
   if (deletableFolder(f)) {

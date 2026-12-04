@@ -205,6 +205,9 @@ pub enum ServerOp {
     FlagsMany { folder: String, uids: Vec<u32>, flag: String, on: bool },
     /// \Deleted + UID EXPUNGE (permanent).
     Expunge { folder: String, uid: u32 },
+    /// [`ServerOp::Expunge`] for many messages of one folder (emptying Trash or Spam; see
+    /// `batch_flags`).
+    ExpungeMany { folder: String, uids: Vec<u32> },
     /// Gmail: run `then` on the message's copy in `folder` (All Mail), found by X-GM-MSGID when
     /// sent, because its UID there wasn't known yet. Label changes must go to All Mail: sent to
     /// the Inbox (or a label) copy, removing that folder's own label is ignored (`OK`, no change).
@@ -237,6 +240,7 @@ impl ServerOp {
                 format!("{} {flag} on {} UIDs in {folder:?}", if *on { "set" } else { "clear" }, uids.len())
             }
             ServerOp::Expunge { folder, uid } => format!("expunge UID {uid} in {folder:?}"),
+            ServerOp::ExpungeMany { folder, uids } => format!("expunge {} UIDs in {folder:?}", uids.len()),
             ServerOp::Find { folder, gm_msgid, then } => format!("find X-GM-MSGID {gm_msgid} in {folder:?}, then {}", then.describe()),
             ServerOp::FindByMessageId { then, .. } => format!("find by Message-ID, then {}", then.describe()),
             ServerOp::Append { folder, raw } => format!("append {} bytes (base64) to {folder:?}", raw.len()),
@@ -255,7 +259,8 @@ impl ServerOp {
             | ServerOp::Append { .. }
             | ServerOp::Graph { .. }
             | ServerOp::GraphReport { .. }
-            | ServerOp::FlagsMany { .. } => {}
+            | ServerOp::FlagsMany { .. }
+            | ServerOp::ExpungeMany { .. } => {}
         }
         op
     }
@@ -269,7 +274,8 @@ impl ServerOp {
             | ServerOp::Append { .. }
             | ServerOp::Graph { .. }
             | ServerOp::GraphReport { .. }
-            | ServerOp::FlagsMany { .. } => None,
+            | ServerOp::FlagsMany { .. }
+            | ServerOp::ExpungeMany { .. } => None,
         }
     }
 
@@ -281,6 +287,7 @@ impl ServerOp {
             | ServerOp::Flags { folder, .. }
             | ServerOp::FlagsMany { folder, .. }
             | ServerOp::Expunge { folder, .. }
+            | ServerOp::ExpungeMany { folder, .. }
             | ServerOp::Find { folder, .. }
             | ServerOp::Append { folder, .. } => folder,
             ServerOp::FindByMessageId { then, .. } => then.folder(),
@@ -387,8 +394,8 @@ pub fn plan(
 }
 
 /// The same flag change on many messages of a folder (marking a folder read, a selection of
-/// messages starred) as one command per folder instead of one per message. Only plain
-/// commands addressed by UID; the rest keep their place.
+/// messages starred), or many deleted for good (emptying Trash), as one command per folder
+/// instead of one per message. Only plain commands addressed by UID; the rest keep their place.
 pub fn batch_flags(ops: Vec<ServerOp>) -> Vec<ServerOp> {
     if ops.len() < 2 {
         return ops;
@@ -409,6 +416,12 @@ pub fn batch_flags(ops: Vec<ServerOp>) -> Vec<ServerOp> {
                     None => out.push(ServerOp::FlagsMany { folder, uids: vec![uid], flag, on }),
                 }
             }
+            ServerOp::Expunge { folder, uid } if uid != 0 => {
+                match out.iter_mut().find(|o| matches!(o, ServerOp::ExpungeMany { folder: f, .. } if *f == folder)) {
+                    Some(ServerOp::ExpungeMany { uids, .. }) => uids.push(uid),
+                    _ => out.push(ServerOp::ExpungeMany { folder, uids: vec![uid] }),
+                }
+            }
             other => out.push(other),
         }
     }
@@ -420,6 +433,12 @@ pub fn batch_flags(ops: Vec<ServerOp>) -> Vec<ServerOp> {
                 uids.sort_unstable();
                 uids.dedup();
                 ServerOp::FlagsMany { folder, uids, flag, on }
+            }
+            ServerOp::ExpungeMany { folder, uids } if uids.len() == 1 => ServerOp::Expunge { folder, uid: uids[0] },
+            ServerOp::ExpungeMany { folder, mut uids } => {
+                uids.sort_unstable();
+                uids.dedup();
+                ServerOp::ExpungeMany { folder, uids }
             }
             o => o,
         })
@@ -881,6 +900,21 @@ mod tests {
                 ServerOp::FlagsMany { folder: "A".into(), uids: vec![3, 9], flag: "\\Seen".into(), on: true },
                 ServerOp::Flags { folder: "B".into(), uid: 1, flag: "\\Seen".into(), on: true },
                 ServerOp::Flags { folder: "A".into(), uid: 0, flag: "\\Seen".into(), on: true },
+            ]
+        );
+        // Deleted for good (emptying Trash): one expunge per folder; one alone stays as it was.
+        let ops = batch_flags(vec![
+            ServerOp::Expunge { folder: "Trash".into(), uid: 7 },
+            ServerOp::Expunge { folder: "Junk".into(), uid: 2 },
+            ServerOp::Expunge { folder: "Trash".into(), uid: 5 },
+            ServerOp::Expunge { folder: "Trash".into(), uid: 0 },
+        ]);
+        assert_eq!(
+            ops,
+            vec![
+                ServerOp::ExpungeMany { folder: "Trash".into(), uids: vec![5, 7] },
+                ServerOp::Expunge { folder: "Junk".into(), uid: 2 },
+                ServerOp::Expunge { folder: "Trash".into(), uid: 0 },
             ]
         );
         assert_eq!(p.delay_ms, 0);

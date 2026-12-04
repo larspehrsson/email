@@ -3103,6 +3103,52 @@ describe('folder menu', () => {
       await close();
     }
   });
+
+  test('right-click Trash or Spam: Empty, after asking, with Undo while it waits', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const trash = page.locator('.sidebar .folder', { hasText: 'Trash' }).first();
+      await trash.click();
+      await page.locator('.folder-layer .row').first().waitFor();
+      // Not offered on other folders.
+      await page.locator('.sidebar .folder', { hasText: 'Inbox' }).first().click({ button: 'right' });
+      assert.equal(await page.locator('.ctx-menu .vm-item', { hasText: /^Empty/ }).count(), 0, 'not on the Inbox');
+      await page.keyboard.press('Escape');
+      // Asked first, with how many; Cancel leaves it.
+      await trash.click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Empty Trash…' }).click();
+      const ask = page.locator('.modal.confirm');
+      await ask.waitFor();
+      assert.match(await ask.locator('.confirm-text').textContent(), /^Delete all [\d,]+ messages in Trash for good\? This can't be undone\.$/, 'asked');
+      await ask.getByRole('button', { name: 'Cancel' }).click();
+      assert.ok((await page.locator('.folder-layer .row').count()) > 0, 'still there');
+      // Emptied; Undo brings it back.
+      await trash.click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Empty Trash…' }).click();
+      await ask.getByRole('button', { name: 'Empty Trash' }).click();
+      const toast = page.locator('.toast', { hasText: 'Emptied Trash: deleted' });
+      await toast.waitFor();
+      await page.waitForFunction(() => document.querySelectorAll('.folder-layer .row').length === 0);
+      await toast.getByRole('button', { name: 'Undo' }).click();
+      await page.locator('.folder-layer .row').first().waitFor();
+      // Again, for good: nothing left, so the item is greyed out.
+      await trash.click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Empty Trash…' }).click();
+      await ask.getByRole('button', { name: 'Empty Trash' }).click();
+      await page.waitForFunction(() => document.querySelectorAll('.folder-layer .row').length === 0);
+      await page.waitForTimeout(5500);
+      await trash.click({ button: 'right' });
+      assert.equal(await page.locator('.ctx-menu .vm-item', { hasText: 'Empty Trash…' }).isDisabled(), true, 'nothing to empty');
+      await page.keyboard.press('Escape');
+      // Spam has its own.
+      await page.locator('.sidebar .folder', { hasText: 'Spam' }).first().click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Empty Spam…' }).waitFor();
+      await page.keyboard.press('Escape');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe('subfolders of special folders', () => {

@@ -6,6 +6,7 @@ import type {
   DiskUsage,
   AttachmentCounts,
   ActionResult,
+  FolderEmptied,
   Addr,
   UpdateStatus,
   FileInfo,
@@ -136,6 +137,8 @@ export const api = {
   openFolder: (folderId: number): Promise<void> => call('open_folder', { folderId }),
   /** Mark every message in the folder read; how many were unread. */
   markFolderRead: (folderId: number): Promise<number> => call('mark_folder_read', { folderId }),
+  /** Delete everything in Trash or Spam for good, after the undo window. */
+  emptyFolder: (folderId: number): Promise<FolderEmptied> => call('empty_folder', { folderId }),
   /** Make a folder under `parentId` (null: at the top of the account); its id. */
   createFolder: (accountId: number, parentId: number | null, name: string): Promise<number> =>
     call('create_folder', { accountId, parentId, name }),

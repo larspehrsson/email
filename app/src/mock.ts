@@ -2462,6 +2462,14 @@ export function createMockBackend(): Backend {
       const i = tagDefs.findIndex((d) => d.keyword === keyword);
       if (i >= 0) tagDefs.splice(i, 1);
     },
+    async empty_folder({ folderId }) {
+      await sleep(4);
+      const f = folders.get(folderId);
+      if (f?.role !== 'trash' && f?.role !== 'junk') throw 'Only Trash and Spam can be emptied.';
+      const ids = (folderMsgs.get(folderId) ?? []).map((m) => m.id);
+      const r = ids.length ? await applyAction({ kind: 'deleteForever' }, ids, folderId) : { opId: null, undoable: false };
+      return { count: ids.length, ...r };
+    },
     async apply_action({ action, messageIds, folderId }) {
       await sleep(4);
       return applyAction(action, messageIds, folderId);

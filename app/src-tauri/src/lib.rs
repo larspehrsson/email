@@ -884,6 +884,12 @@ async fn mark_folder_read(core: State<'_, Arc<Core>>, folder_id: i64) -> Res<usi
     core.mark_folder_read(folder_id).map_err(err)
 }
 
+/// Delete everything in Trash or Spam for good (after the undo window).
+#[tauri::command]
+async fn empty_folder(core: State<'_, Arc<Core>>, folder_id: i64) -> Res<FolderEmptied> {
+    core.empty_folder(folder_id).map_err(err)
+}
+
 /// Make a folder: under `parent_id`, or at the top of the account. Its id.
 #[tauri::command]
 async fn create_folder(core: State<'_, Arc<Core>>, account_id: i64, parent_id: Option<i64>, name: String) -> Res<i64> {
@@ -2033,6 +2039,7 @@ pub fn run() {
             set_allow_remote,
             list_threads,
             mark_folder_read,
+            empty_folder,
             create_folder,
             delete_folder,
             rename_folder,

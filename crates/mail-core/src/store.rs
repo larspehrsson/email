@@ -2797,6 +2797,13 @@ impl Store {
         Ok(stmt.query_map([folder_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Every message in a folder (emptying Trash or Spam).
+    pub fn all_in_folder(&self, folder_id: i64) -> Result<Vec<i64>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached("SELECT message_id FROM entries WHERE folder_id=?1")?;
+        Ok(stmt.query_map([folder_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Whether message `id` is still in `folder_id`, or (with `None`) still exists at all.
     pub fn message_in_folder(&self, id: i64, folder_id: Option<i64>) -> Result<bool> {
         let db = self.rdb();
@@ -4448,7 +4455,7 @@ impl Store {
             ServerOp::Labels { folder, uid, .. } | ServerOp::Move { folder, uid, .. } | ServerOp::Flags { folder, uid, .. } | ServerOp::Expunge { folder, uid } => {
                 by_uids(folder, &[*uid])
             }
-            ServerOp::FlagsMany { folder, uids, .. } => by_uids(folder, uids),
+            ServerOp::FlagsMany { folder, uids, .. } | ServerOp::ExpungeMany { folder, uids } => by_uids(folder, uids),
             ServerOp::Find { gm_msgid, .. } => {
                 let mut stmt = db.prepare_cached("SELECT id FROM messages WHERE account_id=?1 AND gm_msgid=?2")?;
                 let ids: Vec<i64> = stmt.query_map(params![account_id, *gm_msgid as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;

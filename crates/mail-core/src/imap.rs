@@ -835,6 +835,24 @@ impl Connection {
                     drop(r);
                 }
             }
+            ServerOp::ExpungeMany { folder, uids } => {
+                self.ensure_selected(folder).await?;
+                // A few hundred at a time keeps the command line short when UIDs are scattered.
+                for part in uids.chunks(500) {
+                    let set = uid_set(part);
+                    let r: Vec<_> = self.session.uid_store(&set, "+FLAGS.SILENT (\\Deleted)").await?.try_collect().await?;
+                    drop(r);
+                    if self.caps.uidplus {
+                        let r: Vec<_> = self.session.uid_expunge(set).await?.try_collect().await?;
+                        drop(r);
+                    }
+                }
+                if !self.caps.uidplus {
+                    // Only reached from Trash/Spam, where removing \Deleted messages is the point.
+                    let r: Vec<_> = self.session.expunge().await?.try_collect().await?;
+                    drop(r);
+                }
+            }
             ServerOp::Append { folder, raw } => {
                 use base64::Engine;
                 let raw = base64::engine::general_purpose::STANDARD.decode(raw)?;

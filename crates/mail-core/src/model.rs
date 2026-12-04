@@ -574,6 +574,15 @@ pub struct ActionResult {
     pub undoable: bool,
 }
 
+/// What emptying Trash or Spam did: how many messages, and the action, to undo while it waits.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderEmptied {
+    pub count: usize,
+    #[serde(flatten)]
+    pub action: ActionResult,
+}
+
 /// Events emitted by the core for the UI layer to forward.
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
