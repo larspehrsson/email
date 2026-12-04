@@ -149,15 +149,15 @@ impl Redirect {
                 let params: std::collections::HashMap<String, String> =
                     form_urlencoded::parse(query.as_bytes()).into_owned().collect();
                 if params.get("state").map(String::as_str) != Some(self.state.as_str()) {
-                    respond(&mut stream, 400, &page("This sign-in link isn't the one Email is waiting for. Try again from Email.")).await;
+                    respond(&mut stream, 400, &page(Outcome::Problem, "This isn't the sign-in Email is waiting for", "Close this tab and start the sign-in again from Email.")).await;
                     continue;
                 }
                 if let Some(code) = params.get("code") {
-                    respond(&mut stream, 200, &page("You're signed in. You can close this tab and go back to Email.")).await;
+                    respond(&mut stream, 200, &page(Outcome::Done, "You're signed in", "That's all this page was for. You can close this tab and go back to Email.")).await;
                     return Ok(code.clone());
                 }
                 let why = params.get("error_description").or_else(|| params.get("error")).cloned().unwrap_or_default();
-                respond(&mut stream, 200, &page("The sign-in didn't complete. You can close this tab; Email shows what happened.")).await;
+                respond(&mut stream, 200, &page(Outcome::Problem, "The sign-in didn't finish", "You can close this tab. Email shows what happened.")).await;
                 return Err(SignInNeeded(why).into());
             }
         })
@@ -197,11 +197,42 @@ async fn respond(stream: &mut TcpStream, status: u16, body: &str) {
     let _ = stream.shutdown().await;
 }
 
-fn page(text: &str) -> String {
+#[derive(Clone, Copy, PartialEq)]
+enum Outcome {
+    Done,
+    Problem,
+}
+
+/// The page the browser shows once it's back from the sign-in: the app's icon with a check (or
+/// a warning), in the website's colors, light or dark as the system is. Self-contained: it's
+/// served from the one-time listener, which answers nothing else.
+fn page(outcome: Outcome, heading: &str, text: &str) -> String {
+    const ICON: &[u8] = include_bytes!("../../../app/src-tauri/icons/128x128.png");
+    let icon = base64::engine::general_purpose::STANDARD.encode(ICON);
+    let (badge, mark) = match outcome {
+        Outcome::Done => ("var(--ok)", "<path d='M7 12.5l3.2 3.2L17 9' fill='none' stroke='#fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/>"),
+        Outcome::Problem => ("var(--warn)", "<path d='M12 7v6' stroke='#fff' stroke-width='2.6' stroke-linecap='round'/><circle cx='12' cy='17' r='1.5' fill='#fff'/>"),
+    };
     format!(
-        "<!doctype html><meta charset=utf-8><title>Email</title>\
-         <body style=\"font:16px system-ui,sans-serif;margin:15vh auto;max-width:32em;text-align:center\">\
-         <p>{text}</p></body>"
+        "<!doctype html><html lang=en><meta charset=utf-8>\
+         <meta name=viewport content='width=device-width, initial-scale=1'>\
+         <title>{heading} · Email</title><link rel=icon href='data:image/png;base64,{icon}'>\
+         <style>\
+         :root{{--bg:#fbfaf8;--card:#fff;--text:#1f1d1a;--muted:#5f5a53;--rule:#e4e0da;--ok:#2e8b57;--warn:#c4661f;color-scheme:light}}\
+         @media (prefers-color-scheme:dark){{:root{{--bg:#18191b;--card:#212225;--text:#e9e7e3;--muted:#a5a19a;--rule:#33342f;--ok:#3fa56b;--warn:#d9822b;color-scheme:dark}}}}\
+         body{{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);\
+         font:17px/1.6 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;padding:20px;box-sizing:border-box}}\
+         main{{background:var(--card);border:1px solid var(--rule);border-radius:16px;padding:40px 44px;max-width:26rem;text-align:center;\
+         box-shadow:0 8px 30px rgb(0 0 0/.06)}}\
+         .icon{{position:relative;width:88px;height:88px;margin:0 auto 20px}}\
+         .icon img{{width:88px;height:88px;display:block}}\
+         .icon svg{{position:absolute;right:-6px;bottom:-6px;width:36px;height:36px;border-radius:50%;background:{badge};border:3px solid var(--card)}}\
+         h1{{font-size:1.45rem;line-height:1.25;margin:0 0 8px}}\
+         p{{margin:0;color:var(--muted)}}\
+         </style>\
+         <main><div class=icon><img src='data:image/png;base64,{icon}' alt=''>\
+         <svg viewBox='0 0 24 24' aria-hidden=true>{mark}</svg></div>\
+         <h1>{heading}</h1><p>{text}</p></main></html>"
     )
 }
 
@@ -679,8 +710,24 @@ mod tests {
         s.write_all(format!("GET /?code=abc123&state={state} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes()).await.unwrap();
         let mut reply = String::new();
         s.read_to_string(&mut reply).await.unwrap();
-        assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("signed in"));
+        assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("You're signed in"));
+        assert!(reply.contains("close this tab") && reply.contains("data:image/png;base64,"));
         assert_eq!(waiting.await.unwrap().unwrap(), "abc123");
+    }
+
+    /// A refused sign-in comes back as an error, and the page says it didn't finish.
+    #[tokio::test]
+    async fn a_refused_sign_in_says_so() {
+        let r = Redirect::listen().await.unwrap();
+        let port: u16 = r.uri.rsplit(':').next().unwrap().parse().unwrap();
+        let state = r.state().to_string();
+        let waiting = tokio::spawn(r.code());
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        s.write_all(format!("GET /?error=access_denied&state={state} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes()).await.unwrap();
+        let mut reply = String::new();
+        s.read_to_string(&mut reply).await.unwrap();
+        assert!(reply.contains("The sign-in didn't finish") && !reply.contains("You're signed in"));
+        assert!(waiting.await.unwrap().unwrap_err().is::<SignInNeeded>());
     }
 
     /// Microsoft's token endpoint answers a bad code with an error the app recognises (needs
