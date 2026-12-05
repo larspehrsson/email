@@ -509,10 +509,10 @@ async fn ms_imap_probe(hint: Option<&str>) -> Result<()> {
     let pkce = oauth::Pkce::new();
     let uri = redirect.uri.clone();
     let url = oauth::microsoft_authorize_url(&uri, redirect.state(), &pkce.challenge, hint, true);
-    println!("Signing in in the browser…");
-    if std::process::Command::new("open").arg(&url).status().is_err() {
-        println!("Open this: {url}");
-    }
+    // The link always, in case no browser opens (on Linux, `open` can be another program).
+    println!("Signing in in the browser. If it doesn't open, open this:\n{url}");
+    let opener = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+    let _ = std::process::Command::new(opener).arg(&url).status();
     let code = redirect.code().await?;
     let tokens = oauth::microsoft_exchange(&code, &pkce.verifier, &uri).await?;
     println!("\ngranted scopes: {}", tokens.scope.as_deref().unwrap_or("?"));
