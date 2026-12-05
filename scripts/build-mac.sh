@@ -85,11 +85,12 @@ fi
 info "Building, signed by: $MAC_SIGN_IDENTITY"
 cd "$ROOT/app"
 [[ -d node_modules ]] || npm ci
+# The fork's orange icon (scripts/icons-orange.sh), so it isn't mistaken for upstream's blue one.
 # Tauri signs the app (hardened runtime, timestamp). It would also notarize, given APPLE_*
 # credentials; that's done below instead, so they're kept from it.
 env -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID -u APPLE_API_KEY -u APPLE_API_ISSUER -u APPLE_API_KEY_PATH \
   -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD \
-  APPLE_SIGNING_IDENTITY="$MAC_SIGN_IDENTITY" npx tauri build --bundles app
+  APPLE_SIGNING_IDENTITY="$MAC_SIGN_IDENTITY" npx tauri build --bundles app --config src-tauri/tauri.orange.conf.json
 [[ -d "$APP" ]] || die "the build left no app at $APP"
 
 codesign --verify --deep --strict "$APP" || die "the signature doesn't verify"

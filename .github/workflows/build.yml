@@ -221,7 +221,8 @@ jobs:
           MAIL_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
           npm ci
-          npm run tauri build -- ${{ matrix.args }}
+          # The fork's orange icon (scripts/icons-orange.sh), not upstream's blue one.
+          npm run tauri build -- ${{ matrix.args }} --config src-tauri/tauri.orange.conf.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         # The release below is what's for downloading: don't let this service stop it.
