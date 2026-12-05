@@ -67,6 +67,39 @@ function SourceDialog(props: { id: number; onClose: () => void }) {
     hits = [];
   };
   onCleanup(clearFind);
+  /** Paint the matches in view (and a screen above and below): a source can have thousands
+   *  ("m" in a big one), and painting them all makes each key wait. Looked for by position, as
+   *  they're in the source's order. */
+  function paint() {
+    const hl = highlight('src-find-hit');
+    hl?.clear();
+    if (!hl || !pre || !hits.length) return;
+    const box = pre.getBoundingClientRect();
+    const top = box.top - box.height;
+    const bottom = box.bottom + box.height;
+    let lo = 0;
+    let hi = hits.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (hits[mid]!.getBoundingClientRect().bottom < top) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < hits.length; i++) {
+      const r = hits[i]!;
+      if (r.getBoundingClientRect().top > bottom) break;
+      hl.add(r);
+    }
+  }
+  let painting = 0;
+  const repaint = () => {
+    if (painting || !hits.length) return;
+    painting = requestAnimationFrame(() => {
+      painting = 0;
+      paint();
+    });
+  };
+  onCleanup(() => cancelAnimationFrame(painting));
+
   /** Show match `index` as the current one, scrolled into the middle when it's out of view. */
   function findAt(index: number) {
     const total = hits.length;
@@ -80,15 +113,24 @@ function SourceDialog(props: { id: number; onClose: () => void }) {
     const rect = r.getBoundingClientRect();
     const box = pre.getBoundingClientRect();
     if (rect.top < box.top + 24 || rect.bottom > box.bottom - 24) pre.scrollTop += rect.top - (box.top + box.height / 2);
+    paint();
   }
+  // Looked for once typing pauses: not for each letter of a word.
+  let typing: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(typing));
   createEffect(
     on([finding, findText, source], ([open, text]) => {
-      clearFind();
-      if (!open || !text || !pre || !source()) return setFindPos({ index: 0, total: 0 });
-      hits = matchRanges(pre, findPattern(text));
-      const hl = highlight('src-find-hit');
-      for (const r of hits) hl?.add(r);
-      findAt(0);
+      clearTimeout(typing);
+      if (!open || !text || !pre || !source()) {
+        clearFind();
+        setFindPos({ index: 0, total: 0 });
+        return;
+      }
+      typing = setTimeout(() => {
+        clearFind();
+        hits = matchRanges(pre!, findPattern(text));
+        findAt(0);
+      }, 150);
     }),
   );
   function openFinding() {
@@ -162,7 +204,7 @@ function SourceDialog(props: { id: number; onClose: () => void }) {
       </header>
       <Show when={!source.error} fallback={<p class="st-status error">{errorMessage(source.error)}</p>}>
         <div class="src-body">
-          <pre class="src-text" tabIndex={0} aria-label="The message source" ref={pre}>
+          <pre class="src-text" tabIndex={0} aria-label="The message source" ref={pre} onScroll={repaint}>
             {source() ?? 'Loading…'}
           </pre>
           <Show when={finding()}>

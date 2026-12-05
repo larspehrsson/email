@@ -4800,7 +4800,7 @@ describe('message source', () => {
     }
   });
 
-  test('Ctrl/⌘+F finds in the source: counted, stepped through; Esc closes the find, then the source', async () => {
+  test('Ctrl/⌘+F finds in the source: counted, stepped through, round from the first to the last', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
       await page.locator('.folder-layer .row').first().click();
@@ -4824,11 +4824,50 @@ describe('message source', () => {
       await hasText(count, `${colons} of ${colons}`, 'Shift+Enter: the previous, round to the last');
       await input.fill('no such text here');
       await hasText(count, 'None', 'nothing found');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a big source: thousands of matches counted, only those in view painted; Esc closes the find, then the source', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // One with an attachment: thousands of lines of base64 in its source.
+      await page.fill('.search-field input', 'Northwind');
+      await page.waitForSelector('.search-layer .row');
+      await page.locator('.search-layer .row:has(.clip)').first().click();
+      await page.keyboard.press('ControlOrMeta+Alt+u');
+      await page.waitForFunction(() => document.querySelector('.source-view .src-text')?.textContent?.includes('base64'));
+      await page.keyboard.press('ControlOrMeta+f');
+      const input = page.locator('.source-view .src-find input');
+      await input.waitFor();
+      const ms = await page.locator('.source-view .src-text').evaluate((el) => (el.textContent.match(/m/gi) ?? []).length);
+      assert.ok(ms > 5000, `${ms} m's`);
+      await input.fill('m');
+      await hasText(page.locator('.source-view .find-count'), `1 of ${ms}`, 'all counted');
+      const painted = () => page.evaluate(() => CSS.highlights.get('src-find-hit')?.size ?? 0);
+      const first = await painted();
+      assert.ok(first > 0 && first < ms / 5, `${first} painted of ${ms}`);
+      // Scrolled to the end: those there are painted.
+      await page.locator('.source-view .src-text').evaluate((el) => (el.scrollTop = el.scrollHeight));
+      await page.waitForFunction(() => {
+        const pre = document.querySelector('.source-view .src-text');
+        const box = pre.getBoundingClientRect();
+        return [...(CSS.highlights.get('src-find-hit') ?? [])].some((r) => {
+          const t = r.getBoundingClientRect().top;
+          return t > box.top && t < box.bottom;
+        });
+      });
+      // Typing a word: looked for once it pauses.
+      const mimes = await page.locator('.source-view .src-text').evaluate((el) => (el.textContent.match(/mime/gi) ?? []).length);
+      await input.pressSequentially('ime', { delay: 30 });
+      await hasText(page.locator('.source-view .find-count'), `1 of ${mimes}`, 'MIME-Version');
       // Esc: the find closes (its marks go), the source stays; Esc again closes it.
       await page.keyboard.press('Escape');
       await page.locator('.source-view .src-find').waitFor({ state: 'detached' });
       await input.page().locator('.source-view').waitFor();
-      assert.deepEqual(await painted(), [0, 0]);
+      assert.equal(await painted(), 0);
       await page.keyboard.press('Escape');
       await page.locator('.source-view').waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);
