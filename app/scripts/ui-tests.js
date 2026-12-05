@@ -4800,6 +4800,43 @@ describe('message source', () => {
     }
   });
 
+  test('Ctrl/⌘+F finds in the source: counted, stepped through; Esc closes the find, then the source', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('.folder-layer .row').first().click();
+      await page.keyboard.press('ControlOrMeta+Alt+u');
+      await page.waitForFunction(() => document.querySelector('.source-view .src-text')?.textContent?.includes('Subject:'));
+      await page.keyboard.press('ControlOrMeta+f');
+      const input = page.locator('.source-view .src-find input');
+      await page.waitForFunction(() => document.activeElement === document.querySelector('.source-view .src-find input'));
+      // Every header's colon: several matches, painted, the first the current one.
+      const colons = await page.locator('.source-view .src-text').evaluate((el) => (el.textContent.match(/:/g) ?? []).length);
+      assert.ok(colons > 2);
+      await input.fill(':');
+      const count = page.locator('.source-view .find-count');
+      await hasText(count, `1 of ${colons}`, 'counted');
+      const painted = () => page.evaluate(() => [CSS.highlights.get('src-find-hit')?.size ?? 0, CSS.highlights.get('src-find-current')?.size ?? 0]);
+      assert.deepEqual(await painted(), [colons, 1]);
+      await page.keyboard.press('Enter');
+      await hasText(count, `2 of ${colons}`, 'Enter: the next');
+      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.press('Shift+Enter');
+      await hasText(count, `${colons} of ${colons}`, 'Shift+Enter: the previous, round to the last');
+      await input.fill('no such text here');
+      await hasText(count, 'None', 'nothing found');
+      // Esc: the find closes (its marks go), the source stays; Esc again closes it.
+      await page.keyboard.press('Escape');
+      await page.locator('.source-view .src-find').waitFor({ state: 'detached' });
+      await input.page().locator('.source-view').waitFor();
+      assert.deepEqual(await painted(), [0, 0]);
+      await page.keyboard.press('Escape');
+      await page.locator('.source-view').waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('right-click › Show source; a question about it is answered; ⌥⌘U opens it too', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

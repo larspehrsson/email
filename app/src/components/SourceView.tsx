@@ -1,14 +1,20 @@
-import { createResource, createSignal, For, Index, onCleanup, Show } from 'solid-js';
+import { createEffect, createResource, createSignal, For, Index, on, onCleanup, Show } from 'solid-js';
 import { api, errorMessage } from '../api';
 import { startAi, type AiRun } from '../lib/ai';
 import { fencedParts } from '../lib/textParts';
 import { CloseIcon } from './Icons';
+import { FindField } from './FindBar';
+import { findPattern } from '../lib/findInMessage';
+import { matchRanges } from '../lib/bodyMarks';
 import { showToast } from './Toast';
 import { Modal } from './Modal';
+import { platform } from '../lib/platform';
 
 // A message's source (View › Show Source, ⌥⌘U, or right-click a message): the whole message as
 // sent, headers first; and questions about it to Claude ("why wasn't this marked as spam?"),
-// answered from the headers (the user's own API key; only when asked).
+// answered from the headers (the user's own API key; only when asked). Ctrl/⌘+F finds in it,
+// as in the reader: the matches painted as CSS highlights (`src-find-hit`, the current one
+// `src-find-current`), Enter / Shift+Enter from one to the next, Esc closes the find first.
 
 const [open, setOpen] = createSignal<number | null>(null);
 export function openSource(messageId: number | null | undefined): void {
@@ -36,7 +42,67 @@ function SourceDialog(props: { id: number; onClose: () => void }) {
   let run: AiRun | null = null;
   onCleanup(() => run?.cancel());
   // (Esc stops a question being answered first.)
-  const onEscape = () => (asking() ? run?.cancel() : props.onClose());
+  const onEscape = () => (asking() ? run?.cancel() : finding() ? closeFinding() : props.onClose());
+
+  // ---- find in the source
+  const [finding, setFinding] = createSignal(false);
+  const [findText, setFindText] = createSignal('');
+  const [findPos, setFindPos] = createSignal({ index: 0, total: 0 });
+  let pre: HTMLPreElement | undefined;
+  let hits: Range[] = [];
+  const highlight = (name: string, priority = 0): Highlight | undefined => {
+    const reg = typeof CSS !== 'undefined' ? CSS.highlights : undefined;
+    if (!reg || typeof Highlight === 'undefined') return undefined;
+    let h = reg.get(name);
+    if (!h) {
+      h = new Highlight();
+      h.priority = priority;
+      reg.set(name, h);
+    }
+    return h;
+  };
+  const clearFind = () => {
+    highlight('src-find-hit')?.clear();
+    highlight('src-find-current', 1)?.clear();
+    hits = [];
+  };
+  onCleanup(clearFind);
+  /** Show match `index` as the current one, scrolled into the middle when it's out of view. */
+  function findAt(index: number) {
+    const total = hits.length;
+    const i = total ? ((index % total) + total) % total : 0;
+    setFindPos({ index: i, total });
+    const cur = highlight('src-find-current', 1);
+    cur?.clear();
+    const r = hits[i];
+    if (!r || !pre) return;
+    cur?.add(r);
+    const rect = r.getBoundingClientRect();
+    const box = pre.getBoundingClientRect();
+    if (rect.top < box.top + 24 || rect.bottom > box.bottom - 24) pre.scrollTop += rect.top - (box.top + box.height / 2);
+  }
+  createEffect(
+    on([finding, findText, source], ([open, text]) => {
+      clearFind();
+      if (!open || !text || !pre || !source()) return setFindPos({ index: 0, total: 0 });
+      hits = matchRanges(pre, findPattern(text));
+      const hl = highlight('src-find-hit');
+      for (const r of hits) hl?.add(r);
+      findAt(0);
+    }),
+  );
+  function openFinding() {
+    setFinding(true);
+    queueMicrotask(() => {
+      const el = document.querySelector<HTMLInputElement>('.src-find input');
+      el?.focus();
+      el?.select();
+    });
+  }
+  function closeFinding() {
+    setFinding(false);
+    pre?.focus({ preventScroll: true });
+  }
 
   const subject = () => /^subject:[ \t]*(.*(?:\r?\n[ \t].*)*)/im.exec(source() ?? '')?.[1]?.replace(/\r?\n[ \t]+/g, ' ') ?? '';
 
@@ -70,7 +136,19 @@ function SourceDialog(props: { id: number; onClose: () => void }) {
   }
 
   return (
-    <Modal label="Message source" class="source-view" onClose={props.onClose} onEscape={onEscape} focusCard>
+    <Modal
+      label="Message source"
+      class="source-view"
+      onClose={props.onClose}
+      onEscape={onEscape}
+      onKeyDown={(e) => {
+        if ((platform === 'macos' ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+          e.preventDefault();
+          openFinding();
+        }
+      }}
+      focusCard
+    >
       <header class="modal-head src-head">
         <h2 title={subject()}>Source{subject() ? `: ${subject()}` : ''}</h2>
         <span class="src-head-btns">
@@ -83,9 +161,14 @@ function SourceDialog(props: { id: number; onClose: () => void }) {
         </span>
       </header>
       <Show when={!source.error} fallback={<p class="st-status error">{errorMessage(source.error)}</p>}>
-        <pre class="src-text" tabIndex={0} aria-label="The message source">
-          {source() ?? 'Loading…'}
-        </pre>
+        <div class="src-body">
+          <pre class="src-text" tabIndex={0} aria-label="The message source" ref={pre}>
+            {source() ?? 'Loading…'}
+          </pre>
+          <Show when={finding()}>
+            <FindField class="src-find" label="Find in source" text={findText()} onText={setFindText} pos={findPos()} onStep={(d) => findAt(findPos().index + d)} onClose={closeFinding} />
+          </Show>
+        </div>
       </Show>
       <section class="src-ask" aria-label="Ask about this message">
         <Show
