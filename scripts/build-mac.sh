@@ -7,7 +7,8 @@
 #   scripts/build-mac.sh [--no-notarize] [--install] [--open]
 #
 #   --no-notarize   sign only (enough for this Mac)
-#   --install       put it in ~/Applications (quitting the copy that's running)
+#   --install       put it in /Applications (quitting the copy that's running); another place
+#                   with INSTALL_DIR=…
 #   --open          open it afterwards
 #
 # Settings, from the environment or from scripts/mac-signing.env (not committed):
@@ -84,11 +85,12 @@ fi
 info "Building, signed by: $MAC_SIGN_IDENTITY"
 cd "$ROOT/app"
 [[ -d node_modules ]] || npm ci
+# The fork's orange icon (scripts/icons-orange.sh), so it isn't mistaken for upstream's blue one.
 # Tauri signs the app (hardened runtime, timestamp). It would also notarize, given APPLE_*
 # credentials; that's done below instead, so they're kept from it.
 env -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID -u APPLE_API_KEY -u APPLE_API_ISSUER -u APPLE_API_KEY_PATH \
   -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD \
-  APPLE_SIGNING_IDENTITY="$MAC_SIGN_IDENTITY" npx tauri build --bundles app
+  APPLE_SIGNING_IDENTITY="$MAC_SIGN_IDENTITY" npx tauri build --bundles app --config src-tauri/tauri.orange.conf.json
 [[ -d "$APP" ]] || die "the build left no app at $APP"
 
 codesign --verify --deep --strict "$APP" || die "the signature doesn't verify"
@@ -123,19 +125,21 @@ ok "$ZIP"
 
 # ---- install
 if [[ "$INSTALL" == 1 ]]; then
-  if pgrep -qf "$HOME/Applications/Email.app/Contents/MacOS/"; then
+  # Fork: /Applications (beside the copies from GitHub), not ~/Applications.
+  DEST="${INSTALL_DIR:-/Applications}"
+  if pgrep -qf "$DEST/Email.app/Contents/MacOS/"; then
     info "Quitting the Email that's running"
     osascript -e 'quit app "Email"' >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
-      pgrep -qf "$HOME/Applications/Email.app/Contents/MacOS/" || break
+      pgrep -qf "$DEST/Email.app/Contents/MacOS/" || break
       sleep 0.5
     done
   fi
-  mkdir -p "$HOME/Applications"
-  rm -rf "$HOME/Applications/Email.app"
-  ditto "$APP" "$HOME/Applications/Email.app"
-  ok "Installed in ~/Applications"
-  APP="$HOME/Applications/Email.app"
+  mkdir -p "$DEST"
+  rm -rf "$DEST/Email.app"
+  ditto "$APP" "$DEST/Email.app"
+  ok "Installed in $DEST"
+  APP="$DEST/Email.app"
 fi
 [[ "$OPEN" == 1 ]] && open "$APP"
 exit 0
