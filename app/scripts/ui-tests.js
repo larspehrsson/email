@@ -1462,39 +1462,50 @@ describe('search', () => {
       assert.ok(!folders.some((f) => /^(Trash|Spam|Junk)$/.test(f.trim())), `no Trash or Spam: ${[...new Set(folders)]}`);
       assert.equal(await (await trashOption()).getAttribute('aria-checked'), 'false', 'off to begin with');
       await page.keyboard.press('Escape');
-      // Clicked: those too, the option ticked, nothing left to say.
-      await note.click();
-      await page.waitForFunction((n) => document.querySelector('.search-count span')?.textContent?.replace(/[^\d]/g, '') === String(n), shown + hidden);
-      assert.equal((await note.textContent()).trim(), 'Exclude Trash and Spam', 'in its place, the way back');
-      assert.equal(await (await trashOption()).getAttribute('aria-checked'), 'true');
-      await page.keyboard.press('Escape');
-      // Clicked: left out again, the option unticked.
-      await note.click();
-      await page.waitForFunction((n) => document.querySelector('.search-count span')?.textContent?.replace(/[^\d]/g, '') === String(n), shown);
-      await hasText(note, more, 'counted again');
-      assert.equal(await (await trashOption()).getAttribute('aria-checked'), 'false');
-      // Ticked and unticked in the options: the same.
-      await (await trashOption()).click();
-      await page.keyboard.press('Escape');
-      await page.waitForFunction((n) => document.querySelector('.search-count span')?.textContent?.replace(/[^\d]/g, '') === String(n), shown + hidden);
-      await (await trashOption()).click();
-      await page.keyboard.press('Escape');
-      assert.equal(await count(), shown);
-      await hasText(note, more);
-      // Kept, as the other options are, and in sight while on: over the count, in the placeholder.
       const scopeLine = () => page.locator('.search-scope').textContent();
-      assert.equal((await scopeLine()).trim(), 'All folders · Match in: Everything');
+      const showing = (n) => page.waitForFunction((n) => document.querySelector('.search-count span')?.textContent?.replace(/[^\d]/g, '') === String(n), n);
+      // Clicked: those too, for this search only (as a conversation's hidden messages): in sight
+      // over the count, the way back in the link's place, the option as it was and nothing kept.
       await note.click();
-      await page.waitForFunction((n) => document.querySelector('.search-count span')?.textContent?.replace(/[^\d]/g, '') === String(n), shown + hidden);
+      await showing(shown + hidden);
+      assert.equal((await note.textContent()).trim(), 'Exclude Trash and Spam', 'in its place, the way back');
       assert.equal((await scopeLine()).trim(), 'All folders · with Trash and Spam · Match in: Everything');
+      assert.equal(await (await trashOption()).getAttribute('aria-checked'), 'false', 'the option untouched');
+      await page.keyboard.press('Escape');
+      assert.notEqual(await page.evaluate(() => localStorage.getItem('ui.searchTrash')), 'true', 'not kept');
+      // Changing its words is the same search, refined: still in.
+      await page.fill('.search-field input', 'northwind');
+      assert.equal(await count(), shown + hidden, 'kept while refining');
+      await hasText(note, 'Exclude Trash and Spam');
+      // Clicked: left out again.
+      await note.click();
+      await showing(shown);
+      await hasText(note, more, 'counted again');
+      assert.equal((await scopeLine()).trim(), 'All folders · Match in: Everything');
+      // Shown again, then the search cleared: the next one leaves them out.
+      await note.click();
+      await showing(shown + hidden);
+      await page.fill('.search-field input', '');
+      assert.equal(await page.locator('.search-field input').getAttribute('placeholder'), 'Search all folders · everything');
+      await page.fill('.search-field input', 'Northwind');
+      assert.equal(await count(), shown, 'a new search leaves them out');
+      await hasText(note, more);
+      // Ticked in the options: kept, as the other options are, and in sight while on, over the
+      // count and in the placeholder. No link then: it's unticked where it was ticked.
+      await (await trashOption()).click();
+      await page.keyboard.press('Escape');
+      await showing(shown + hidden);
+      assert.equal((await scopeLine()).trim(), 'All folders · with Trash and Spam · Match in: Everything');
+      assert.equal(await note.count(), 0, 'no link while the option is on');
       await page.fill('.search-field input', '');
       assert.equal(await page.locator('.search-field input').getAttribute('placeholder'), 'Search all folders · with trash and spam · everything');
       assert.equal(await page.evaluate(() => localStorage.getItem('ui.searchTrash')), 'true', 'kept for the next start');
       await page.fill('.search-field input', 'Northwind');
       assert.equal(await count(), shown + hidden, 'still in for the next search');
-      await hasText(note, 'Exclude Trash and Spam');
-      await note.click();
+      await (await trashOption()).click();
+      await page.keyboard.press('Escape');
       assert.equal(await count(), shown);
+      await hasText(note, more);
       assert.equal((await scopeLine()).trim(), 'All folders · Match in: Everything');
       // A search of one folder has all of its own: the option doesn't apply, nothing is left out.
       const menu = await searchOptions(page);
@@ -2265,6 +2276,40 @@ describe('saved searches in Favorites', () => {
       const keys = await page.evaluate(() => JSON.parse(localStorage.getItem('ui.favoriteFolders')));
       assert.ok(keys.every((k) => typeof k === 'string'), 'still a list of strings');
       assert.deepEqual(keys, ['john.doe@example.com\u0000Receipts', 'john.doe@example.com\u0000Work', 'search:abc']);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test("a saved search opens as its badge counts: Trash and Spam shown by the count's link were for the search before", async () => {
+    const { page, errors, close } = await open({
+      threaded: false,
+      init: () => {
+        if (localStorage.getItem('test.seeded')) return;
+        localStorage.setItem('test.seeded', '1');
+        localStorage.setItem('ui.favoriteFolders', JSON.stringify(['search:nw']));
+        localStorage.setItem('ui.savedSearches', JSON.stringify([{ id: 'nw', name: 'Northwind', query: 'Northwind', scope: 'accounts', fields: null }]));
+      },
+    });
+    try {
+      const note = page.locator('.search-trash');
+      const scopeLine = () => page.locator('.search-scope').textContent();
+      // A search of every folder, with those only in Trash and Spam shown by the link.
+      await page.fill('.search-field input', 'Northwind');
+      await note.waitFor();
+      await note.click();
+      await hasText(note, 'Exclude Trash and Spam');
+      assert.match((await scopeLine()).trim(), /with Trash and Spam/);
+      // The saved search: without them, as its badge counts, the link back to say how many.
+      await page.locator('.sidebar .favorites .saved-search').click();
+      await page.waitForFunction(() => document.querySelector('.favorites .saved-search.selected'));
+      await resultCount(page);
+      assert.equal((await scopeLine()).trim(), 'All accounts · Match in: Everything');
+      await page.waitForFunction(() => /more in Trash and Spam$/.test(document.querySelector('.search-trash')?.textContent?.trim() ?? ''));
+      const menu = await searchOptions(page);
+      assert.equal(await menu.getByRole('menuitemcheckbox', { name: 'Trash and Spam' }).getAttribute('aria-checked'), 'false', 'the option untouched');
+      await page.keyboard.press('Escape');
       assert.deepEqual(errors, []);
     } finally {
       await close();

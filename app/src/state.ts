@@ -252,6 +252,8 @@ export function setSearchQuery(q: string): void {
     preSearchSelection = selectedSummary();
     pickedInSearch = false;
   } else if (was && !now) {
+    // Trash and Spam shown by the results' link were for that search.
+    setSearchTrashOnce(false);
     const before = preSearchSelection;
     preSearchSelection = null;
     const picked = pickedInSearch ? selectedSummary() : null;
@@ -271,9 +273,19 @@ export function setSearchQuery(q: string): void {
 const [searchTrash, setSearchTrashSig] = createSignal<boolean>(loadPref<boolean>('ui.searchTrash', false) === true);
 export { searchTrash };
 export function setSearchTrash(on: boolean): void {
+  // The option, ticked or unticked, says it all: no one-off showing stays on beside it.
+  setSearchTrashOnce(false);
   setSearchTrashSig(on);
   savePref('ui.searchTrash', on);
 }
+/** Trash and Spam shown for this search only, by the results' "N more in Trash and Spam" (as a
+ *  conversation's hidden messages are shown): not kept, and the option stays as it is. Over when
+ *  the search is cleared or a saved search opens; changing its words keeps it. */
+const [searchTrashOnce, setSearchTrashOnce] = createSignal(false);
+export { searchTrashOnce, setSearchTrashOnce };
+/** Whether a search of every folder finds what's only in Trash or Spam now: the option, or this
+ *  search's one-off showing. */
+export const searchTrashNow = () => searchTrash() || searchTrashOnce();
 
 export function setSearchScope(s: SearchScope): void {
   setSearchView(null);
@@ -296,6 +308,8 @@ export interface SearchView {
 }
 const [searchView, setSearchView] = createSignal<SearchView | null>(null);
 export function openSearchView(v: SearchView): void {
+  // A saved search opens as its badge counts: with Trash and Spam only if the option says so.
+  setSearchTrashOnce(false);
   setSearchQuery(v.query);
   setSearchView(v);
 }

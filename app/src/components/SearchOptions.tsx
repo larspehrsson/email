@@ -8,6 +8,7 @@ import {
   searchScopeNow,
   searchFieldsNow,
   searchTrash,
+  searchTrashNow,
   activeSearchView,
   selectedFolderId,
   setSearchFields,
@@ -42,7 +43,7 @@ const fieldsShown = (): SearchField[] => searchFieldsNow() ?? ALL_SEARCH_FIELDS;
  *  folder's search has all of its own, so it doesn't say). */
 export const scopeLabel = () =>
   (scope() === 'accounts' ? 'All accounts' : scope() === 'all' ? 'All folders' : folderName()) +
-  (scope() !== 'folder' && searchTrash() ? ' · with Trash and Spam' : '');
+  (scope() !== 'folder' && searchTrashNow() ? ' · with Trash and Spam' : '');
 const allFields = () => ALL_SEARCH_FIELDS.every((f) => fieldsShown().includes(f));
 /** Match in › Headers is ticked: a saved search's own, while one is open. */
 const headersShown = () => (searchFieldsNow() ?? []).includes('headers');

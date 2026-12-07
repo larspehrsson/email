@@ -11,7 +11,7 @@ import {
   searchQuery,
   searchScopeNow,
   searchFieldsNow,
-  searchTrash,
+  searchTrashNow,
   activeSearchView,
   selectedFolderId,
   threaded,
@@ -249,7 +249,7 @@ export function App() {
       folderId: searchScopeNow() === 'folder' ? (activeSearchView()?.folderId ?? f.id) : null,
       query: q,
       fields: searchFieldsNow(),
-      trash: searchTrash(),
+      trash: searchTrashNow(),
       // View options › Show applies to the results too (the same choice as the folder's).
       filter: listFilter(),
       sort: listSort(),

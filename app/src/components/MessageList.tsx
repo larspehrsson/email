@@ -48,7 +48,9 @@ import {
   revealRequest,
   listFilter,
   setListFilter,
-  setSearchTrash,
+  searchTrash,
+  searchTrashOnce,
+  setSearchTrashOnce,
   filterOn,
   filterLabel,
   NO_FILTER,
@@ -1277,18 +1279,19 @@ export function MessageList(props: {
                 <Show when={model.state.total != null && trashLeftOut() > 0}>
                   <button
                     class="search-trash"
-                    title={`${fmtNum(trashLeftOut())} more found only in Trash or Spam: show all (Search options › Trash and Spam)`}
-                    onClick={() => setSearchTrash(true)}
+                    title={`${fmtNum(trashLeftOut())} more found only in Trash or Spam: show them for this search (Search options › Trash and Spam: always)`}
+                    onClick={() => setSearchTrashOnce(true)}
                   >
                     {fmtNum(trashLeftOut())} more in Trash and Spam
                   </button>
                 </Show>
-                {/* They're in (by that link or Search options): the way back, in the same place. */}
-                <Show when={model.state.total != null && applied()?.folderId == null && applied()?.trash}>
+                {/* They're in by that link, for this search: the way back, in the same place. (In by
+                    Search options, they're left out there again, where they were put in.) */}
+                <Show when={model.state.total != null && applied()?.folderId == null && applied()?.trash && searchTrashOnce() && !searchTrash()}>
                   <button
                     class="search-trash"
-                    title="Leave out what's only in Trash or Spam again (Search options › Trash and Spam)"
-                    onClick={() => setSearchTrash(false)}
+                    title="Leave out what's only in Trash or Spam again"
+                    onClick={() => setSearchTrashOnce(false)}
                   >
                     Exclude Trash and Spam
                   </button>
