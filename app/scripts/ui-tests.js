@@ -2643,7 +2643,7 @@ describe('accounts', () => {
     }
   });
 
-  test('Quit (Linux, Windows): in View options and Ctrl+Q, from a dialog too; with an export running it asks first', async () => {
+  test('Quit (Linux, Windows): in View options and Ctrl+Q, from a dialog too; with an export running it asks first', { skip: process.platform === 'darwin' && 'macOS quits from the app menu' }, async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
       const quits = () => page.evaluate(() => window.__quits ?? 0);
