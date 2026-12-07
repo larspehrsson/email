@@ -10,6 +10,7 @@ import {
   activeSearchView,
   selectedFolderId,
   setSearchFields,
+  setSearchHeaders,
   setSearchScope,
   toggleSearchField,
   type SearchScope,
@@ -22,7 +23,8 @@ import { CheckIcon, FunnelIcon } from './Icons';
 // The search options, in one menu behind an icon after the search field: where to look (All
 // accounts, All folders, the current folder), what plain words are matched in (Match in: any
 // of them together; it stays open while ticking, ⌥/Alt-click ticks only that one, Everything
-// ticks them all or unticks them all). The funnel is accent-colored while Match in narrows
+// ticks them all or unticks them all, Headers with them; Headers, off to begin with, adds every
+// header's name and value, as X-Mailer or a calendar's: ⌥/Alt-click looks only there). The funnel is accent-colored while Match in narrows
 // the search. (Unread, starred and with attachments only are View options › Show,
 // which the results' header has as a folder's does.)
 
@@ -35,21 +37,26 @@ const folderName = () => folderById(activeSearchView()?.folderId ?? selectedFold
 /** The fields plain words are matched in now (a saved search's own, else as chosen). */
 const fieldsShown = (): SearchField[] => searchFieldsNow() ?? ALL_SEARCH_FIELDS;
 export const scopeLabel = () => (scope() === 'accounts' ? 'All accounts' : scope() === 'all' ? 'All folders' : folderName());
-const allFields = () => fieldsShown().length === ALL_SEARCH_FIELDS.length;
+const allFields = () => ALL_SEARCH_FIELDS.every((f) => fieldsShown().includes(f));
+/** Match in › Headers is ticked: a saved search's own, while one is open. */
+const headersShown = () => (searchFieldsNow() ?? []).includes('headers');
+/** The fields that stay ticked when Headers is ticked or unticked (a saved search's become the
+ *  search's, as ticking another box does). */
+const fieldsBesideHeaders = () => fieldsShown().filter((f) => f !== 'headers');
 /** What plain words are matched in: "Everything", the fields ticked ("Subject, Sender"), or
  *  with most of them ticked, those that aren't ("All but Text"); "Nothing". */
 export const fieldsLabel = (): string => {
   const on = SEARCH_FIELDS.filter((f) => fieldsShown().includes(f.field)).map((f) => f.label);
   const off = SEARCH_FIELDS.filter((f) => !fieldsShown().includes(f.field)).map((f) => f.label);
-  if (!off.length) return 'Everything';
-  if (!on.length) return 'Nothing';
-  return on.length > off.length ? `All but ${off.join(', ')}` : on.join(', ');
+  const fields = !off.length ? 'Everything' : !on.length ? '' : on.length > off.length ? `All but ${off.join(', ')}` : on.join(', ');
+  if (headersShown()) return fields ? `${fields}, Headers` : 'Headers';
+  return fields || 'Nothing';
 };
 /** The search field's placeholder: what a search will look through, before typing. */
 export const searchPlaceholder = () => `Search ${scope() === 'folder' ? folderName() : scopeLabel().toLowerCase()} · ${fieldsLabel().toLowerCase()}`;
-/** Match in narrows the search: the funnel is accent-colored (the line over the results and
- *  the placeholder say how). */
-const narrowed = () => !allFields();
+/** Match in isn't the usual (Everything, no headers): the funnel is accent-colored (the line
+ *  over the results and the placeholder say how). */
+const narrowed = () => !allFields() || headersShown();
 
 export function SearchOptions() {
   const [anchor, setAnchor] = createSignal<HTMLElement | null>(null);
@@ -61,7 +68,7 @@ export function SearchOptions() {
         aria-label="Search options"
         aria-haspopup="menu"
         aria-expanded={!!anchor()}
-        title={`Search options: ${scopeLabel()}${allFields() ? '' : ', some fields'}`}
+        title={`Search options: ${scopeLabel()}${allFields() ? '' : ', some fields'}${headersShown() ? ', headers' : ''}`}
         onClick={(e) => setAnchor(anchor() ? null : e.currentTarget)}
       >
         <FunnelIcon />
@@ -139,19 +146,35 @@ function OptionsMenu(props: { anchor: HTMLElement; onClose: (refocus: boolean) =
         {radio('folder', folderName, 'Only this folder')}
         <div class="vm-sep" />
         <div class="vm-section">Match in</div>
-        {check(allFields, 'Everything', 'Look for plain words everywhere (again: nowhere, to tick one or two)', () =>
-          setSearchFields(allFields() ? [] : ALL_SEARCH_FIELDS),
-        )}
+        {check(allFields, 'Everything', 'Look for plain words everywhere, the headers too (again: nowhere, to tick one or two)', () => {
+          // The headers with the rest: on with them, off with them.
+          const on = !allFields();
+          setSearchFields(on ? ALL_SEARCH_FIELDS : []);
+          setSearchHeaders(on);
+        })}
         <For each={SEARCH_FIELDS}>
           {(f) =>
             check(
               () => fieldsShown().includes(f.field),
               f.label,
               `Match plain words in ${f.label.toLowerCase()} · ${ALT}-click: only ${f.label.toLowerCase()}`,
-              (e) => toggleSearchField(f.field, e.altKey),
+              (e) => {
+                if (e.altKey) setSearchHeaders(false);
+                toggleSearchField(f.field, e.altKey);
+              },
             )
           }
         </For>
+        {check(
+          headersShown,
+          'Headers',
+          `Also match plain words in every header, as X-Mailer or a calendar's · ${ALT}-click: only the headers`,
+          (e) => {
+            const on = !headersShown();
+            setSearchFields(e.altKey ? [] : fieldsBesideHeaders());
+            setSearchHeaders(e.altKey || on);
+          },
+        )}
       </div>
     </Portal>
   );
