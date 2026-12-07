@@ -13,7 +13,6 @@ import {
   searchFieldsNow,
   searchQuery,
   searchScopeNow,
-  searchTrash,
   selectedFolderId,
   type SearchScope,
   type SearchView,
@@ -317,9 +316,8 @@ async function countOne(s: SavedSearch): Promise<SearchCount | null> {
   // Every account only with more than one (as the search does); with one, that account.
   const accountId = v.scope === 'accounts' ? (list.length > 1 ? null : list[0]!.id) : v.accountId!;
   const folderId = v.scope === 'folder' ? v.folderId! : null;
-  // Without what's only in Trash or Spam, as its results are (unless Search options › Trash
-  // and Spam is ticked).
-  const hideTrash = folderId == null && !searchTrash();
+  // Without what's only in Trash or Spam, as its results begin.
+  const hideTrash = folderId == null;
   const [all, unread] = await Promise.all([
     api.searchMessages(accountId, folderId, s.query, 0, 0, s.fields, hideTrash ? { hideTrash } : undefined, 'received'),
     api.searchMessages(accountId, folderId, s.query, 0, 0, s.fields, { read: false, hideTrash }, 'received'),
@@ -371,11 +369,10 @@ createRoot(() => {
       void recount();
     }, ms);
   };
-  // Saved, removed or changed, accounts and folders arriving (one scoped to them can be counted),
-  // or Trash and Spam ticked or unticked.
+  // Saved, removed or changed, or accounts and folders arriving (one scoped to them can be counted).
   let last = '';
   createEffect(() => {
-    const sig = JSON.stringify([searches().map((s) => [s.id, s.query, s.scope, s.account, s.path, s.fields]), (accounts() ?? []).map((a) => a.id), Object.keys(foldersByAccount).length, searchTrash()]);
+    const sig = JSON.stringify([searches().map((s) => [s.id, s.query, s.scope, s.account, s.path, s.fields]), (accounts() ?? []).map((a) => a.id), Object.keys(foldersByAccount).length]);
     if (sig !== last) {
       last = sig;
       soon(50);

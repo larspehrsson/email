@@ -252,6 +252,8 @@ export function setSearchQuery(q: string): void {
     preSearchSelection = selectedSummary();
     pickedInSearch = false;
   } else if (was && !now) {
+    // Trash and Spam were for that search: the next one leaves them out again.
+    setSearchTrashSig(false);
     const before = preSearchSelection;
     preSearchSelection = null;
     const picked = pickedInSearch ? selectedSummary() : null;
@@ -265,13 +267,13 @@ export function setSearchQuery(q: string): void {
   }
 }
 
-/** Search options › Trash and Spam: a search of every folder finds what's only in them too
- *  (else the results' header counts it, with Show all to tick this). */
-const [searchTrash, setSearchTrashSig] = createSignal<boolean>(loadPref<boolean>('ui.searchTrash', false) === true);
+/** Search options › Trash and Spam: this search of every folder finds what's only in them
+ *  too (else the results' header counts it, a click away). Only until the search is cleared:
+ *  each search, and each start of the app, begins without them. */
+const [searchTrash, setSearchTrashSig] = createSignal<boolean>(false);
 export { searchTrash };
 export function setSearchTrash(on: boolean): void {
   setSearchTrashSig(on);
-  savePref('ui.searchTrash', on);
 }
 
 export function setSearchScope(s: SearchScope): void {

@@ -1481,6 +1481,15 @@ describe('search', () => {
       await page.keyboard.press('Escape');
       assert.equal(await count(), shown);
       await hasText(note, more);
+      // In for this search only: cleared and searched again, they're left out again.
+      await note.click();
+      await page.waitForFunction((n) => document.querySelector('.search-count span')?.textContent?.replace(/[^\d]/g, '') === String(n), shown + hidden);
+      await page.fill('.search-field input', '');
+      await page.fill('.search-field input', 'Northwind');
+      assert.equal(await count(), shown);
+      await hasText(note, more, 'left out again');
+      assert.equal(await (await trashOption()).getAttribute('aria-checked'), 'false');
+      await page.keyboard.press('Escape');
       // A search of one folder has all of its own: the option doesn't apply, nothing is left out.
       const menu = await searchOptions(page);
       await menu.getByRole('menuitemradio', { name: 'All folders' }).waitFor();
