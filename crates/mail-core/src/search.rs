@@ -5,7 +5,8 @@
 //! Syntax: words are ANDed and prefix-matched across sender, recipients, subject and the
 //! message's text; `"quoted phrases"`; `from:`, `to:`, `subject:`, `body:`, `attachment:`,
 //! `header:` restrict a term to one field; `-term` excludes. Anything FTS5 would treat as an operator is quoted, so
-//! arbitrary input is safe.
+//! arbitrary input is safe. `tag:` and the states (`is:starred`, `is:unread`, `is:read`,
+//! `has:attachment`) aren't text: they're split out first (`split_tags`, `split_states`).
 
 #[derive(Debug, PartialEq)]
 struct Term {
@@ -101,6 +102,56 @@ pub fn split_tags(query: &str) -> (String, Vec<String>) {
         rest.push(c);
     }
     (rest, tags)
+}
+
+/// A message's state a search can ask for, as View options › Show can.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Starred,
+    Unread,
+    Read,
+    Attachment,
+}
+
+impl State {
+    fn parse(prefix: &str, value: &str) -> Option<State> {
+        Some(match (prefix.to_ascii_lowercase().as_str(), value.to_ascii_lowercase().as_str()) {
+            ("is", "starred" | "flagged") => State::Starred,
+            ("is", "unread") => State::Unread,
+            ("is", "read") => State::Read,
+            ("has", "attachment" | "attachments") => State::Attachment,
+            _ => return None,
+        })
+    }
+
+    /// The condition on `messages m`, as `ListFilter`'s.
+    pub fn sql(self) -> &'static str {
+        match self {
+            State::Starred => "(m.flags & 2) != 0",
+            State::Unread => "(m.flags & 1) = 0",
+            State::Read => "(m.flags & 1) != 0",
+            State::Attachment => "m.has_attachments != 0",
+        }
+    }
+}
+
+/// Split the states (`is:starred`, `-is:read`, `has:attachment`…) out of a query: (rest of the
+/// query, each state and whether it's negated). One this doesn't know stays in the query, as text.
+pub fn split_states(query: &str) -> (String, Vec<(State, bool)>) {
+    let mut rest = String::new();
+    let mut states = Vec::new();
+    for word in query.split_inclusive(char::is_whitespace) {
+        let token = word.trim_end();
+        let (negated, bare) = match token.strip_prefix('-') {
+            Some(b) => (true, b),
+            None => (false, token),
+        };
+        match bare.split_once(':').and_then(|(p, v)| State::parse(p, v)) {
+            Some(state) => states.push((state, negated)),
+            None => rest.push_str(word),
+        }
+    }
+    (rest, states)
 }
 
 /// Fields a plain (unprefixed) term may match.
@@ -209,6 +260,16 @@ mod tests {
         assert_eq!(super::split_tags("invoice tag:work"), ("invoice ".to_string(), vec!["work".to_string()]));
         assert_eq!(super::split_tags("tag:\"to do\" from:bob"), (" from:bob".to_string(), vec!["to do".to_string()]));
         assert_eq!(super::split_tags("hashtag:x"), ("hashtag:x".to_string(), vec![]));
+    }
+
+    #[test]
+    fn state_terms() {
+        use super::State::*;
+        assert_eq!(super::split_states("is:starred invoice"), ("invoice".to_string(), vec![(Starred, false)]));
+        assert_eq!(super::split_states("from:bob -is:read HAS:Attachments"), ("from:bob ".to_string(), vec![(Read, true), (Attachment, false)]));
+        assert_eq!(super::split_states("is:flagged"), (String::new(), vec![(Starred, false)]));
+        // Unknown states are text, as any word with a colon is.
+        assert_eq!(super::split_states("is:important this:that"), ("is:important this:that".to_string(), vec![]));
     }
 
     #[test]

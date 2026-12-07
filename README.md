@@ -111,7 +111,9 @@ both in the options next to the search field. Mail that's only in Trash or Spam 
 search of every folder: the count says how many more are there, and clicking it shows them for that search
 ("Exclude Trash and Spam" leaves them out again). To always include them, tick Trash and Spam in the options. The results sort and filter (unread, starred, with
 attachments) with View options, as a folder does. It understands
-`from:`, `to:`, `subject:`, `body:`, `attachment:`, `header:`, `"exact phrases"` and `-exclusions`.
+`from:`, `to:`, `subject:`, `body:`, `attachment:`, `header:`, `"exact phrases"` and `-exclusions`,
+and a message's state as View options shows it: `is:starred`, `is:unread`, `is:read` and
+`has:attachment` (`-is:read` too). Saved, `is:starred` shows with a star.
 The words you searched for are marked in the message you open, and Ctrl/⌘+F finds text in
 it (Enter for the next match). Select several results, or all of them (Ctrl+A, ⌘A on a
 Mac), to archive, delete, tag or move them at once, each from the folder it's in.

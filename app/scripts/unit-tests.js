@@ -15,6 +15,7 @@ import { folderLayout } from '../src/lib/folderLayout.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
 import { translator } from '../src/lib/i18n.ts';
+import { parseQuery } from '../src/lib/query.ts';
 import { en } from '../src/locales/en.ts';
 import { uiTextProblems } from './ui-text-check.js';
 
@@ -480,4 +481,10 @@ test('the English text has no group named other (that marks a count)', () => {
 
 test('UI text: US spelling, and none inline in a file that uses t() (scripts/ui-text-check.js)', () => {
   assert.deepEqual(uiTextProblems(), []);
+});
+
+test('is: and has: terms are states, not words; one search doesn\'t know is text', () => {
+  const t = parseQuery('invoice -is:read HAS:Attachments is:important');
+  assert.deepEqual(t.map((x) => [x.field, x.state ?? null, x.neg]), [['any', null, false], ['state', 'read', true], ['state', 'attachment', false], ['any', null, false]]);
+  assert.deepEqual(t[3].words, ['is', 'important']);
 });

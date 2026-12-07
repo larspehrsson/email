@@ -2240,9 +2240,10 @@ impl Store {
         offset: u32,
     ) -> Result<Option<(String, Vec<Box<dyn rusqlite::ToSql>>)>> {
         // `tag:work` / `tag:"to do"` / `tag:$label2` terms filter by keyword; the rest is FTS.
-        let (rest, tag_terms) = crate::search::split_tags(query);
+        let (rest, states) = crate::search::split_states(query);
+        let (rest, tag_terms) = crate::search::split_tags(&rest);
         let terms = crate::search::terms(&rest, fields);
-        if terms.is_none() && tag_terms.is_empty() {
+        if terms.is_none() && tag_terms.is_empty() && states.is_empty() {
             return Ok(None);
         }
         let keywords: Vec<String> = tag_terms.iter().map(|t| self.tag_keyword(t)).collect::<Result<_>>()?;
@@ -2275,6 +2276,17 @@ impl Store {
         for k in &keywords {
             args.push(Box::new(format!("% {} %", k.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))));
             scope.push_str(&format!(" AND m.keywords LIKE ?{} ESCAPE '\\'", args.len()));
+        }
+        // `is:starred`, `-is:read`…: as the Show filter, one opened since stays (read now, say).
+        for (state, negated) in states {
+            let cond = if negated { format!("NOT ({})", state.sql()) } else { state.sql().to_string() };
+            match filter.keep.is_empty() {
+                true => scope.push_str(&format!(" AND {cond}")),
+                false => {
+                    let ids = filter.keep.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+                    scope.push_str(&format!(" AND ({cond} OR m.id IN ({ids}))"));
+                }
+            }
         }
         Ok(Some((scope, args)))
     }
@@ -6182,6 +6194,45 @@ mod tests {
         let older = store.list_messages(id("Older"), 0, 100).unwrap().messages;
         assert_eq!(older.len(), 30);
         assert!(older.iter().all(|m| m.has_body), "bodies restored from the stash");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_by_state_as_view_options_show_does() {
+        let dir = std::env::temp_dir().join(format!("mail-core-search-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("x@example.com", "x", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let mk = |uid: u32, subject: &str, flags: i64, has_attachments: bool| HeaderRecord {
+            gm_msgid: None,
+            gm_labels: None,
+            subject: subject.into(),
+            flags,
+            has_attachments,
+            ..rec(uid, 0, &[])
+        };
+        // Read and starred; unread with a file; read.
+        store
+            .upsert_headers(acct.id, inbox, &[mk(1, "Invoice March", 3, false), mk(2, "Invoice April", 0, true), mk(3, "Lunch", 1, false)], &HashMap::new())
+            .unwrap();
+        let hits = |q: &str, keep: Vec<i64>| -> Vec<String> {
+            let filter = ListFilter { keep, ..Default::default() };
+            let page = store.search_with(acct.id, None, q, &[], &filter, ListSort::Received, 0, 50).unwrap();
+            page.messages.into_iter().map(|m| m.subject).collect()
+        };
+        assert_eq!(hits("is:starred", vec![]), ["Invoice March"], "a state alone is a search");
+        assert_eq!(hits("invoice is:unread", vec![]), ["Invoice April"]);
+        assert_eq!(hits("-is:read", vec![]), ["Invoice April"]);
+        assert_eq!(hits("has:attachment", vec![]), ["Invoice April"]);
+        assert_eq!(hits("is:read -is:starred", vec![]), ["Lunch"]);
+        assert!(hits("is:starred is:unread", vec![]).is_empty());
+        // One opened from the results stays in them, as with the Show filter (read now, say).
+        let april = store.search(acct.id, None, "april", &[], 0, 5).unwrap().messages[0].id;
+        assert_eq!(hits("is:read", vec![april]), ["Lunch", "Invoice April", "Invoice March"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

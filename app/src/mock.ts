@@ -1465,6 +1465,13 @@ export function createMockBackend(): Backend {
         const filesT = tokenize((meta.get(m.id)?.attachments ?? []).map((a) => a.name).join(' '));
         const headT = () => tokenize(sourceHeaders(m).join(' '));
         const ok = terms.every((t) => {
+          // A state, as the Show filter: one opened since stays.
+          if (t.state) {
+            if ((filter?.keep ?? []).includes(m.id)) return true;
+            const on =
+              t.state === 'starred' ? m.flagged : t.state === 'unread' ? m.unread : t.state === 'read' ? !m.unread : m.hasAttachments;
+            return t.neg ? !on : on;
+          }
           const hit =
             t.field === 'tag'
               ? hasTag(m, t.raw)

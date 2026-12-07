@@ -2168,6 +2168,31 @@ describe('saved searches in Favorites', () => {
     }
   });
 
+  test('is:starred, -is:read and has:attachment find what View options › Show would', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // Each search's rows all have what it asked for (the last search's go as its own come).
+      const all = (q, sel) =>
+        page.fill('.search-field input', q).then(() =>
+          page.waitForFunction(
+            (sel) => {
+              const rows = [...document.querySelectorAll('.search-layer .row')];
+              return rows.length > 0 && rows.every((r) => r.matches(sel));
+            },
+            sel,
+            { timeout: 5000 },
+          ),
+        );
+      await all('is:starred', ':has(.row-icons .star)');
+      await all('-is:read', '.unread');
+      await all('has:attachment', ':has(.row-icons .clip)');
+      await all('is:read', ':not(.unread)');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test("a saved search's icon says what it's about: a sender, a recipient, an attachment; else a magnifier", async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -2176,6 +2201,7 @@ describe('saved searches in Favorites', () => {
         ['to:"John Doe"', 'to'],
         ['cc:john', 'to'],
         ['attachment:invoice', 'attachment'],
+        ['is:starred', 'starred'],
         ['from:jane invoice', 'search'],
         ['-from:jane', 'search'],
         ['subject:invoice', 'search'],

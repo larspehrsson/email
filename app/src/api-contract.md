@@ -222,6 +222,7 @@ Matches sender (name + address), recipients (To/Cc names + addresses), subject a
 - `from:x`, `to:x`, `subject:x`, `body:x`, `attachment:x`, `header:x` — restrict a term to one field (`from:"Ada L"` works); these override `fields`. `header:` looks in every header's name and value (`header:X-Mailer:Acme`: that header with that value, as a phrase), for messages whose body is downloaded
 - `-word` — exclude
 - `tag:work`, `tag:"to do"`, `tag:$label2` — messages with that tag (by tag name or keyword); may be used alone
+- `is:starred` (`is:flagged`), `is:unread`, `is:read`, `has:attachment` — the message's state, as `filter` does (a result in `filter.keep` stays); `-` negates; may be used alone. Any other `is:`/`has:` is text
 
 ## macOS menu events
 

@@ -48,6 +48,9 @@ const EXAMPLES: [string, string][] = [
   ['header:eventCreated', 'headers only (a calendar invitation\'s)'],
   ['tag:work', 'tagged Work'],
   ['tag:"to do"', 'tag with spaces'],
+  ['is:starred', 'starred'],
+  ['-is:read', 'unread'],
+  ['has:attachment', 'with attachments'],
 ];
 const HELP_W = 340;
 

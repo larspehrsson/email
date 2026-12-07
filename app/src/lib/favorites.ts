@@ -197,8 +197,10 @@ export function tagOf(query: string): string | null {
 }
 
 /** What a saved search is plainly about, for its icon: one `from:`, `to:` or `attachment:` term
- *  (or its other spellings: `cc:`, `file:`…) and nothing else. Anything else is just a search. */
-export function searchKindOf(query: string): 'from' | 'to' | 'attachment' | null {
+ *  (or its other spellings: `cc:`, `file:`…), or `is:starred`, and nothing else. Anything else
+ *  is just a search. */
+export function searchKindOf(query: string): 'from' | 'to' | 'attachment' | 'starred' | null {
+  if (/^is:(starred|flagged)$/i.test(query.trim())) return 'starred';
   const m = /^([a-z]+):(?:"[^"]+"|\S+)$/i.exec(query.trim());
   switch (m?.[1]?.toLowerCase()) {
     case 'from':

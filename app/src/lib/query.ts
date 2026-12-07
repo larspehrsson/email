@@ -1,7 +1,7 @@
 // Tiny parser for the quick-search syntax (see api-contract.md). Used by the mock backend
 // and for highlighting matched words in result rows. The real matching happens in core.
 
-export type Field = 'any' | 'from' | 'to' | 'subject' | 'body' | 'attachment' | 'header' | 'tag';
+export type Field = 'any' | 'from' | 'to' | 'subject' | 'body' | 'attachment' | 'header' | 'tag' | 'state';
 
 export interface Term {
   field: Field;
@@ -10,7 +10,21 @@ export interface Term {
   neg: boolean;
   /** the term's text as typed (quotes removed) — tag: matches it whole */
   raw: string;
+  /** `is:starred`, `-is:read`, `has:attachment`: a message's state, as View options › Show */
+  state?: State;
 }
+
+export type State = 'starred' | 'unread' | 'read' | 'attachment';
+
+/** The states search knows (as the core's `search::State`); any other `is:x` is text. */
+const STATES: Record<string, State> = {
+  'is:starred': 'starred',
+  'is:flagged': 'starred',
+  'is:unread': 'unread',
+  'is:read': 'read',
+  'has:attachment': 'attachment',
+  'has:attachments': 'attachment',
+};
 
 /** Lowercase and strip accents. */
 export function norm(s: string): string {
@@ -27,6 +41,11 @@ export function parseQuery(q: string): Term[] {
   const out: Term[] = [];
   for (const m of q.matchAll(TERM_RE)) {
     const raw = m[3] ?? m[4] ?? '';
+    const state = !m[2] ? STATES[raw.toLowerCase()] : undefined;
+    if (state) {
+      out.push({ field: 'state', words: [], neg: !!m[1], raw, state });
+      continue;
+    }
     const words = tokenize(raw);
     if (words.length === 0) continue;
     out.push({ field: (m[2]?.toLowerCase() as Field | undefined) ?? 'any', words, neg: !!m[1], raw });

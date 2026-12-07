@@ -73,6 +73,9 @@ export function SavedSearchIcon(props: { query: string; size?: number }) {
       <Match when={kind() === 'attachment'}>
         <PaperclipIcon size={props.size} />
       </Match>
+      <Match when={kind() === 'starred'}>
+        <StarIcon size={props.size} />
+      </Match>
     </Switch>
   );
 }
