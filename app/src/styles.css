@@ -787,7 +787,8 @@ body.resizing iframe {
   color: var(--rs-text, var(--text));
   /* Content is 56px (20px line + 2px gap + two 17px lines); centre it in the row. */
   padding: calc((var(--row-h) - 56px) / 2) 14px 0 11px;
-  border-radius: 8px;
+  /* square where the row beside it is selected too (MessageList, inline: `rowRadius`) */
+  border-radius: var(--row-radius, 8px);
 }
 /* hairline between rows, inset to align with text */
 .row-inner::after {

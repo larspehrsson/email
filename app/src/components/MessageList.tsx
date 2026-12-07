@@ -780,6 +780,19 @@ export function MessageList(props: {
   const isSelected = createSelector(selectedId);
   /** Shown as selected: the rows picked together, or else the open one. */
   const shownSelected = (id: number) => (multiPicked() ? picked().has(id) : isSelected(id));
+  const shownAt = (i: number) => {
+    const r = model.row(i);
+    return !!r && shownSelected(r.id);
+  };
+  /** A selected row's corners: square where the row beside it is selected too, so a run of
+   *  them is one block, rounded at its ends (a group's header ends a run). */
+  const rowRadius = (i: number): Record<string, string> => {
+    if (!multiPicked() || !shownAt(i)) return {};
+    const up = !startsGroup(groups(), i) && shownAt(i - 1);
+    const down = !startsGroup(groups(), i + 1) && shownAt(i + 1);
+    if (!up && !down) return {};
+    return { '--row-radius': `${up ? 0 : 8}px ${up ? 0 : 8}px ${down ? 0 : 8}px ${down ? 0 : 8}px` };
+  };
 
   // ---- picking several rows: ⌘/Ctrl-click one more, ⇧-click a range, ⇧-arrows extend it,
   // Select All takes every row (most not loaded: their ids come from the core). Search results
@@ -1507,6 +1520,7 @@ export function MessageList(props: {
                   style={{
                     transform: `translateY(${item.start + (head() ? GROUP_HEAD : 0)}px)`,
                     ...selectedRowVars(!!m() && shownSelected(m()!.id), listFocused(), !windowActive()),
+                    ...rowRadius(mi()),
                   }}
                   onMouseDown={(e) => {
                     if (e.button !== 0) return;

@@ -5747,6 +5747,42 @@ describe('several messages', () => {
     }
   });
 
+  test('rows picked next to each other are one block, rounded only at its ends', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // Rows by their place on screen (the list draws them in any order).
+      const byTop = () =>
+        page.locator('.folder-layer .row').evaluateAll((els) =>
+          els
+            .map((e) => ({ top: e.getBoundingClientRect().top, id: e.dataset.id, group: e.classList.contains('before-group') }))
+            .sort((a, b) => a.top - b.top),
+        );
+      const list = await byTop();
+      // Three in a row within one group, and one on its own two rows below.
+      const at = list.findIndex((r, i) => i > 0 && !list[i - 1].group && !r.group && !list[i + 1].group && !list[i + 2].group);
+      assert.ok(at > 0, 'three rows in one group');
+      const row = (i) => page.locator(`.folder-layer .row[data-id="${list[i].id}"]`);
+      const corners = (i) =>
+        row(i).locator('.row-inner').evaluate((e) => {
+          const s = getComputedStyle(e);
+          return [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius].join(' ');
+        });
+      await row(at).click();
+      assert.equal(await corners(at), '8px 8px 8px 8px', 'one selected: rounded');
+      await row(at + 2).click({ modifiers: ['Shift'] });
+      await row(at + 4).click({ modifiers: ['ControlOrMeta'] });
+      await hasText(page.locator('.multi-pane .reader-subject'), '4 messages selected');
+      assert.equal(await corners(at), '8px 8px 0px 0px', 'the first: its top rounded');
+      assert.equal(await corners(at + 1), '0px 0px 0px 0px', 'between: square');
+      assert.equal(await corners(at + 2), '0px 0px 8px 8px', 'the last: its bottom rounded');
+      assert.equal(await corners(at + 4), '8px 8px 8px 8px', 'on its own: rounded');
+      assert.equal(await corners(at + 3), '8px 8px 8px 8px', 'not selected: as before (for hover)');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('⌘/Ctrl+A picks the whole folder, conversations too; ⇧-arrows extend', async () => {
     const { page, errors, close } = await open({ threaded: true });
     try {
