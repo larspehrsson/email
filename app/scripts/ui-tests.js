@@ -4430,8 +4430,10 @@ describe('sender pane', () => {
       const inReceipts = page.locator(`.sp-row[data-id="${wasReceipts}"]`);
       const subject = (await inReceipts.locator('.sp-subject').textContent()).trim();
       await inReceipts.click();
-      // It opens in the reader (and its folder is the one it was in).
-      await hasText(page.locator('.reader h1'), subject, 'the one clicked is open');
+      // It opens in the reader (and its folder is the one it was in): that one, not another with
+      // the same subject, after its folder's list has loaded (seconds on a slow machine).
+      await page.locator(`.sp-row.current[data-id="${wasReceipts}"]`).waitFor({ timeout: 10_000 });
+      await hasTextWithin(page.locator('.reader h1'), subject, 10_000, 'the one clicked is open');
       await page.locator('.sender-pane [aria-label="Move to folder"]').click();
       await page.locator('.move-picker .mp-filter').fill('Receipts');
       await page.locator('.move-picker .mp-row', { hasText: 'Receipts' }).first().waitFor();
