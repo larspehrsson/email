@@ -3565,7 +3565,8 @@ html.macos .rail-top {
   padding: 4px 6px;
 }
 /* Changes waiting to be sent, in the rail: the count on the status glyph (over it: the row
-   keeps its size). In the sidebar it's in the status row's text. */
+   keeps its size). In the sidebar it's in the status row's text. Amber with dark text, not
+   the unread blue, so it isn't read as new mail. */
 .sf-queue-badge {
   position: absolute;
   top: 3px;
@@ -3575,8 +3576,8 @@ html.macos .rail-top {
   min-width: 14px;
   height: 13px;
   border-radius: 7px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--flag);
+  color: #1d1d1f;
   font-size: 9.5px;
   font-weight: 600;
   line-height: 13px;

@@ -1014,6 +1014,34 @@ describe('changes waiting to be sent', () => {
       await close();
     }
   });
+
+  test('in the rail, its count on the status glyph is amber, not the unread color', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const id = await page.locator('.sidebar .account').first().getAttribute('data-account-id');
+      await page.keyboard.press('ControlOrMeta+1');
+      await page.evaluate((id) => window.__pendingActions([{ accountId: Number(id), commands: 3 }]), id);
+      const badge = page.locator('.sf-queue-badge');
+      await badge.waitFor({ timeout: 4000 });
+      assert.equal(await badge.textContent(), '3');
+      const colors = await badge.evaluate((b) => {
+        const probe = (v) => {
+          const s = document.createElement('span');
+          s.style.color = `var(${v})`;
+          document.body.append(s);
+          const c = getComputedStyle(s).color;
+          s.remove();
+          return c;
+        };
+        return { bg: getComputedStyle(b).backgroundColor, flag: probe('--flag'), unread: probe('--unread') };
+      });
+      assert.equal(colors.bg, colors.flag, 'the caution color');
+      assert.notEqual(colors.bg, colors.unread, 'not the unread color');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe('selected row colours', () => {
