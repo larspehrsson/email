@@ -1561,7 +1561,14 @@ describe('search', () => {
       const menu = await searchOptions(page);
       await menu.getByRole('menuitemradio', { name: 'All folders' }).waitFor();
       await menu.locator('[role="menuitemradio"]').last().click();
-      assert.equal(await (await trashOption()).getAttribute('aria-disabled'), 'true');
+      const grayed = await trashOption();
+      assert.equal(await grayed.getAttribute('aria-disabled'), 'true');
+      // Grayed out, it doesn't react to the pointer: its box looks the same hovered.
+      const look = () => grayed.locator('.vm-check').evaluate((e) => [getComputedStyle(e).borderColor, getComputedStyle(e.parentElement).backgroundColor].join(' '));
+      const still = await look();
+      await grayed.hover();
+      await page.waitForTimeout(150);
+      assert.equal(await look(), still, 'no hover on a grayed-out option');
       await page.keyboard.press('Escape');
       await count();
       assert.equal(await note.count(), 0, 'not for a search of one folder, either way');

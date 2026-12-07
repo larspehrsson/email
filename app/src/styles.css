@@ -4022,6 +4022,15 @@ html.macos .app.rail-mode .search-bar {
 .match-menu .vm-item:hover .vm-check {
   border-color: var(--on-accent);
 }
+/* Grayed out (Trash and Spam, for a search of one folder): its box too, and it doesn't light up. */
+.match-menu .vm-item.disabled .vm-check,
+.match-menu .vm-item.disabled:hover .vm-check {
+  border-color: var(--sep-strong);
+}
+.match-menu .vm-item.disabled .vm-check.on {
+  border-color: var(--text-3);
+  background: var(--text-3);
+}
 
 /* tag menu */
 .tag-menu .vm-item {
