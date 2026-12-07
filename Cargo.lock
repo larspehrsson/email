@@ -3083,6 +3083,9 @@ dependencies = [
  "anyhow",
  "block2",
  "core-foundation 0.10.1",
+ "futures-lite",
+ "gdkwayland-sys",
+ "gtk",
  "libc",
  "mail-core",
  "notify-rust",
@@ -3104,6 +3107,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "zbus 6.2.1",
 ]
 
 [[package]]

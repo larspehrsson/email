@@ -29,6 +29,15 @@ tokio = { version = "1.53.3", features = ["time", "sync", "macros", "rt", "net",
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# A notification's click brings the window up on its virtual desktop (notify.rs, `activation`):
+# the token GNOME sends with the click (D-Bus), handed to the window (GTK, Wayland). All three
+# are already in the build, through notify-rust and Tauri.
+zbus = { version = "6.2.1", default-features = false, features = ["proxy"] }
+futures-lite = "2.6.1"
+gtk = "0.18.2"
+gdkwayland-sys = "0.18.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10.1"
 # The quarantine flag on attachments written to disk (mark_downloaded).

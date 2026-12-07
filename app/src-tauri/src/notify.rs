@@ -156,6 +156,20 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
     }
     let app = app.clone();
     std::thread::spawn(move || {
+        let clickable = WAITING.fetch_add(1, Ordering::SeqCst) < MAX_WAITING;
+        // Linux: sent and waited on here, to have the click's activation token (`activation`).
+        #[cfg(all(unix, not(target_os = "macos")))]
+        match activation::notify(&summary, &body, category, clickable) {
+            Ok(click) => {
+                if let Some(token) = click {
+                    activation::present(&app, token);
+                    open(&app, folder_id, target);
+                }
+                WAITING.fetch_sub(1, Ordering::SeqCst);
+                return;
+            }
+            Err(e) => tracing::info!("notifying over D-Bus: {e}; through notify-rust instead"),
+        }
         let mut n = notify_rust::Notification::new();
         n.appname("Email").summary(&summary).body(&body);
         #[cfg(all(unix, not(target_os = "macos")))]
@@ -173,7 +187,6 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
         // shortcut the bundle identifier, so this says "Email" (otherwise PowerShell's).
         #[cfg(target_os = "windows")]
         n.app_id("dev.mailclient.desktop");
-        let clickable = WAITING.fetch_add(1, Ordering::SeqCst) < MAX_WAITING;
         if clickable {
             n.action("default", "Open");
         }
@@ -258,6 +271,150 @@ fn open(app: &tauri::AppHandle, folder_id: i64, id: Option<i64>) {
         _ => OpenPayload { folder_id, id, gone: false },
     };
     let _ = app.emit("open-message", payload);
+}
+
+/// Linux: a click on a notification brings the window up where it is, on another virtual
+/// desktop too. A window can't take the focus on its own under Wayland; GNOME (and KDE) send a
+/// token with the click, the `ActivationToken` signal just before `ActionInvoked`, and a window
+/// presented with it is switched to. Both go only to the connection that sent the notification,
+/// and notify-rust doesn't pass the token on, so the notification is sent and waited on here
+/// (the same `Notify` call), and the token handed to GTK
+/// (`gdk_wayland_display_set_startup_notification_id`: the next present activates through
+/// xdg-activation). Without one (an older notification server, X11), the window comes up as
+/// before; without D-Bus, notify-rust shows it.
+#[cfg(all(unix, not(target_os = "macos")))]
+mod activation {
+    use std::collections::HashMap;
+
+    use futures_lite::StreamExt;
+    use tauri::Manager;
+    use zbus::Variant;
+
+    const IFACE: &str = "org.freedesktop.Notifications";
+
+    /// Show it and wait until it's clicked (`Some`, with the token if one came) or closed.
+    /// Not clickable: shown, not waited on.
+    pub fn notify(summary: &str, body: &str, category: &str, clickable: bool) -> zbus::Result<Option<Option<String>>> {
+        zbus::block_on(async {
+            let c = zbus::Connection::session().await?;
+            // (Most servers send these to the notification's sender alone; some broadcast.)
+            let proxy = zbus::fdo::DBusProxy::new(&c).await?;
+            for member in ["ActivationToken", "ActionInvoked", "NotificationClosed"] {
+                let rule = zbus::MatchRule::builder()
+                    .msg_type(zbus::message::Type::Signal)
+                    .interface(IFACE)
+                    .member(member)
+                    .build()?;
+                proxy.add_match_rule(rule).await?;
+            }
+            // Listening before it's shown: a quick click isn't missed.
+            let mut stream = zbus::MessageStream::from(&c);
+            let actions: &[&str] = if clickable { &["default", "Open"] } else { &[] };
+            // A sound only when asked for (GNOME plays none otherwise), from the sound theme:
+            // the system's per-app Sound setting then decides, as macOS's does there.
+            let hints: HashMap<&str, Variant<'_>> = HashMap::from([
+                ("desktop-entry", Variant::from("Email")),
+                ("category", Variant::from(category)),
+                ("sound-name", Variant::from("message-new-email")),
+            ]);
+            let reply = c
+                .call_method(
+                    Some(IFACE),
+                    "/org/freedesktop/Notifications",
+                    Some(IFACE),
+                    "Notify",
+                    &("Email", 0u32, "mail-app", summary, body, actions, hints, -1i32),
+                )
+                .await?;
+            let id: u32 = reply.body().deserialize()?;
+            if !clickable {
+                return Ok(None);
+            }
+            let mut token = None;
+            while let Some(msg) = stream.next().await {
+                let Ok(msg) = msg else { continue };
+                let header = msg.header();
+                if header.message_type() != zbus::message::Type::Signal || header.interface().is_none_or(|i| i != IFACE) {
+                    continue;
+                }
+                let signal = match header.member().map(|m| m.as_str()) {
+                    Some("ActivationToken") => msg.body().deserialize::<(u32, String)>().ok().map(|(n, t)| Signal::Token(n, t)),
+                    Some("ActionInvoked") => msg.body().deserialize::<(u32, String)>().ok().map(|(n, a)| Signal::Action(n, a)),
+                    Some("NotificationClosed") => msg.body().deserialize::<(u32, u32)>().ok().map(|(n, _)| Signal::Closed(n)),
+                    _ => None,
+                };
+                if let Some(end) = signal.and_then(|s| heard(id, &mut token, s)) {
+                    return Ok(end);
+                }
+            }
+            Ok(None)
+        })
+    }
+
+    /// A notification server's signal, about notification `.0`.
+    #[derive(Debug)]
+    enum Signal {
+        Token(u32, String),
+        Action(u32, String),
+        Closed(u32),
+    }
+
+    /// What `signal` means for notification `id`: clicked (`Some(Some(token))`, the token
+    /// noted before it if one came), closed (`Some(None)`), or nothing yet.
+    fn heard(id: u32, token: &mut Option<String>, signal: Signal) -> Option<Option<Option<String>>> {
+        match signal {
+            Signal::Token(n, t) if n == id => *token = Some(t),
+            Signal::Action(n, a) if n == id && a == "default" => return Some(Some(token.take())),
+            Signal::Closed(n) if n == id => return Some(None),
+            _ => {}
+        }
+        None
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_click_comes_with_the_token_sent_before_it_for_that_notification() {
+            let mut token = None;
+            // Another notification's: not ours.
+            assert_eq!(heard(5, &mut token, Signal::Token(4, "other".into())), None);
+            assert_eq!(heard(5, &mut token, Signal::Action(4, "default".into())), None);
+            assert_eq!(heard(5, &mut token, Signal::Closed(4)), None);
+            assert_eq!(heard(5, &mut token, Signal::Token(5, "gnome-shell//1_TIME2".into())), None);
+            assert_eq!(heard(5, &mut token, Signal::Action(5, "default".into())), Some(Some(Some("gnome-shell//1_TIME2".into()))));
+            // No token (an older server): clicked all the same.
+            let mut none = None;
+            assert_eq!(heard(6, &mut none, Signal::Action(6, "default".into())), Some(Some(None)));
+            // Dismissed: done, nothing to open.
+            assert_eq!(heard(6, &mut none, Signal::Closed(6)), Some(None));
+        }
+    }
+
+    /// Bring the window up with `token` (on the main thread, as GTK wants).
+    pub fn present(app: &tauri::AppHandle, token: Option<String>) {
+        let Some(token) = token else { return };
+        let Some(w) = app.get_webview_window("main") else { return };
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = app.run_on_main_thread(move || {
+            use gtk::glib::translate::ToGlibPtr;
+            use gtk::prelude::*;
+            let Ok(gw) = w.gtk_window() else { return };
+            let display = gw.display();
+            // (Under X11 there's nothing to hand it to.)
+            if display.type_().name() != "GdkWaylandDisplay" {
+                return;
+            }
+            let Ok(token) = std::ffi::CString::new(token) else { return };
+            let raw: *mut gtk::gdk::ffi::GdkDisplay = display.to_glib_none().0;
+            // SAFETY: a GdkWaylandDisplay (checked above), alive while `display` is; GTK copies
+            // the string.
+            unsafe { gdk_wayland_sys::gdk_wayland_display_set_startup_notification_id(raw.cast(), token.as_ptr()) };
+            gw.present();
+        });
+    }
 }
 
 #[cfg(target_os = "macos")]
