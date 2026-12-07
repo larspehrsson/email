@@ -2351,8 +2351,8 @@ impl Store {
         let Some((scope, args)) = self.search_scope(account_id, folder_id, query, fields, filter, limit, offset)? else {
             return Ok(MessagePage { total: 0, messages: vec![], hidden_trash: 0 });
         };
-        // The same search with Trash and Spam, for counting what's only there.
-        let search_args = if filter.hide_trash && folder_id.is_none() {
+        // The same search with Trash and Spam, for counting what's only there (see below).
+        let search_args = if filter.hide_trash && folder_id.is_none() && offset == 0 && limit > 0 {
             let all = ListFilter { hide_trash: false, ..filter.clone() };
             self.search_scope(account_id, folder_id, query, fields, &all, limit, offset)?
         } else {
@@ -2365,8 +2365,9 @@ impl Store {
             let sql = format!("SELECT count(*) FROM {from} WHERE {scope} AND ?3 IS NOT NULL AND ?4 IS NOT NULL");
             db.query_row(&sql, rusqlite::params_from_iter(args.iter().map(|b| b.as_ref())), |r| r.get(0))?
         };
-        // What it left out: found only in Trash or Spam.
-        let hidden_trash: u32 = match (filter.hide_trash && folder_id.is_none(), &search_args) {
+        // What it left out: found only in Trash or Spam. With the first page only (a count with
+        // no page, as a saved search's badge, doesn't show it).
+        let hidden_trash: u32 = match (filter.hide_trash && folder_id.is_none() && offset == 0 && limit > 0, &search_args) {
             (true, Some((all, all_args))) => db.query_row(
                 &format!("SELECT count(*) FROM {from} WHERE {all} AND NOT {OUTSIDE_TRASH} AND ?3 IS NOT NULL AND ?4 IS NOT NULL"),
                 rusqlite::params_from_iter(all_args.iter().map(|b| b.as_ref())),
@@ -5774,6 +5775,11 @@ mod tests {
         // Every folder: the Inbox's, and the two only in Trash or Spam counted, not shown.
         let page = search(None, &hide);
         assert_eq!((page.total, page.hidden_trash), (1, 2));
+        // Counted with the first page only, and not for a count with no page.
+        let later = store.search_with(acct.id, None, "invoice", &[], &hide, ListSort::Received, 1, 100).unwrap();
+        assert_eq!((later.total, later.hidden_trash), (1, 0));
+        let bare = store.search_with(acct.id, None, "invoice", &[], &hide, ListSort::Received, 0, 0).unwrap();
+        assert_eq!((bare.total, bare.hidden_trash), (1, 0));
         assert_eq!(page.messages.iter().map(|m| m.id).collect::<Vec<_>>(), vec![a]);
         assert_eq!(store.search_ids_with(acct.id, None, "invoice", &[], &hide, ListSort::Received, 0, 100).unwrap(), vec![a]);
         assert_eq!(store.search_groups(acct.id, None, "invoice", &[], &hide, ListSort::Received, &[]).unwrap()[0].count, 1);

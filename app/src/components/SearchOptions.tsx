@@ -38,7 +38,11 @@ const scope = (): SearchScope => (searchScopeNow() === 'accounts' && !multi() ? 
 const folderName = () => folderById(activeSearchView()?.folderId ?? selectedFolderId())?.displayName ?? 'This folder';
 /** The fields plain words are matched in now (a saved search's own, else as chosen). */
 const fieldsShown = (): SearchField[] => searchFieldsNow() ?? ALL_SEARCH_FIELDS;
-export const scopeLabel = () => (scope() === 'accounts' ? 'All accounts' : scope() === 'all' ? 'All folders' : folderName());
+/** Where a search looks: "All folders", with " · with Trash and Spam" while they're in (a
+ *  folder's search has all of its own, so it doesn't say). */
+export const scopeLabel = () =>
+  (scope() === 'accounts' ? 'All accounts' : scope() === 'all' ? 'All folders' : folderName()) +
+  (scope() !== 'folder' && searchTrash() ? ' · with Trash and Spam' : '');
 const allFields = () => ALL_SEARCH_FIELDS.every((f) => fieldsShown().includes(f));
 /** Match in › Headers is ticked: a saved search's own, while one is open. */
 const headersShown = () => (searchFieldsNow() ?? []).includes('headers');

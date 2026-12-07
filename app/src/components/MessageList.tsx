@@ -397,7 +397,8 @@ export function MessageList(props: {
       : api
           .searchMessages(sp.accountId, sp.folderId, sp.query, offset, limit, sp.fields, searchFilter(sp), sp.sort ?? 'received')
           .then((r) => {
-            if (inTrash().get(sp) !== (r.hiddenTrash ?? 0)) setInTrash((m) => m.set(sp, r.hiddenTrash ?? 0));
+            // Counted with the first page only.
+            if (offset === 0 && inTrash().get(sp) !== (r.hiddenTrash ?? 0)) setInTrash((m) => m.set(sp, r.hiddenTrash ?? 0));
             return { total: r.total, items: r.messages as Item[] };
           });
   /** Found only in Trash or Spam and left out, for the search on screen. */

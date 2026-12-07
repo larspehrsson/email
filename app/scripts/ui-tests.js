@@ -1481,15 +1481,21 @@ describe('search', () => {
       await page.keyboard.press('Escape');
       assert.equal(await count(), shown);
       await hasText(note, more);
-      // In for this search only: cleared and searched again, they're left out again.
+      // Kept, as the other options are, and in sight while on: over the count, in the placeholder.
+      const scopeLine = () => page.locator('.search-scope').textContent();
+      assert.equal((await scopeLine()).trim(), 'All folders · Match in: Everything');
       await note.click();
       await page.waitForFunction((n) => document.querySelector('.search-count span')?.textContent?.replace(/[^\d]/g, '') === String(n), shown + hidden);
+      assert.equal((await scopeLine()).trim(), 'All folders · with Trash and Spam · Match in: Everything');
       await page.fill('.search-field input', '');
+      assert.equal(await page.locator('.search-field input').getAttribute('placeholder'), 'Search all folders · with trash and spam · everything');
+      assert.equal(await page.evaluate(() => localStorage.getItem('ui.searchTrash')), 'true', 'kept for the next start');
       await page.fill('.search-field input', 'Northwind');
+      assert.equal(await count(), shown + hidden, 'still in for the next search');
+      await hasText(note, 'Exclude Trash and Spam');
+      await note.click();
       assert.equal(await count(), shown);
-      await hasText(note, more, 'left out again');
-      assert.equal(await (await trashOption()).getAttribute('aria-checked'), 'false');
-      await page.keyboard.press('Escape');
+      assert.equal((await scopeLine()).trim(), 'All folders · Match in: Everything');
       // A search of one folder has all of its own: the option doesn't apply, nothing is left out.
       const menu = await searchOptions(page);
       await menu.getByRole('menuitemradio', { name: 'All folders' }).waitFor();
