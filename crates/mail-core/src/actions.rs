@@ -192,29 +192,122 @@ fn plan_leaving(store: &Store, account_id: i64, gmail: bool, action: Action, ids
     Ok(merge(parts, delay))
 }
 
-/// One server command, addressed by folder raw name and UID.
+/// Where a message is in its folder on the server: its IMAP UID, or the id another service
+/// gives it (Microsoft Graph's). `Uid(0)` is a copy whose address isn't known yet (see
+/// [`ServerOp::FindByMessageId`]). Untagged: a queued command saved before there were ids, with
+/// `"uid": 5`, reads as `Uid(5)`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Remote {
+    Uid(u32),
+    Id(String),
+}
+
+impl Remote {
+    /// A copy whose address isn't known yet.
+    pub const UNKNOWN: Remote = Remote::Uid(0);
+
+    /// A folder copy's address as the store has it: its UID, else its id (None: neither yet).
+    pub fn of(uid: Option<u32>, remote_id: Option<String>) -> Option<Remote> {
+        match (uid, remote_id) {
+            (Some(uid), _) => Some(Remote::Uid(uid)),
+            (None, Some(id)) => Some(Remote::Id(id)),
+            (None, None) => None,
+        }
+    }
+
+    /// Its IMAP UID (None: a service's id).
+    pub fn uid(&self) -> Option<u32> {
+        match self {
+            Remote::Uid(uid) => Some(*uid),
+            Remote::Id(_) => None,
+        }
+    }
+
+    /// Its service id (None: an IMAP UID).
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Remote::Uid(_) => None,
+            Remote::Id(id) => Some(id),
+        }
+    }
+
+    /// Its address is known (not [`Remote::UNKNOWN`]).
+    pub fn is_known(&self) -> bool {
+        *self != Remote::UNKNOWN
+    }
+}
+
+impl From<u32> for Remote {
+    fn from(uid: u32) -> Remote {
+        Remote::Uid(uid)
+    }
+}
+
+impl std::fmt::Display for Remote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Remote::Uid(uid) => write!(f, "UID {uid}"),
+            Remote::Id(id) => write!(f, "id {id}"),
+        }
+    }
+}
+
+/// One server command, addressed by folder raw name and the message's [`Remote`] address there.
+/// (`at` was `uid` and `uids` before there were ids: the aliases read commands queued then.)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum ServerOp {
     /// Gmail: change labels (`add`/`remove` are X-GM-LABELS values, e.g. `\Inbox`, `Work`).
-    Labels { folder: String, uid: u32, add: Vec<String>, remove: Vec<String> },
-    Move { folder: String, uid: u32, target: String },
+    Labels {
+        folder: String,
+        #[serde(alias = "uid")]
+        at: Remote,
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+    Move {
+        folder: String,
+        #[serde(alias = "uid")]
+        at: Remote,
+        target: String,
+    },
     /// `flag` is an IMAP flag such as `\Seen`.
-    Flags { folder: String, uid: u32, flag: String, on: bool },
+    Flags {
+        folder: String,
+        #[serde(alias = "uid")]
+        at: Remote,
+        flag: String,
+        on: bool,
+    },
     /// [`ServerOp::Flags`] for many messages of one folder in one command (see `batch_flags`).
-    FlagsMany { folder: String, uids: Vec<u32>, flag: String, on: bool },
+    FlagsMany {
+        folder: String,
+        #[serde(alias = "uids")]
+        at: Vec<Remote>,
+        flag: String,
+        on: bool,
+    },
     /// \Deleted + UID EXPUNGE (permanent).
-    Expunge { folder: String, uid: u32 },
+    Expunge {
+        folder: String,
+        #[serde(alias = "uid")]
+        at: Remote,
+    },
     /// [`ServerOp::Expunge`] for many messages of one folder (emptying Trash or Spam; see
     /// `batch_flags`).
-    ExpungeMany { folder: String, uids: Vec<u32> },
+    ExpungeMany {
+        folder: String,
+        #[serde(alias = "uids")]
+        at: Vec<Remote>,
+    },
     /// Gmail: run `then` on the message's copy in `folder` (All Mail), found by X-GM-MSGID when
     /// sent, because its UID there wasn't known yet. Label changes must go to All Mail: sent to
     /// the Inbox (or a label) copy, removing that folder's own label is ignored (`OK`, no change).
     Find { folder: String, gm_msgid: u64, then: Box<ServerOp> },
-    /// Other servers: run `then` (addressed to UID 0) on the message found in its folder by
-    /// Message-ID when sent: a copy we moved there whose UID wasn't known yet. It runs after the
-    /// queued commands that put it there (see `Core::apply_action`).
+    /// Other servers: run `then` (addressed to [`Remote::UNKNOWN`]) on the message found in its
+    /// folder by Message-ID when sent: a copy we moved there whose address wasn't known yet. It
+    /// runs after the queued commands that put it there (see `Core::apply_action`).
     FindByMessageId { message_id: String, then: Box<ServerOp> },
     /// Store a message (base64 of the raw message) in `folder`, marked read: a copy of mail we
     /// sent, on servers that don't file it themselves.
@@ -230,17 +323,17 @@ pub enum ServerOp {
 }
 
 impl ServerOp {
-    /// What it does, for the log: the command, its folder and UID, never a message's content.
+    /// What it does, for the log: the command, its folder and address, never a message's content.
     pub fn describe(&self) -> String {
         match self {
-            ServerOp::Labels { folder, uid, add, remove } => format!("labels on UID {uid} in {folder:?} (add {add:?}, remove {remove:?})"),
-            ServerOp::Move { folder, uid, target } => format!("move UID {uid} from {folder:?} to {target:?}"),
-            ServerOp::Flags { folder, uid, flag, on } => format!("{} {flag} on UID {uid} in {folder:?}", if *on { "set" } else { "clear" }),
-            ServerOp::FlagsMany { folder, uids, flag, on } => {
-                format!("{} {flag} on {} UIDs in {folder:?}", if *on { "set" } else { "clear" }, uids.len())
+            ServerOp::Labels { folder, at, add, remove } => format!("labels on {at} in {folder:?} (add {add:?}, remove {remove:?})"),
+            ServerOp::Move { folder, at, target } => format!("move {at} from {folder:?} to {target:?}"),
+            ServerOp::Flags { folder, at, flag, on } => format!("{} {flag} on {at} in {folder:?}", if *on { "set" } else { "clear" }),
+            ServerOp::FlagsMany { folder, at, flag, on } => {
+                format!("{} {flag} on {} messages in {folder:?}", if *on { "set" } else { "clear" }, at.len())
             }
-            ServerOp::Expunge { folder, uid } => format!("expunge UID {uid} in {folder:?}"),
-            ServerOp::ExpungeMany { folder, uids } => format!("expunge {} UIDs in {folder:?}", uids.len()),
+            ServerOp::Expunge { folder, at } => format!("expunge {at} in {folder:?}"),
+            ServerOp::ExpungeMany { folder, at } => format!("expunge {} messages in {folder:?}", at.len()),
             ServerOp::Find { folder, gm_msgid, then } => format!("find X-GM-MSGID {gm_msgid} in {folder:?}, then {}", then.describe()),
             ServerOp::FindByMessageId { then, .. } => format!("find by Message-ID, then {}", then.describe()),
             ServerOp::Append { folder, raw } => format!("append {} bytes (base64) to {folder:?}", raw.len()),
@@ -249,11 +342,11 @@ impl ServerOp {
         }
     }
 
-    /// The same command addressed to `uid` (for `Find`, once the UID is known).
-    pub fn with_uid(&self, uid: u32) -> ServerOp {
+    /// The same command addressed to `at` (for `Find`, once the address is known).
+    pub fn addressed(&self, at: Remote) -> ServerOp {
         let mut op = self.clone();
         match &mut op {
-            ServerOp::Labels { uid: u, .. } | ServerOp::Move { uid: u, .. } | ServerOp::Flags { uid: u, .. } | ServerOp::Expunge { uid: u, .. } => *u = uid,
+            ServerOp::Labels { at: a, .. } | ServerOp::Move { at: a, .. } | ServerOp::Flags { at: a, .. } | ServerOp::Expunge { at: a, .. } => *a = at,
             ServerOp::Find { .. }
             | ServerOp::FindByMessageId { .. }
             | ServerOp::Append { .. }
@@ -265,10 +358,10 @@ impl ServerOp {
         op
     }
 
-    /// The UID it's addressed to (None: not addressed to one message).
-    fn uid(&self) -> Option<u32> {
+    /// The address it's sent to (None: not addressed to one message).
+    pub fn at(&self) -> Option<&Remote> {
         match self {
-            ServerOp::Labels { uid, .. } | ServerOp::Move { uid, .. } | ServerOp::Flags { uid, .. } | ServerOp::Expunge { uid, .. } => Some(*uid),
+            ServerOp::Labels { at, .. } | ServerOp::Move { at, .. } | ServerOp::Flags { at, .. } | ServerOp::Expunge { at, .. } => Some(at),
             ServerOp::Find { .. }
             | ServerOp::FindByMessageId { .. }
             | ServerOp::Append { .. }
@@ -312,7 +405,7 @@ fn spam_signals(
     gmail: bool,
     id: i64,
     junk: bool,
-    at: Option<(String, u32)>,
+    at: Option<(String, Remote)>,
     change: &mut LocalChange,
     ops: &mut Vec<ServerOp>,
     wrap: &dyn Fn(ServerOp) -> ServerOp,
@@ -323,9 +416,9 @@ fn spam_signals(
         }
     }
     if !gmail && store.account_keeps_keywords(account_id)? {
-        if let Some((folder, uid)) = at {
+        if let Some((folder, at)) = at {
             for (flag, on) in [("$junk", junk), ("$notjunk", !junk)] {
-                ops.push(wrap(ServerOp::Flags { folder: folder.clone(), uid, flag: flag.into(), on }));
+                ops.push(wrap(ServerOp::Flags { folder: folder.clone(), at: at.clone(), flag: flag.into(), on }));
                 change.tags.push((id, flag.into(), on));
             }
         }
@@ -395,7 +488,8 @@ pub fn plan(
 
 /// The same flag change on many messages of a folder (marking a folder read, a selection of
 /// messages starred), or many deleted for good (emptying Trash), as one command per folder
-/// instead of one per message. Only plain commands addressed by UID; the rest keep their place.
+/// instead of one per message. Only plain commands whose address is known; the rest keep their
+/// place.
 pub fn batch_flags(ops: Vec<ServerOp>) -> Vec<ServerOp> {
     if ops.len() < 2 {
         return ops;
@@ -403,23 +497,23 @@ pub fn batch_flags(ops: Vec<ServerOp>) -> Vec<ServerOp> {
     let mut out: Vec<ServerOp> = Vec::new();
     for op in ops {
         match op {
-            ServerOp::Flags { folder, uid, flag, on } if uid != 0 => {
+            ServerOp::Flags { folder, at, flag, on } if at.is_known() => {
                 let k = out.iter().position(|o| {
                     matches!(o, ServerOp::FlagsMany { folder: f, flag: g, on: o_on, .. } if *f == folder && *g == flag && *o_on == on)
                 });
                 match k {
                     Some(k) => {
-                        if let ServerOp::FlagsMany { uids, .. } = &mut out[k] {
-                            uids.push(uid);
+                        if let ServerOp::FlagsMany { at: many, .. } = &mut out[k] {
+                            many.push(at);
                         }
                     }
-                    None => out.push(ServerOp::FlagsMany { folder, uids: vec![uid], flag, on }),
+                    None => out.push(ServerOp::FlagsMany { folder, at: vec![at], flag, on }),
                 }
             }
-            ServerOp::Expunge { folder, uid } if uid != 0 => {
+            ServerOp::Expunge { folder, at } if at.is_known() => {
                 match out.iter_mut().find(|o| matches!(o, ServerOp::ExpungeMany { folder: f, .. } if *f == folder)) {
-                    Some(ServerOp::ExpungeMany { uids, .. }) => uids.push(uid),
-                    _ => out.push(ServerOp::ExpungeMany { folder, uids: vec![uid] }),
+                    Some(ServerOp::ExpungeMany { at: many, .. }) => many.push(at),
+                    _ => out.push(ServerOp::ExpungeMany { folder, at: vec![at] }),
                 }
             }
             other => out.push(other),
@@ -428,17 +522,17 @@ pub fn batch_flags(ops: Vec<ServerOp>) -> Vec<ServerOp> {
     // One message alone stays a plain command.
     out.into_iter()
         .map(|o| match o {
-            ServerOp::FlagsMany { folder, uids, flag, on } if uids.len() == 1 => ServerOp::Flags { folder, uid: uids[0], flag, on },
-            ServerOp::FlagsMany { folder, mut uids, flag, on } => {
-                uids.sort_unstable();
-                uids.dedup();
-                ServerOp::FlagsMany { folder, uids, flag, on }
+            ServerOp::FlagsMany { folder, mut at, flag, on } if at.len() == 1 => ServerOp::Flags { folder, at: at.remove(0), flag, on },
+            ServerOp::FlagsMany { folder, mut at, flag, on } => {
+                at.sort_unstable();
+                at.dedup();
+                ServerOp::FlagsMany { folder, at, flag, on }
             }
-            ServerOp::ExpungeMany { folder, uids } if uids.len() == 1 => ServerOp::Expunge { folder, uid: uids[0] },
-            ServerOp::ExpungeMany { folder, mut uids } => {
-                uids.sort_unstable();
-                uids.dedup();
-                ServerOp::ExpungeMany { folder, uids }
+            ServerOp::ExpungeMany { folder, mut at } if at.len() == 1 => ServerOp::Expunge { folder, at: at.remove(0) },
+            ServerOp::ExpungeMany { folder, mut at } => {
+                at.sort_unstable();
+                at.dedup();
+                ServerOp::ExpungeMany { folder, at }
             }
             o => o,
         })
@@ -466,23 +560,24 @@ fn plan_basic(
 
     for &id in message_ids {
         let in_folders: Vec<i64> = store.message_folder_ids(id)?;
-        let mut copies = store.message_copies(id)?; // (folder id, raw, uid)
-        // Other servers: copies we moved that are waiting for their UID, addressed as UID 0 and
-        // looked up by Message-ID when sent (see `wrap`). Gmail finds them by X-GM-MSGID.
+        let mut copies = store.message_copies(id)?; // (folder id, raw, address)
+        // Other servers: copies we moved that are waiting for their address, addressed as
+        // `Remote::UNKNOWN` and looked up by Message-ID when sent (see `wrap`). Gmail finds them
+        // by X-GM-MSGID.
         let header_id = if gmail { None } else { store.message_header_id(id)?.filter(|m| !m.is_empty()) };
         if header_id.is_some() {
-            copies.extend(store.message_waiting_copies(id)?.into_iter().map(|(f, raw)| (f, raw, 0)));
+            copies.extend(store.message_waiting_copies(id)?.into_iter().map(|(f, raw)| (f, raw, Remote::UNKNOWN)));
         }
-        let copy_in = |fid: i64| copies.iter().find(|c| c.0 == fid).map(|c| (c.1.clone(), c.2));
+        let copy_in = |fid: i64| copies.iter().find(|c| c.0 == fid).map(|c| (c.1.clone(), c.2.clone()));
         // A conversation's revealed messages may live outside the folder on screen: use the
         // copy in view when there is one, else the message's own copy (non-Trash first).
         let any_copy = || {
             let is_bin = |fid: &i64| by_id.get(fid).is_some_and(|f| matches!(f.role, Some(FolderRole::Trash | FolderRole::Junk)));
-            copies.iter().find(|c| !is_bin(&c.0)).or(copies.first()).map(|c| (c.0, c.1.clone(), c.2))
+            copies.iter().find(|c| !is_bin(&c.0)).or(copies.first()).map(|c| (c.0, c.1.clone(), c.2.clone()))
         };
         // Gmail: All Mail's copy (see `ServerOp::Find`) with its UID, or found by X-GM-MSGID when
         // sent if that UID isn't known yet (new mail synced through the Inbox first).
-        let all_mail_copy = all_mail.and_then(|a| copies.iter().find(|c| c.0 == a.id)).map(|c| (c.0, c.1.clone(), c.2));
+        let all_mail_copy = all_mail.and_then(|a| copies.iter().find(|c| c.0 == a.id)).map(|c| (c.0, c.1.clone(), c.2.clone()));
         // (Messages in Trash/Spam aren't in All Mail: those use their copy there, a real folder.)
         let bin = in_folders
             .iter()
@@ -499,35 +594,35 @@ fn plan_basic(
             (true, _, _, Some(b)) if bin_waiting => store.message_gm_msgid(id)?.map(|g| (b, g)),
             _ => None,
         };
-        // Server commands for a Find are built against its folder with UID 0, then wrapped.
+        // Server commands for a Find are built against its folder with no address, then wrapped.
         let wrap = |op: ServerOp| match (find, &header_id) {
             (Some((f, gm_msgid)), _) => ServerOp::Find { folder: f.raw_name.clone(), gm_msgid, then: Box::new(op) },
-            (None, Some(mid)) if op.uid() == Some(0) => ServerOp::FindByMessageId { message_id: mid.clone(), then: Box::new(op) },
+            (None, Some(mid)) if op.at() == Some(&Remote::UNKNOWN) => ServerOp::FindByMessageId { message_id: mid.clone(), then: Box::new(op) },
             _ => op,
         };
-        // The copy server commands address: (folder id, raw name, uid).
+        // The copy server commands address: (folder id, raw name, address).
         let primary = if gmail {
             all_mail_copy
                 .clone()
-                .or_else(|| find.map(|(f, _)| (f.id, f.raw_name.clone(), 0)))
-                .or_else(|| copies.iter().find(|c| c.0 == context).map(|c| (c.0, c.1.clone(), c.2)))
+                .or_else(|| find.map(|(f, _)| (f.id, f.raw_name.clone(), Remote::UNKNOWN)))
+                .or_else(|| copies.iter().find(|c| c.0 == context).map(|c| (c.0, c.1.clone(), c.2.clone())))
                 .or_else(any_copy)
         } else {
-            let real = |c: &&(i64, String, u32)| c.2 != 0;
+            let real = |c: &&(i64, String, Remote)| c.2.is_known();
             copies
                 .iter()
                 .filter(real)
                 .find(|c| c.0 == context)
                 .or_else(|| copies.iter().find(|c| c.0 == context))
                 .or_else(|| copies.iter().filter(real).find(|c| !matches!(by_id.get(&c.0).and_then(|f| f.role), Some(FolderRole::Trash | FolderRole::Junk))))
-                .or_else(|| copies.iter().find(|c| c.2 != 0))
+                .or_else(|| copies.iter().find(|c| c.2.is_known()))
                 .or(copies.first())
-                .map(|c| (c.0, c.1.clone(), c.2))
+                .map(|c| (c.0, c.1.clone(), c.2.clone()))
         };
         let need_primary = || {
             primary
                 .clone()
-                .map(|(_, raw, uid)| (raw, uid))
+                .map(|(_, raw, at)| (raw, at))
                 .ok_or_else(|| anyhow!("This message isn't on the server yet; try again after it syncs."))
         };
         let move_to = |target: &Folder, change: &mut LocalChange, ops: &mut Vec<ServerOp>, touched: &mut HashSet<i64>| -> Result<()> {
@@ -535,9 +630,9 @@ fn plan_basic(
             if in_folders.contains(&target.id) {
                 return Ok(());
             }
-            let (source, folder, uid) =
+            let (source, folder, at) =
                 primary.clone().ok_or_else(|| anyhow!("This message isn't on the server yet; try again after it syncs."))?;
-            ops.push(wrap(ServerOp::Move { folder, uid, target: target.raw_name.clone() }));
+            ops.push(wrap(ServerOp::Move { folder, at, target: target.raw_name.clone() }));
             if gmail {
                 // In Gmail a message lives in one of Inbox/labels/All Mail, Trash or Spam.
                 for &f in &in_folders {
@@ -574,8 +669,8 @@ fn plan_basic(
                     }
                 }
                 if !remove.is_empty() {
-                    let (folder, uid) = need_primary()?;
-                    ops.push(wrap(ServerOp::Labels { folder, uid, add: vec![], remove }));
+                    let (folder, at) = need_primary()?;
+                    ops.push(wrap(ServerOp::Labels { folder, at, add: vec![], remove }));
                 }
             }
             Action::Archive => {
@@ -596,8 +691,8 @@ fn plan_basic(
                     bail!("Messages can only be deleted for good from Trash or Spam.");
                 }
                 // Only the copy in this folder; revealed messages elsewhere are left alone.
-                if let Some((folder, uid)) = copy_in(context) {
-                    ops.push(wrap(ServerOp::Expunge { folder, uid }));
+                if let Some((folder, at)) = copy_in(context) {
+                    ops.push(wrap(ServerOp::Expunge { folder, at }));
                     change.remove.push((context, id));
                 }
             }
@@ -619,8 +714,8 @@ fn plan_basic(
                         // Drop the label being viewed only from messages that carry it.
                         let remove: Vec<String> =
                             if in_folders.contains(&context) { gmail_label(ctx).into_iter().collect() } else { vec![] };
-                        let (folder, uid) = need_primary()?;
-                        ops.push(wrap(ServerOp::Labels { folder, uid, add: vec![add], remove }));
+                        let (folder, at) = need_primary()?;
+                        ops.push(wrap(ServerOp::Labels { folder, at, add: vec![add], remove }));
                         if ctx.role != Some(FolderRole::All) && in_folders.contains(&context) {
                             change.remove.push((context, id));
                         }
@@ -633,7 +728,7 @@ fn plan_basic(
             Action::Spam => {
                 let target = role(FolderRole::Junk).ok_or_else(|| anyhow!("This account has no Spam folder."))?;
                 if target.id != context && !in_folders.contains(&target.id) {
-                    let at = primary.clone().map(|(_, folder, uid)| (folder, uid));
+                    let at = primary.clone().map(|(_, folder, at)| (folder, at));
                     spam_signals(store, account_id, gmail, id, true, at, &mut change, &mut ops, &wrap)?;
                     move_to(target, &mut change, &mut ops, &mut touched)?;
                 }
@@ -644,9 +739,9 @@ fn plan_basic(
                     bail!("Not spam only applies to messages in Spam.");
                 }
                 // Revealed messages that aren't in Spam are left alone.
-                if let Some((folder, uid)) = copy_in(context) {
-                    spam_signals(store, account_id, gmail, id, false, Some((folder.clone(), uid)), &mut change, &mut ops, &wrap)?;
-                    ops.push(wrap(ServerOp::Move { folder, uid, target: inbox.raw_name.clone() }));
+                if let Some((folder, at)) = copy_in(context) {
+                    spam_signals(store, account_id, gmail, id, false, Some((folder.clone(), at.clone())), &mut change, &mut ops, &wrap)?;
+                    ops.push(wrap(ServerOp::Move { folder, at, target: inbox.raw_name.clone() }));
                     change.remove.push((context, id));
                     change.add.push((inbox.id, id));
                     touched.insert(inbox.id);
@@ -678,12 +773,12 @@ fn plan_basic(
                     ops.push(wrap(ServerOp::Graph { message_id, keyword: k.clone(), category, on }));
                     touched.extend(copies.iter().map(|c| c.0));
                 } else if gmail {
-                    let (folder, uid) = need_primary()?;
-                    ops.push(wrap(ServerOp::Flags { folder, uid, flag, on }));
+                    let (folder, at) = need_primary()?;
+                    ops.push(wrap(ServerOp::Flags { folder, at, flag, on }));
                 } else {
                     // Each copy has its own keywords.
-                    for (fid, folder, uid) in &copies {
-                        ops.push(wrap(ServerOp::Flags { folder: folder.clone(), uid: *uid, flag: flag.clone(), on }));
+                    for (fid, folder, at) in &copies {
+                        ops.push(wrap(ServerOp::Flags { folder: folder.clone(), at: at.clone(), flag: flag.clone(), on }));
                         touched.insert(*fid);
                     }
                 }
@@ -698,12 +793,12 @@ fn plan_basic(
                 };
                 change.flags.push((id, if on { bit } else { 0 }, if on { 0 } else { bit }));
                 if gmail {
-                    let (folder, uid) = need_primary()?;
-                    ops.push(wrap(ServerOp::Flags { folder, uid, flag: flag.into(), on }));
+                    let (folder, at) = need_primary()?;
+                    ops.push(wrap(ServerOp::Flags { folder, at, flag: flag.into(), on }));
                 } else {
                     // Each copy has its own flags.
-                    for (fid, folder, uid) in &copies {
-                        ops.push(wrap(ServerOp::Flags { folder: folder.clone(), uid: *uid, flag: flag.into(), on }));
+                    for (fid, folder, at) in &copies {
+                        ops.push(wrap(ServerOp::Flags { folder: folder.clone(), at: at.clone(), flag: flag.into(), on }));
                         touched.insert(*fid);
                     }
                 }
@@ -743,9 +838,9 @@ mod tests {
     /// The log says which command failed, where, and never a message's content.
     #[test]
     fn a_command_is_described_for_the_log() {
-        let mv = ServerOp::Move { folder: "[Gmail]/All Mail".into(), uid: 42, target: "[Gmail]/Bin".into() };
+        let mv = ServerOp::Move { folder: "[Gmail]/All Mail".into(), at: 42.into(), target: "[Gmail]/Bin".into() };
         assert_eq!(mv.describe(), r#"move UID 42 from "[Gmail]/All Mail" to "[Gmail]/Bin""#);
-        let find = ServerOp::Find { folder: "[Gmail]/All Mail".into(), gm_msgid: 7, then: Box::new(mv.with_uid(0)) };
+        let find = ServerOp::Find { folder: "[Gmail]/All Mail".into(), gm_msgid: 7, then: Box::new(mv.addressed(Remote::UNKNOWN)) };
         assert_eq!(find.describe(), r#"find X-GM-MSGID 7 in "[Gmail]/All Mail", then move UID 0 from "[Gmail]/All Mail" to "[Gmail]/Bin""#);
         let append = ServerOp::Append { folder: "Sent".into(), raw: "U2VjcmV0".into() };
         assert!(!append.describe().contains("U2VjcmV0"), "no content");
@@ -757,6 +852,7 @@ mod tests {
         HeaderRecord {
             original_message_id: None,
             uid,
+            remote_id: None,
             gm_msgid: gm,
             email_id: None,
             gm_labels: labels.map(|l| l.iter().map(|s| s.to_string()).collect()),
@@ -851,7 +947,7 @@ mod tests {
             p.ops,
             vec![ServerOp::Labels {
                 folder: "[Gmail]/All Mail".into(),
-                uid: 900,
+                at: 900.into(),
                 add: vec![],
                 remove: vec!["\\Inbox".into(), "Work".into()]
             }]
@@ -870,7 +966,7 @@ mod tests {
         let inbox = env.id("INBOX");
 
         let p = plan(&env.store, env.acct, true, Action::Trash, &[msg], inbox).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Move { folder: "[Gmail]/All Mail".into(), uid: 900, target: "[Gmail]/Trash".into() }]);
+        assert_eq!(p.ops, vec![ServerOp::Move { folder: "[Gmail]/All Mail".into(), at: 900.into(), target: "[Gmail]/Trash".into() }]);
         let mut c = p.change.clone();
         env.store.apply_local(&c).unwrap();
         assert_eq!(env.folder_names(msg), ["[Gmail]/Trash"]);
@@ -880,41 +976,41 @@ mod tests {
         let p = plan(&env.store, env.acct, true, Action::Move { target_folder_id: env.id("Travel") }, &[msg], env.id("INBOX")).unwrap();
         assert_eq!(
             p.ops,
-            vec![ServerOp::Labels { folder: "[Gmail]/All Mail".into(), uid: 900, add: vec!["Travel".into()], remove: vec!["\\Inbox".into()] }]
+            vec![ServerOp::Labels { folder: "[Gmail]/All Mail".into(), at: 900.into(), add: vec!["Travel".into()], remove: vec!["\\Inbox".into()] }]
         );
         env.store.apply_local(&p.change).unwrap();
         assert_eq!(env.folder_names(msg), ["Travel", "Work", "[Gmail]/All Mail", "[Gmail]/Sent Mail"]);
 
         let p = plan(&env.store, env.acct, true, Action::Read, &[msg], env.id("Travel")).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Flags { folder: "[Gmail]/All Mail".into(), uid: 900, flag: "\\Seen".into(), on: true }]);
+        assert_eq!(p.ops, vec![ServerOp::Flags { folder: "[Gmail]/All Mail".into(), at: 900.into(), flag: "\\Seen".into(), on: true }]);
         // Many at once: one command per folder.
         let ops = batch_flags(vec![
-            ServerOp::Flags { folder: "A".into(), uid: 9, flag: "\\Seen".into(), on: true },
-            ServerOp::Flags { folder: "B".into(), uid: 1, flag: "\\Seen".into(), on: true },
-            ServerOp::Flags { folder: "A".into(), uid: 3, flag: "\\Seen".into(), on: true },
-            ServerOp::Flags { folder: "A".into(), uid: 0, flag: "\\Seen".into(), on: true },
+            ServerOp::Flags { folder: "A".into(), at: 9.into(), flag: "\\Seen".into(), on: true },
+            ServerOp::Flags { folder: "B".into(), at: 1.into(), flag: "\\Seen".into(), on: true },
+            ServerOp::Flags { folder: "A".into(), at: 3.into(), flag: "\\Seen".into(), on: true },
+            ServerOp::Flags { folder: "A".into(), at: 0.into(), flag: "\\Seen".into(), on: true },
         ]);
         assert_eq!(
             ops,
             vec![
-                ServerOp::FlagsMany { folder: "A".into(), uids: vec![3, 9], flag: "\\Seen".into(), on: true },
-                ServerOp::Flags { folder: "B".into(), uid: 1, flag: "\\Seen".into(), on: true },
-                ServerOp::Flags { folder: "A".into(), uid: 0, flag: "\\Seen".into(), on: true },
+                ServerOp::FlagsMany { folder: "A".into(), at: vec![3.into(), 9.into()], flag: "\\Seen".into(), on: true },
+                ServerOp::Flags { folder: "B".into(), at: 1.into(), flag: "\\Seen".into(), on: true },
+                ServerOp::Flags { folder: "A".into(), at: 0.into(), flag: "\\Seen".into(), on: true },
             ]
         );
         // Deleted for good (emptying Trash): one expunge per folder; one alone stays as it was.
         let ops = batch_flags(vec![
-            ServerOp::Expunge { folder: "Trash".into(), uid: 7 },
-            ServerOp::Expunge { folder: "Junk".into(), uid: 2 },
-            ServerOp::Expunge { folder: "Trash".into(), uid: 5 },
-            ServerOp::Expunge { folder: "Trash".into(), uid: 0 },
+            ServerOp::Expunge { folder: "Trash".into(), at: 7.into() },
+            ServerOp::Expunge { folder: "Junk".into(), at: 2.into() },
+            ServerOp::Expunge { folder: "Trash".into(), at: 5.into() },
+            ServerOp::Expunge { folder: "Trash".into(), at: 0.into() },
         ]);
         assert_eq!(
             ops,
             vec![
-                ServerOp::ExpungeMany { folder: "Trash".into(), uids: vec![5, 7] },
-                ServerOp::Expunge { folder: "Junk".into(), uid: 2 },
-                ServerOp::Expunge { folder: "Trash".into(), uid: 0 },
+                ServerOp::ExpungeMany { folder: "Trash".into(), at: vec![5.into(), 7.into()] },
+                ServerOp::Expunge { folder: "Junk".into(), at: 2.into() },
+                ServerOp::Expunge { folder: "Trash".into(), at: 0.into() },
             ]
         );
         assert_eq!(p.delay_ms, 0);
@@ -937,18 +1033,18 @@ mod tests {
         let p = plan(&env.store, env.acct, true, Action::Archive, &[msg], env.id("INBOX")).unwrap();
         assert_eq!(
             p.ops,
-            vec![find(ServerOp::Labels { folder: "[Gmail]/All Mail".into(), uid: 0, add: vec![], remove: vec!["\\Inbox".into(), "Work".into()] })]
+            vec![find(ServerOp::Labels { folder: "[Gmail]/All Mail".into(), at: 0.into(), add: vec![], remove: vec!["\\Inbox".into(), "Work".into()] })]
         );
         let p = plan(&env.store, env.acct, true, Action::Trash, &[msg], env.id("INBOX")).unwrap();
-        assert_eq!(p.ops, vec![find(ServerOp::Move { folder: "[Gmail]/All Mail".into(), uid: 0, target: "[Gmail]/Trash".into() })]);
+        assert_eq!(p.ops, vec![find(ServerOp::Move { folder: "[Gmail]/All Mail".into(), at: 0.into(), target: "[Gmail]/Trash".into() })]);
         let p = plan(&env.store, env.acct, true, Action::Read, &[msg], env.id("INBOX")).unwrap();
-        assert_eq!(p.ops, vec![find(ServerOp::Flags { folder: "[Gmail]/All Mail".into(), uid: 0, flag: "\\Seen".into(), on: true })]);
+        assert_eq!(p.ops, vec![find(ServerOp::Flags { folder: "[Gmail]/All Mail".into(), at: 0.into(), flag: "\\Seen".into(), on: true })]);
 
         // Queued as JSON in pending_ops; the UID is filled in when it's sent.
         let op = &p.ops[0];
         assert_eq!(&serde_json::from_str::<ServerOp>(&serde_json::to_string(op).unwrap()).unwrap(), op);
         let ServerOp::Find { then, .. } = op else { unreachable!() };
-        assert_eq!(then.with_uid(9), ServerOp::Flags { folder: "[Gmail]/All Mail".into(), uid: 9, flag: "\\Seen".into(), on: true });
+        assert_eq!(then.addressed(9.into()), ServerOp::Flags { folder: "[Gmail]/All Mail".into(), at: 9.into(), flag: "\\Seen".into(), on: true });
     }
 
     #[test]
@@ -964,7 +1060,7 @@ mod tests {
         let all = env.id("[Gmail]/All Mail");
         let e = env.store.upsert_headers_since(Some(epoch), env.acct, all, &[stale.clone()], &labels).unwrap_err();
         assert!(e.is::<crate::store::SyncSuperseded>());
-        let change = crate::store::FlagChange { uid: 900, flags: 0, keywords: vec![], labels: Some(vec!["\\Inbox".into()]) };
+        let change = crate::store::FlagChange { uid: 900, remote_id: None, flags: 0, keywords: vec![], labels: Some(vec!["\\Inbox".into()]) };
         let e = env.store.update_flags_since(Some(epoch), inbox, &[change], &labels).unwrap_err();
         assert!(e.is::<crate::store::SyncSuperseded>());
         assert_eq!(env.folder_names(msg), ["[Gmail]/Trash"]);
@@ -1105,11 +1201,11 @@ mod tests {
         let (env, msg) = gmail_env();
         let inbox = env.id("INBOX");
         let p = plan(&env.store, env.acct, true, Action::MarkReplied, &[msg], inbox).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Flags { folder: "[Gmail]/All Mail".into(), uid: 900, flag: "\\Answered".into(), on: true }]);
+        assert_eq!(p.ops, vec![ServerOp::Flags { folder: "[Gmail]/All Mail".into(), at: 900.into(), flag: "\\Answered".into(), on: true }]);
         assert_eq!(p.delay_ms, 0);
         env.store.apply_local(&p.change).unwrap();
         let p = plan(&env.store, env.acct, true, Action::MarkForwarded, &[msg], inbox).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Flags { folder: "[Gmail]/All Mail".into(), uid: 900, flag: "$forwarded".into(), on: true }]);
+        assert_eq!(p.ops, vec![ServerOp::Flags { folder: "[Gmail]/All Mail".into(), at: 900.into(), flag: "$forwarded".into(), on: true }]);
         env.store.apply_local(&p.change).unwrap();
         let m = env.store.list_messages(inbox, 0, 5).unwrap().messages.into_iter().find(|m| m.id == msg).unwrap();
         assert!(m.answered && m.forwarded && m.tags.is_empty());
@@ -1224,6 +1320,65 @@ mod tests {
     }
 
     #[test]
+    fn commands_queued_with_uids_still_read_and_ids_round_trip() {
+        // As a build from before remote ids saved them in pending_ops.
+        let old = r#"[{"op":"flags","folder":"INBOX","uid":5,"flag":"\\Seen","on":true},
+                      {"op":"expungeMany","folder":"Trash","uids":[2,9]},
+                      {"op":"findByMessageId","message_id":"a@x","then":{"op":"move","folder":"Archive","uid":0,"target":"Trash"}}]"#;
+        let ops: Vec<ServerOp> = serde_json::from_str(old).unwrap();
+        assert_eq!(
+            ops,
+            vec![
+                ServerOp::Flags { folder: "INBOX".into(), at: Remote::Uid(5), flag: "\\Seen".into(), on: true },
+                ServerOp::ExpungeMany { folder: "Trash".into(), at: vec![Remote::Uid(2), Remote::Uid(9)] },
+                ServerOp::FindByMessageId {
+                    message_id: "a@x".into(),
+                    then: Box::new(ServerOp::Move { folder: "Archive".into(), at: Remote::UNKNOWN, target: "Trash".into() }),
+                },
+            ]
+        );
+        // A service's id: kept as a string, a UID as a number.
+        let by_id = vec![
+            ServerOp::Move { folder: "AAMk-inbox".into(), at: Remote::Id("AAMk-1".into()), target: "AAMk-trash".into() },
+            ServerOp::FlagsMany { folder: "AAMk-inbox".into(), at: vec![Remote::Id("AAMk-2".into()), Remote::Uid(3)], flag: "\\Seen".into(), on: true },
+        ];
+        let json = serde_json::to_string(&by_id).unwrap();
+        assert!(json.contains(r#""at":"AAMk-1""#) && json.contains(r#""at":["AAMk-2",3]"#), "{json}");
+        assert_eq!(serde_json::from_str::<Vec<ServerOp>>(&json).unwrap(), by_id);
+        assert_eq!(by_id[0].describe(), r#"move id AAMk-1 from "AAMk-inbox" to "AAMk-trash""#);
+        assert_eq!(Remote::of(None, Some("x".into())), Some(Remote::Id("x".into())));
+        assert_eq!(Remote::of(Some(4), None), Some(Remote::Uid(4)));
+        assert_eq!(Remote::of(None, None), None);
+    }
+
+    #[test]
+    fn a_copy_with_a_remote_id_is_addressed_by_it() {
+        let env = Env::new(
+            "remote",
+            Provider::Outlook,
+            &[lf("AAMk-inbox", Some(FolderRole::Inbox)), lf("AAMk-archive", Some(FolderRole::Archive)), lf("AAMk-trash", Some(FolderRole::Trash))],
+        );
+        let none = HashMap::new();
+        let by_id = |rid: &str, mid: &str| HeaderRecord { uid: 0, remote_id: Some(rid.into()), ..rec(1, None, None, mid, 0) };
+        env.store.upsert_headers(env.acct, env.id("AAMk-inbox"), &[by_id("AAMk-1", "a@x"), by_id("AAMk-2", "b@x")], &none).unwrap();
+        let ids = env.store.message_ids_for_remote_ids(env.id("AAMk-inbox"), &["AAMk-1", "AAMk-2"]).unwrap();
+        let (a, b) = (ids[0], ids[1]);
+        let p = plan(&env.store, env.acct, false, Action::Archive, &[a], env.id("AAMk-inbox")).unwrap();
+        assert_eq!(p.ops, vec![ServerOp::Move { folder: "AAMk-inbox".into(), at: Remote::Id("AAMk-1".into()), target: "AAMk-archive".into() }]);
+        // Read: one command for both, by their ids.
+        let p = plan(&env.store, env.acct, false, Action::Read, &[a, b], env.id("AAMk-inbox")).unwrap();
+        assert_eq!(
+            p.ops,
+            vec![ServerOp::FlagsMany {
+                folder: "AAMk-inbox".into(),
+                at: vec![Remote::Id("AAMk-1".into()), Remote::Id("AAMk-2".into())],
+                flag: "\\Seen".into(),
+                on: true
+            }]
+        );
+    }
+
+    #[test]
     fn imap_moves_the_copy_in_view_and_flags_every_copy() {
         let env = Env::new(
             "imap",
@@ -1238,7 +1393,7 @@ mod tests {
         assert_eq!(env.folder_names(msg), ["INBOX", "Projects"]);
 
         let p = plan(&env.store, env.acct, false, Action::Archive, &[msg], env.id("INBOX")).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Move { folder: "INBOX".into(), uid: 7, target: "Archive".into() }]);
+        assert_eq!(p.ops, vec![ServerOp::Move { folder: "INBOX".into(), at: 7.into(), target: "Archive".into() }]);
         env.store.apply_local(&p.change).unwrap();
         assert_eq!(env.folder_names(msg), ["Archive", "Projects"]);
 
@@ -1247,10 +1402,10 @@ mod tests {
         assert_eq!(
             p.ops,
             vec![
-                ServerOp::Flags { folder: "Projects".into(), uid: 3, flag: "\\Flagged".into(), on: true },
+                ServerOp::Flags { folder: "Projects".into(), at: 3.into(), flag: "\\Flagged".into(), on: true },
                 ServerOp::FindByMessageId {
                     message_id: "b@x".into(),
-                    then: Box::new(ServerOp::Flags { folder: "Archive".into(), uid: 0, flag: "\\Flagged".into(), on: true }),
+                    then: Box::new(ServerOp::Flags { folder: "Archive".into(), at: 0.into(), flag: "\\Flagged".into(), on: true }),
                 },
             ]
         );
@@ -1268,8 +1423,8 @@ mod tests {
         let (inbox, junk) = (env.id("INBOX"), env.id("Junk"));
         env.store.upsert_headers(env.acct, inbox, &[rec(7, None, None, "s@x", flags::SEEN)], &none).unwrap();
         let msg = env.store.message_ids_for_uids(inbox, &[7]).unwrap()[0];
-        let flag = |f: &str, on| ServerOp::Flags { folder: "INBOX".into(), uid: 7, flag: f.into(), on };
-        let to_junk = ServerOp::Move { folder: "INBOX".into(), uid: 7, target: "Junk".into() };
+        let flag = |f: &str, on| ServerOp::Flags { folder: "INBOX".into(), at: 7.into(), flag: f.into(), on };
+        let to_junk = ServerOp::Move { folder: "INBOX".into(), at: 7.into(), target: "Junk".into() };
 
         // A server whose keywords aren't known (or kept): just the move.
         let p = plan(&env.store, env.acct, false, Action::Spam, &[msg], inbox).unwrap();
@@ -1285,10 +1440,10 @@ mod tests {
         // Not spam, from Spam (the copy there gets its UID at the next sync).
         env.store.upsert_headers(env.acct, junk, &[rec(3, None, None, "s@x", flags::SEEN)], &none).unwrap();
         let p = plan(&env.store, env.acct, false, Action::NotSpam, &[msg], junk).unwrap();
-        let in_junk = |f: &str, on| ServerOp::Flags { folder: "Junk".into(), uid: 3, flag: f.into(), on };
+        let in_junk = |f: &str, on| ServerOp::Flags { folder: "Junk".into(), at: 3.into(), flag: f.into(), on };
         assert_eq!(
             p.ops,
-            vec![in_junk("$junk", false), in_junk("$notjunk", true), ServerOp::Move { folder: "Junk".into(), uid: 3, target: "INBOX".into() }]
+            vec![in_junk("$junk", false), in_junk("$notjunk", true), ServerOp::Move { folder: "Junk".into(), at: 3.into(), target: "INBOX".into() }]
         );
 
         // Microsoft with Graph: a report too (Exchange keeps no keywords).
@@ -1299,7 +1454,7 @@ mod tests {
             p.ops,
             vec![
                 ServerOp::GraphReport { message_id: "s@x".into(), junk: false },
-                ServerOp::Move { folder: "Junk".into(), uid: 3, target: "INBOX".into() }
+                ServerOp::Move { folder: "Junk".into(), at: 3.into(), target: "INBOX".into() }
             ]
         );
     }
@@ -1345,7 +1500,7 @@ mod tests {
         assert!(matches!(p.ops[0], ServerOp::Flags { .. }));
 
         // The server's flags (no keywords on Exchange) leave the tag and the snooze alone.
-        let change = crate::store::FlagChange { uid: 7, flags: 0, keywords: vec!["$forwarded".into()], labels: None };
+        let change = crate::store::FlagChange { uid: 7, remote_id: None, flags: 0, keywords: vec!["$forwarded".into()], labels: None };
         env.store.update_flags_since(None, inbox, &[change], &none).unwrap();
         let page = env.store.list_messages(inbox, 0, 10).unwrap();
         assert_eq!(page.messages[0].tags, ["$label2", "$label3"]);
@@ -1353,7 +1508,7 @@ mod tests {
 
         // Without Graph, the same flags replace them.
         env.store.set_account_graph(env.acct, false).unwrap();
-        let change = crate::store::FlagChange { uid: 7, flags: 0, keywords: vec![], labels: None };
+        let change = crate::store::FlagChange { uid: 7, remote_id: None, flags: 0, keywords: vec![], labels: None };
         env.store.update_flags_since(None, inbox, &[change], &none).unwrap();
         assert!(env.store.list_messages(inbox, 0, 10).unwrap().messages[0].tags.is_empty());
     }
@@ -1374,7 +1529,7 @@ mod tests {
 
         // Snoozing sets the time; nothing moves.
         let p = plan(&env.store, env.acct, false, Action::Snooze { until }, &[msg], inbox).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Flags { folder: "INBOX".into(), uid: 7, flag: kw.clone(), on: true }]);
+        assert_eq!(p.ops, vec![ServerOp::Flags { folder: "INBOX".into(), at: 7.into(), flag: kw.clone(), on: true }]);
         assert_eq!(p.delay_ms, UNDO_WINDOW_MS);
         env.store.apply_local(&p.change).unwrap();
         assert_eq!(env.folder_names(msg), ["INBOX"]);
@@ -1387,22 +1542,22 @@ mod tests {
         assert_eq!(
             p.ops,
             vec![
-                ServerOp::Flags { folder: "INBOX".into(), uid: 7, flag: kw.clone(), on: false },
-                ServerOp::Flags { folder: "INBOX".into(), uid: 7, flag: "$snooze-202611091600".into(), on: true },
+                ServerOp::Flags { folder: "INBOX".into(), at: 7.into(), flag: kw.clone(), on: false },
+                ServerOp::Flags { folder: "INBOX".into(), at: 7.into(), flag: "$snooze-202611091600".into(), on: true },
             ]
         );
         let p = plan(&env.store, env.acct, false, Action::Unsnooze, &[msg], inbox).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Flags { folder: "INBOX".into(), uid: 7, flag: kw.clone(), on: false }]);
+        assert_eq!(p.ops, vec![ServerOp::Flags { folder: "INBOX".into(), at: 7.into(), flag: kw.clone(), on: false }]);
 
         // Archived, the snooze stays (that's the point); deleted, it goes.
         let p = plan(&env.store, env.acct, false, Action::Archive, &[msg], inbox).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Move { folder: "INBOX".into(), uid: 7, target: "Archive".into() }]);
+        assert_eq!(p.ops, vec![ServerOp::Move { folder: "INBOX".into(), at: 7.into(), target: "Archive".into() }]);
         let p = plan(&env.store, env.acct, false, Action::Trash, &[msg], inbox).unwrap();
         assert_eq!(
             p.ops,
             vec![
-                ServerOp::Flags { folder: "INBOX".into(), uid: 7, flag: kw.clone(), on: false },
-                ServerOp::Move { folder: "INBOX".into(), uid: 7, target: "Trash".into() },
+                ServerOp::Flags { folder: "INBOX".into(), at: 7.into(), flag: kw.clone(), on: false },
+                ServerOp::Move { folder: "INBOX".into(), at: 7.into(), target: "Trash".into() },
             ]
         );
 
@@ -1422,10 +1577,10 @@ mod tests {
         assert_eq!(
             p.ops,
             vec![
-                ServerOp::Flags { folder: "Archive".into(), uid: 3, flag: kw.clone(), on: false },
-                ServerOp::Flags { folder: "Archive".into(), uid: 3, flag: woke.clone(), on: true },
-                ServerOp::Flags { folder: "Archive".into(), uid: 3, flag: "\\Seen".into(), on: false },
-                ServerOp::Move { folder: "Archive".into(), uid: 3, target: "INBOX".into() },
+                ServerOp::Flags { folder: "Archive".into(), at: 3.into(), flag: kw.clone(), on: false },
+                ServerOp::Flags { folder: "Archive".into(), at: 3.into(), flag: woke.clone(), on: true },
+                ServerOp::Flags { folder: "Archive".into(), at: 3.into(), flag: "\\Seen".into(), on: false },
+                ServerOp::Move { folder: "Archive".into(), at: 3.into(), target: "INBOX".into() },
             ]
         );
         assert_eq!(p.delay_ms, 0);
@@ -1433,9 +1588,9 @@ mod tests {
         assert_eq!(
             p.ops,
             vec![
-                ServerOp::Flags { folder: "INBOX".into(), uid: 7, flag: kw.clone(), on: false },
-                ServerOp::Flags { folder: "INBOX".into(), uid: 7, flag: woke.clone(), on: true },
-                ServerOp::Flags { folder: "INBOX".into(), uid: 7, flag: "\\Seen".into(), on: false },
+                ServerOp::Flags { folder: "INBOX".into(), at: 7.into(), flag: kw.clone(), on: false },
+                ServerOp::Flags { folder: "INBOX".into(), at: 7.into(), flag: woke.clone(), on: true },
+                ServerOp::Flags { folder: "INBOX".into(), at: 7.into(), flag: "\\Seen".into(), on: false },
             ]
         );
         env.store.apply_local(&p.change).unwrap();
@@ -1457,7 +1612,7 @@ mod tests {
         let p = plan(&env.store, env.acct, true, Action::Snooze { until: 1_794_236_400 }, &[msg], env.id("INBOX")).unwrap();
         assert_eq!(
             p.ops,
-            vec![ServerOp::Flags { folder: "[Gmail]/All Mail".into(), uid: 900, flag: "$snooze-202611091500".into(), on: true }]
+            vec![ServerOp::Flags { folder: "[Gmail]/All Mail".into(), at: 900.into(), flag: "$snooze-202611091500".into(), on: true }]
         );
     }
 
@@ -1511,13 +1666,13 @@ mod tests {
         assert_eq!(
             p.ops,
             vec![
-                ServerOp::Flags { folder: "INBOX".into(), uid: 5, flag: "$woke-202611010900".into(), on: false },
-                ServerOp::Move { folder: "INBOX".into(), uid: 5, target: "Archive".into() },
+                ServerOp::Flags { folder: "INBOX".into(), at: 5.into(), flag: "$woke-202611010900".into(), on: false },
+                ServerOp::Move { folder: "INBOX".into(), at: 5.into(), target: "Archive".into() },
             ]
         );
         assert_eq!(p.delay_ms, UNDO_WINDOW_MS);
         let p = plan(&env.store, env.acct, false, Action::Archive, &[plain], inbox).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Move { folder: "INBOX".into(), uid: 8, target: "Archive".into() }]);
+        assert_eq!(p.ops, vec![ServerOp::Move { folder: "INBOX".into(), at: 8.into(), target: "Archive".into() }]);
     }
 
     #[test]
@@ -1550,17 +1705,17 @@ mod tests {
         env.store.upsert_headers(env.acct, env.id("Deleted"), &[rec(4, None, None, "f@x", 0)], &none).unwrap();
         let msg = env.store.message_ids_for_uids(env.id("Deleted"), &[4]).unwrap()[0];
         let p = plan(&env.store, env.acct, false, Action::Move { target_folder_id: env.id("INBOX") }, &[msg], env.id("Deleted")).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Move { folder: "Deleted".into(), uid: 4, target: "INBOX".into() }]);
+        assert_eq!(p.ops, vec![ServerOp::Move { folder: "Deleted".into(), at: 4.into(), target: "INBOX".into() }]);
         env.store.apply_local(&p.change).unwrap();
 
         // Deleted again before the Inbox copy has a UID: found by Message-ID when sent.
         let p = plan(&env.store, env.acct, false, Action::Trash, &[msg], env.id("INBOX")).unwrap();
         let in_inbox = |then: ServerOp| ServerOp::FindByMessageId { message_id: "f@x".into(), then: Box::new(then) };
-        assert_eq!(p.ops, vec![in_inbox(ServerOp::Move { folder: "INBOX".into(), uid: 0, target: "Deleted".into() })]);
+        assert_eq!(p.ops, vec![in_inbox(ServerOp::Move { folder: "INBOX".into(), at: 0.into(), target: "Deleted".into() })]);
         assert!(p.ops[0].is_lookup());
         // A star there reaches the server too (it used to change only here).
         let p = plan(&env.store, env.acct, false, Action::Flag, &[msg], env.id("INBOX")).unwrap();
-        assert_eq!(p.ops, vec![in_inbox(ServerOp::Flags { folder: "INBOX".into(), uid: 0, flag: "\\Flagged".into(), on: true })]);
+        assert_eq!(p.ops, vec![in_inbox(ServerOp::Flags { folder: "INBOX".into(), at: 0.into(), flag: "\\Flagged".into(), on: true })]);
         assert_eq!(p.ops[0].folder(), "INBOX");
     }
 
@@ -1578,7 +1733,7 @@ mod tests {
             vec![ServerOp::Find {
                 folder: "[Gmail]/Trash".into(),
                 gm_msgid: 1,
-                then: Box::new(ServerOp::Move { folder: "[Gmail]/Trash".into(), uid: 0, target: "[Gmail]/All Mail".into() }),
+                then: Box::new(ServerOp::Move { folder: "[Gmail]/Trash".into(), at: 0.into(), target: "[Gmail]/All Mail".into() }),
             }]
         );
         assert!(p.ops[0].is_lookup(), "queued behind the delete");
@@ -1617,7 +1772,7 @@ mod tests {
         env.store.upsert_headers(env.acct, env.id("[Gmail]/Trash"), &[rec(44, Some(2), Some(&[]), "t@x", 0)], &labels).unwrap();
         let trashed = env.store.message_ids_for_uids(env.id("[Gmail]/Trash"), &[44]).unwrap()[0];
         let p = plan(&env.store, env.acct, true, Action::Trash, &[msg, trashed], env.id("INBOX")).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Move { folder: "[Gmail]/All Mail".into(), uid: 900, target: "[Gmail]/Trash".into() }]);
+        assert_eq!(p.ops, vec![ServerOp::Move { folder: "[Gmail]/All Mail".into(), at: 900.into(), target: "[Gmail]/Trash".into() }]);
 
         // IMAP: archiving a conversation viewed in INBOX that includes a message from Sent.
         let env = Env::new(
@@ -1634,8 +1789,8 @@ mod tests {
         assert_eq!(
             p.ops,
             vec![
-                ServerOp::Move { folder: "INBOX".into(), uid: 1, target: "Archive".into() },
-                ServerOp::Move { folder: "Sent".into(), uid: 9, target: "Archive".into() },
+                ServerOp::Move { folder: "INBOX".into(), at: 1.into(), target: "Archive".into() },
+                ServerOp::Move { folder: "Sent".into(), at: 9.into(), target: "Archive".into() },
             ]
         );
         env.store.apply_local(&p.change).unwrap();
@@ -1651,7 +1806,7 @@ mod tests {
         env.store.upsert_headers(env.acct, env.id("[Gmail]/Trash"), &[rec(44, Some(2), Some(&[]), "t@x", 0)], &labels).unwrap();
         let m = env.store.message_ids_for_uids(env.id("[Gmail]/Trash"), &[44]).unwrap()[0];
         let p = plan(&env.store, env.acct, true, Action::Archive, &[m], env.id("[Gmail]/Trash")).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Move { folder: "[Gmail]/Trash".into(), uid: 44, target: "[Gmail]/All Mail".into() }]);
+        assert_eq!(p.ops, vec![ServerOp::Move { folder: "[Gmail]/Trash".into(), at: 44.into(), target: "[Gmail]/All Mail".into() }]);
         env.store.apply_local(&p.change).unwrap();
         assert_eq!(env.folder_names(m), ["[Gmail]/All Mail"]);
     }
@@ -1666,7 +1821,7 @@ mod tests {
         env.store
             .update_flags(
                 all,
-                &[crate::store::FlagChange { uid: 900, flags: 0, keywords: vec!["$Label2".into(), "projectx".into(), "$Forwarded".into()], labels: Some(vec!["\\Inbox".into()]) }],
+                &[crate::store::FlagChange { uid: 900, remote_id: None, flags: 0, keywords: vec!["$Label2".into(), "projectx".into(), "$Forwarded".into()], labels: Some(vec!["\\Inbox".into()]) }],
                 &labels,
             )
             .unwrap();
@@ -1681,7 +1836,7 @@ mod tests {
         // Tag as To Do: one STORE on the All Mail copy, sent immediately.
         let before = env.store.snapshot(&[msg]).unwrap();
         let p = plan(&env.store, env.acct, true, Action::Tag { keyword: "$label4".into(), on: true }, &[msg], env.id("INBOX")).unwrap();
-        assert_eq!(p.ops, vec![ServerOp::Flags { folder: "[Gmail]/All Mail".into(), uid: 900, flag: "$label4".into(), on: true }]);
+        assert_eq!(p.ops, vec![ServerOp::Flags { folder: "[Gmail]/All Mail".into(), at: 900.into(), flag: "$label4".into(), on: true }]);
         assert_eq!(p.delay_ms, 0);
         env.store.apply_local(&p.change).unwrap();
         assert_eq!(env.store.message_tags(msg).unwrap(), vec!["$label2", "$label4", "projectx"]);

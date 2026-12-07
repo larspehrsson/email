@@ -692,7 +692,7 @@ impl Connection {
         Ok(fetches
             .iter()
             .filter_map(|f| {
-                Some(crate::store::FlagChange { uid: f.uid?, flags: flag_bits(f), keywords: keywords(f), labels: gmail_labels(f) })
+                Some(crate::store::FlagChange { uid: f.uid?, remote_id: None, flags: flag_bits(f), keywords: keywords(f), labels: gmail_labels(f) })
             })
             .collect())
     }
@@ -770,7 +770,7 @@ impl Connection {
         let Some(uid) = uid else {
             return Err(OpRejected(format!("the message is no longer in {folder}")).into());
         };
-        self.run_addressed(&then.with_uid(uid)).await
+        self.run_addressed(&then.addressed(uid.into())).await
     }
 
     async fn run_addressed(&mut self, op: &crate::actions::ServerOp) -> Result<()> {
@@ -781,7 +781,8 @@ impl Connection {
             Ok(())
         }
         match op {
-            ServerOp::Labels { folder, uid, add, remove } => {
+            ServerOp::Labels { folder, at, add, remove } => {
+                let uid = &imap_uid(at)?;
                 self.ensure_selected(folder).await?;
                 let list = |l: &[String]| l.iter().map(|x| quote(x)).collect::<Vec<_>>().join(" ");
                 if !add.is_empty() {
@@ -791,7 +792,8 @@ impl Connection {
                     store(self, *uid, format!("-X-GM-LABELS.SILENT ({})", list(remove))).await?;
                 }
             }
-            ServerOp::Move { folder, uid, target } => {
+            ServerOp::Move { folder, at, target } => {
+                let uid = &imap_uid(at)?;
                 self.ensure_selected(folder).await?;
                 if self.caps.move_ext {
                     self.session.uid_mv(uid.to_string(), target).await?;
@@ -806,11 +808,13 @@ impl Connection {
                     }
                 }
             }
-            ServerOp::Flags { folder, uid, flag, on } => {
+            ServerOp::Flags { folder, at, flag, on } => {
+                let uid = &imap_uid(at)?;
                 self.ensure_selected(folder).await?;
                 store(self, *uid, format!("{}FLAGS.SILENT ({flag})", if *on { "+" } else { "-" })).await?;
             }
-            ServerOp::FlagsMany { folder, uids, flag, on } => {
+            ServerOp::FlagsMany { folder, at, flag, on } => {
+                let uids = at.iter().map(imap_uid).collect::<Result<Vec<u32>>>()?;
                 self.ensure_selected(folder).await?;
                 // A few hundred at a time keeps the command line short when UIDs are scattered.
                 for part in uids.chunks(500) {
@@ -823,7 +827,8 @@ impl Connection {
                     drop(r);
                 }
             }
-            ServerOp::Expunge { folder, uid } => {
+            ServerOp::Expunge { folder, at } => {
+                let uid = &imap_uid(at)?;
                 self.ensure_selected(folder).await?;
                 store(self, *uid, "+FLAGS.SILENT (\\Deleted)".into()).await?;
                 if self.caps.uidplus {
@@ -835,7 +840,8 @@ impl Connection {
                     drop(r);
                 }
             }
-            ServerOp::ExpungeMany { folder, uids } => {
+            ServerOp::ExpungeMany { folder, at } => {
+                let uids = at.iter().map(imap_uid).collect::<Result<Vec<u32>>>()?;
                 self.ensure_selected(folder).await?;
                 // A few hundred at a time keeps the command line short when UIDs are scattered.
                 for part in uids.chunks(500) {
@@ -1029,6 +1035,7 @@ fn parse_header_fetch(f: &Fetch) -> Option<HeaderRecord> {
         .unwrap_or(0);
     Some(HeaderRecord {
         uid,
+        remote_id: None,
         gm_msgid: f.gmail_msg_id().copied(),
         email_id: None,
         gm_labels: gmail_labels(f),
@@ -1288,9 +1295,27 @@ pub fn server_for(email: &str) -> Option<(&'static str, u16, crate::model::Provi
     })
 }
 
+/// The UID an action is addressed to over IMAP. A service's id (Microsoft Graph's) means it was
+/// queued while the account's mail went through that service: refused, so it's dropped rather
+/// than tried again.
+fn imap_uid(at: &crate::actions::Remote) -> Result<u32> {
+    at.uid().ok_or_else(|| {
+        OpRejected("this action was queued while the account's mail went through Microsoft Graph, which it no longer uses".into()).into()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_action_addressed_by_a_service_id_is_refused_over_imap() {
+        use crate::actions::Remote;
+        assert_eq!(imap_uid(&Remote::Uid(7)).unwrap(), 7);
+        let e = imap_uid(&Remote::Id("AAMk-1".into())).unwrap_err();
+        assert!(e.is::<OpRejected>(), "dropped, not tried again: {e:#}");
+        assert!(e.to_string().contains("Microsoft Graph"), "{e:#}");
+    }
 
     #[test]
     fn providers_from_dns() {

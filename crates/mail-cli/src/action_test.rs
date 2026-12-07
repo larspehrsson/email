@@ -61,15 +61,15 @@ pub async fn run(email: &str, host: &str) -> Result<()> {
         for folder in [&all, &trash, &"INBOX".to_string()] {
             if let Ok(Some(uid)) = find_uid(&mut conn, folder, &msgid).await {
                 let op = if folder == &trash {
-                    ServerOp::Expunge { folder: folder.clone(), uid }
+                    ServerOp::Expunge { folder: folder.clone(), at: uid.into() }
                 } else {
-                    ServerOp::Move { folder: folder.clone(), uid, target: trash.clone() }
+                    ServerOp::Move { folder: folder.clone(), at: uid.into(), target: trash.clone() }
                 };
                 let _ = conn.run_op(&op).await;
             }
         }
         if let Ok(Some(uid)) = find_uid(&mut conn, &trash, &msgid).await {
-            let _ = conn.run_op(&ServerOp::Expunge { folder: trash.clone(), uid }).await;
+            let _ = conn.run_op(&ServerOp::Expunge { folder: trash.clone(), at: uid.into() }).await;
         }
         println!("cleaned up the test message");
     }
@@ -83,29 +83,29 @@ async fn steps(conn: &mut Connection, all: &str, trash: &str, msgid: &str) -> Re
     check(labels.iter().any(|l| l == "\\Inbox"), "appended test message is in the Inbox", Instant::now())?;
 
     let t = Instant::now();
-    conn.run_op(&ServerOp::Labels { folder: all.into(), uid, add: vec![], remove: vec!["\\Inbox".into()] }).await?;
+    conn.run_op(&ServerOp::Labels { folder: all.into(), at: uid.into(), add: vec![], remove: vec!["\\Inbox".into()] }).await?;
     let (labels, _) = labels_flags(conn, all, uid).await?;
     check(!labels.iter().any(|l| l == "\\Inbox"), "archive: \\Inbox label removed, still in All Mail", t)?;
 
     let t = Instant::now();
-    conn.run_op(&ServerOp::Labels { folder: all.into(), uid, add: vec!["\\Inbox".into()], remove: vec![] }).await?;
+    conn.run_op(&ServerOp::Labels { folder: all.into(), at: uid.into(), add: vec!["\\Inbox".into()], remove: vec![] }).await?;
     let (labels, _) = labels_flags(conn, all, uid).await?;
     check(labels.iter().any(|l| l == "\\Inbox"), "move back: \\Inbox label added", t)?;
 
     let t = Instant::now();
-    conn.run_op(&ServerOp::Flags { folder: all.into(), uid, flag: "\\Flagged".into(), on: true }).await?;
+    conn.run_op(&ServerOp::Flags { folder: all.into(), at: uid.into(), flag: "\\Flagged".into(), on: true }).await?;
     let (_, flags) = labels_flags(conn, all, uid).await?;
     check(flags & mail_core::model::flags::FLAGGED != 0, "star: \\Flagged set", t)?;
 
     let t = Instant::now();
-    conn.run_op(&ServerOp::Move { folder: all.into(), uid, target: trash.into() }).await?;
+    conn.run_op(&ServerOp::Move { folder: all.into(), at: uid.into(), target: trash.into() }).await?;
     let in_trash = find_uid(conn, trash, msgid).await?;
     let in_all = find_uid(conn, all, msgid).await?;
     check(in_trash.is_some() && in_all.is_none(), "trash: moved to Trash, gone from All Mail", t)?;
 
     // Archive from Trash: back to All Mail, unfiled.
     let t = Instant::now();
-    conn.run_op(&ServerOp::Move { folder: trash.into(), uid: in_trash.unwrap(), target: all.into() }).await?;
+    conn.run_op(&ServerOp::Move { folder: trash.into(), at: in_trash.unwrap().into(), target: all.into() }).await?;
     let back = find_uid(conn, all, msgid).await?;
     let still_in_trash = find_uid(conn, trash, msgid).await?.is_some();
     let inbox_label = match back {
@@ -114,11 +114,11 @@ async fn steps(conn: &mut Connection, all: &str, trash: &str, msgid: &str) -> Re
     };
     check(back.is_some() && !still_in_trash && !inbox_label, "archive from Trash: back in All Mail, unfiled", t)?;
 
-    conn.run_op(&ServerOp::Move { folder: all.into(), uid: back.unwrap(), target: trash.into() }).await?;
+    conn.run_op(&ServerOp::Move { folder: all.into(), at: back.unwrap().into(), target: trash.into() }).await?;
     let in_trash = find_uid(conn, trash, msgid).await?;
 
     let t = Instant::now();
-    conn.run_op(&ServerOp::Expunge { folder: trash.into(), uid: in_trash.unwrap() }).await?;
+    conn.run_op(&ServerOp::Expunge { folder: trash.into(), at: in_trash.unwrap().into() }).await?;
     let gone = find_uid(conn, trash, msgid).await?.is_none();
     check(gone, "delete forever: removed from Trash", t)?;
     Ok(())

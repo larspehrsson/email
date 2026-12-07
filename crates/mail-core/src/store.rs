@@ -317,12 +317,17 @@ CREATE TABLE IF NOT EXISTS entries (
     uid        INTEGER,
     date       INTEGER NOT NULL,
     thread_id  INTEGER, -- copy of messages.thread_id (kept exact by triggers)
+    -- Its address on a server that doesn't use IMAP UIDs (Microsoft Graph's message id): the
+    -- server has the copy when it has a UID or this (`actions::Remote`).
+    remote_id  TEXT,
     PRIMARY KEY (folder_id, message_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entries_list ON entries(folder_id, date DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS entries_uid ON entries(folder_id, uid) WHERE uid IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS entries_remote ON entries(folder_id, remote_id) WHERE remote_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS entries_msg ON entries(message_id);
--- Copies placed locally (a move, a Gmail label) that are waiting for their UID.
+-- Copies placed locally (a move, a Gmail label) that are waiting for their UID (or remote id:
+-- the queries add `remote_id IS NULL`).
 CREATE INDEX IF NOT EXISTS entries_waiting ON entries(folder_id) WHERE uid IS NULL;
 -- entries.thread_id mirrors messages.thread_id so a folder's conversations can be listed from
 -- one covering index.
@@ -524,6 +529,15 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
         }
         Ok(())
     },
+    // 19: a folder copy's address on a server without IMAP UIDs (entries.remote_id; its index
+    // is in SCHEMA). Queued commands saved with `uid` read as before (`actions::Remote`).
+    |db| {
+        let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('entries') WHERE name='remote_id'")?.exists([])?;
+        if !has {
+            db.execute_batch("ALTER TABLE entries ADD COLUMN remote_id TEXT;")?;
+        }
+        Ok(())
+    },
 ];
 const SCHEMA_VERSION: i64 = BASE_VERSION + MIGRATIONS.len() as i64;
 
@@ -606,6 +620,8 @@ const STASH_TTL_SECS: i64 = 7 * 24 * 3600;
 #[derive(Debug, Clone, Default)]
 pub struct FlagChange {
     pub uid: u32,
+    /// The copy's address where the server has no UIDs (`uid` is then 0).
+    pub remote_id: Option<String>,
     pub flags: i64,
     pub keywords: Vec<String>,
     /// Gmail labels, when the server is Gmail.
@@ -642,6 +658,8 @@ pub struct SnapEntry {
     pub folder_id: i64,
     pub message_id: i64,
     pub uid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_id: Option<String>,
     pub date: i64,
 }
 
@@ -671,6 +689,9 @@ pub struct PendingOp {
 #[derive(Debug, Clone, Default)]
 pub struct HeaderRecord {
     pub uid: u32,
+    /// The copy's address where the server has no UIDs (Microsoft Graph's message id): the
+    /// store keys it by this, and `uid` is then 0.
+    pub remote_id: Option<String>,
     pub gm_msgid: Option<u64>,
     /// RFC 8474 EMAILID (servers with OBJECTID), identical for every copy of a message.
     pub email_id: Option<String>,
@@ -709,7 +730,9 @@ pub struct BodyLocation {
     pub message_id: i64,
     pub folder_id: i64,
     pub raw_name: String,
+    /// 0 where the copy has a `remote_id` instead.
     pub uid: u32,
+    pub remote_id: Option<String>,
     pub size: u32,
 }
 
@@ -1544,6 +1567,15 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// [`Self::local_uids`] for a server without UIDs: the remote ids stored for `folder_id` (to
+    /// remove those a full listing no longer has).
+    pub fn local_remote_ids(&self, folder_id: i64) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT remote_id FROM entries WHERE folder_id=?1 AND remote_id IS NOT NULL")?;
+        let rows = stmt.query_map([folder_id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     // ---- messages -------------------------------------------------------------------------
 
     /// Store a batch of headers fetched from `folder_id`. With Gmail labels, also records
@@ -1581,10 +1613,13 @@ impl Store {
             let mut by_identity =
                 tx.prepare_cached("SELECT id FROM messages WHERE account_id=?1 AND identity=?2")?;
             let mut uid_here = tx.prepare_cached(
-                "SELECT uid FROM entries WHERE folder_id=?1 AND message_id=?2 AND uid IS NOT NULL",
+                "SELECT uid, remote_id FROM entries WHERE folder_id=?1 AND message_id=?2
+                 AND (uid IS NOT NULL OR remote_id IS NOT NULL)",
             )?;
             let mut by_uid =
                 tx.prepare_cached("SELECT message_id FROM entries WHERE folder_id=?1 AND uid=?2")?;
+            let mut by_remote =
+                tx.prepare_cached("SELECT message_id FROM entries WHERE folder_id=?1 AND remote_id=?2")?;
             let mut insert = tx.prepare_cached(&format!(
                 "INSERT INTO messages (id, account_id, gm_msgid, message_id, in_reply_to, refs, subject,
                     from_name, from_addr, to_addrs, date, size, flags, has_attachments, identity, keywords)
@@ -1606,18 +1641,24 @@ impl Store {
             // a different size after a move, so the identity (Message-ID + size) wouldn't match.
             let mut stand_in = tx.prepare_cached(
                 "SELECT e.message_id FROM entries e JOIN messages m ON m.id = e.message_id
-                 WHERE e.folder_id=?1 AND e.uid IS NULL AND m.account_id=?2 AND m.message_id=?3
+                 WHERE e.folder_id=?1 AND e.uid IS NULL AND e.remote_id IS NULL AND m.account_id=?2 AND m.message_id=?3
                    AND m.gm_msgid IS NULL
                  LIMIT 1",
             )?;
             let mut reidentify =
                 tx.prepare_cached("UPDATE messages SET identity=coalesce(?2, identity), size=?3 WHERE id=?1")?;
             let mut entry = tx.prepare_cached(
-                "INSERT INTO entries (folder_id, message_id, uid, date) VALUES (?1,?2,?3,?4)
-                 ON CONFLICT(folder_id, message_id) DO UPDATE SET uid=coalesce(excluded.uid, entries.uid)",
+                "INSERT INTO entries (folder_id, message_id, uid, remote_id, date) VALUES (?1,?2,?3,?4,?5)
+                 ON CONFLICT(folder_id, message_id) DO UPDATE SET uid=coalesce(excluded.uid, entries.uid),
+                     remote_id=coalesce(excluded.remote_id, entries.remote_id)",
             )?;
             for rec in records {
                 let mut identity = message_identity(rec);
+                // Its address here: a UID, or (no UIDs on this server) its remote id.
+                let (uid, remote) = match &rec.remote_id {
+                    Some(r) => (None, Some(r.as_str())),
+                    None => (Some(rec.uid), None),
+                };
                 let existing: Option<i64> = match rec.gm_msgid {
                     Some(gm) => match by_gm.query_row(params![account_id, gm as i64], |r| r.get(0)).optional()? {
                         Some(id) => Some(id),
@@ -1626,7 +1667,10 @@ impl Store {
                             None => None,
                         },
                     },
-                    None => match by_uid.query_row(params![folder_id, rec.uid], |r| r.get(0)).optional()? {
+                    None => match match remote {
+                        Some(r) => by_remote.query_row(params![folder_id, r], |r| r.get(0)).optional()?,
+                        None => by_uid.query_row(params![folder_id, rec.uid], |r| r.get(0)).optional()?,
+                    } {
                         Some(id) => Some(id),
                         None => match &identity {
                             Some(key) => {
@@ -1636,9 +1680,9 @@ impl Store {
                                 // row: each needs its own UID entry. Keep this one separate.
                                 let dup_here = match found {
                                     Some(id) => uid_here
-                                        .query_row(params![folder_id, id], |r| r.get::<_, u32>(0))
+                                        .query_row(params![folder_id, id], |r| Ok((r.get::<_, Option<u32>>(0)?, r.get::<_, Option<String>>(1)?)))
                                         .optional()?
-                                        .is_some_and(|u| u != rec.uid),
+                                        .is_some_and(|(u, r)| (u, r.as_deref()) != (uid, remote)),
                                     None => false,
                                 };
                                 if dup_here {
@@ -1722,7 +1766,7 @@ impl Store {
                         id
                     }
                 };
-                entry.execute(params![folder_id, id, rec.uid, rec.date])?;
+                entry.execute(params![folder_id, id, uid, remote, rec.date])?;
 
                 if let Some(labels) = &rec.gm_labels {
                     apply_gmail_labels(&tx, id, folder_id, rec.date, labels, label_folders, &mut changed)?;
@@ -1809,11 +1853,16 @@ impl Store {
             let mut find = tx.prepare_cached(
                 "SELECT e.message_id, e.date FROM entries e WHERE e.folder_id=?1 AND e.uid=?2",
             )?;
+            let mut find_remote = tx.prepare_cached(
+                "SELECT e.message_id, e.date FROM entries e WHERE e.folder_id=?1 AND e.remote_id=?2",
+            )?;
             let mut set = tx.prepare_cached("UPDATE messages SET flags=?2, keywords=?3 WHERE id=?1")?;
             for c in changes {
-                let Some((id, date)): Option<(i64, i64)> =
-                    find.query_row(params![folder_id, c.uid], |r| Ok((r.get(0)?, r.get(1)?))).optional()?
-                else {
+                let found: Option<(i64, i64)> = match &c.remote_id {
+                    Some(r) => find_remote.query_row(params![folder_id, r], |r| Ok((r.get(0)?, r.get(1)?))).optional()?,
+                    None => find.query_row(params![folder_id, c.uid], |r| Ok((r.get(0)?, r.get(1)?))).optional()?,
+                };
+                let Some((id, date)) = found else {
                     continue;
                 };
                 set.execute(params![id, c.flags, server_keywords(&tx, id, &c.keywords)?])?;
@@ -1850,8 +1899,30 @@ impl Store {
         Ok(())
     }
 
+    /// [`Self::remove_uids`] for copies addressed by remote id (a server without UIDs).
+    pub fn remove_remote_ids(&self, folder_id: i64, ids: &[String]) -> Result<()> {
+        let mut candidates = Vec::new();
+        {
+            let mut db = self.db();
+            let tx = db.transaction()?;
+            {
+                let mut find = tx.prepare_cached("SELECT message_id FROM entries WHERE folder_id=?1 AND remote_id=?2")?;
+                let mut del = tx.prepare_cached("DELETE FROM entries WHERE folder_id=?1 AND remote_id=?2")?;
+                for rid in ids {
+                    if let Some(id) = find.query_row(params![folder_id, rid], |r| r.get::<_, i64>(0)).optional()? {
+                        del.execute(params![folder_id, rid])?;
+                        candidates.push(id);
+                    }
+                }
+            }
+            tx.commit()?;
+        }
+        self.drop_orphans(&candidates)?;
+        Ok(())
+    }
+
     /// Delete those of `candidates` that no longer exist on the server in any folder (no entry
-    /// with a UID), with their bodies and cached attachments. Bodies of messages with a
+    /// with a UID or remote id), with their bodies and cached attachments. Bodies of messages with a
     /// cross-folder identity are stashed first: they may reappear in a folder we haven't synced
     /// yet (a move, or a folder rename seen as delete + create). Returns how many were dropped.
     pub fn drop_orphans(&self, candidates: &[i64]) -> Result<usize> {
@@ -1862,7 +1933,7 @@ impl Store {
             let tx = db.transaction()?;
             {
                 let mut has_uid_entry =
-                    tx.prepare_cached("SELECT 1 FROM entries WHERE message_id=?1 AND uid IS NOT NULL LIMIT 1")?;
+                    tx.prepare_cached("SELECT 1 FROM entries WHERE message_id=?1 AND (uid IS NOT NULL OR remote_id IS NOT NULL) LIMIT 1")?;
                 let mut meta = tx.prepare_cached(
                     "SELECT account_id, identity, has_body, snippet, has_attachments, omitted, allow_remote
                      FROM messages WHERE id=?1",
@@ -2975,6 +3046,19 @@ impl Store {
         Ok(out)
     }
 
+    /// [`Self::message_ids_for_uids`] for copies addressed by remote id.
+    pub fn message_ids_for_remote_ids(&self, folder_id: i64, ids: &[&str]) -> Result<Vec<i64>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached("SELECT message_id FROM entries WHERE folder_id=?1 AND remote_id=?2")?;
+        let mut out = Vec::with_capacity(ids.len());
+        for rid in ids {
+            if let Some(id) = stmt.query_row(params![folder_id, rid], |r| r.get(0)).optional()? {
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+
     /// Of these messages, the unread ones (in the order given), for new-mail notifications.
     pub fn unread_new_messages(&self, ids: &[i64]) -> Result<Vec<NewMessage>> {
         let db = self.rdb();
@@ -3017,9 +3101,9 @@ impl Store {
         Ok(self
             .db()
             .query_row(
-                "SELECT e.message_id, e.folder_id, f.raw_name, e.uid, m.size
+                "SELECT e.message_id, e.folder_id, f.raw_name, coalesce(e.uid, 0), m.size, e.remote_id
                  FROM entries e JOIN folders f ON f.id=e.folder_id JOIN messages m ON m.id=e.message_id
-                 WHERE e.message_id=?1 AND e.uid IS NOT NULL
+                 WHERE e.message_id=?1 AND (e.uid IS NOT NULL OR e.remote_id IS NOT NULL)
                  ORDER BY (e.folder_id = ?2) DESC LIMIT 1",
                 params![id, preferred_folder.unwrap_or(-1)],
                 |r| {
@@ -3029,6 +3113,7 @@ impl Store {
                         raw_name: r.get(2)?,
                         uid: r.get(3)?,
                         size: r.get(4)?,
+                        remote_id: r.get(5)?,
                     })
                 },
             )
@@ -3877,12 +3962,12 @@ impl Store {
     pub fn snapshot(&self, ids: &[i64]) -> Result<Snapshot> {
         let db = self.rdb();
         let mut snap = Snapshot::default();
-        let mut ent = db.prepare_cached("SELECT folder_id, uid, date FROM entries WHERE message_id=?1")?;
+        let mut ent = db.prepare_cached("SELECT folder_id, uid, date, remote_id FROM entries WHERE message_id=?1")?;
         let mut fl = db.prepare_cached("SELECT flags, keywords FROM messages WHERE id=?1")?;
         for &id in ids {
-            for row in ent.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<u32>>(1)?, r.get::<_, i64>(2)?)))? {
-                let (folder_id, uid, date) = row?;
-                snap.entries.push(SnapEntry { folder_id, message_id: id, uid, date });
+            for row in ent.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<u32>>(1)?, r.get::<_, i64>(2)?, r.get::<_, Option<String>>(3)?)))? {
+                let (folder_id, uid, date, remote_id) = row?;
+                snap.entries.push(SnapEntry { folder_id, message_id: id, uid, remote_id, date });
             }
             if let Some((f, k)) = fl.query_row([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).optional()? {
                 snap.flags.push((id, f));
@@ -3938,11 +4023,11 @@ impl Store {
                 clear.execute([m])?;
             }
             let mut ins = tx.prepare_cached(
-                "INSERT INTO entries (folder_id, message_id, uid, date) VALUES (?1,?2,?3,?4)
-                 ON CONFLICT(folder_id, message_id) DO UPDATE SET uid=excluded.uid",
+                "INSERT INTO entries (folder_id, message_id, uid, remote_id, date) VALUES (?1,?2,?3,?4,?5)
+                 ON CONFLICT(folder_id, message_id) DO UPDATE SET uid=excluded.uid, remote_id=excluded.remote_id",
             )?;
             for e in &snap.entries {
-                ins.execute(params![e.folder_id, e.message_id, e.uid, e.date])?;
+                ins.execute(params![e.folder_id, e.message_id, e.uid, e.remote_id, e.date])?;
             }
             let mut set = tx.prepare_cached("UPDATE messages SET flags=?2 WHERE id=?1")?;
             for (m, f) in &snap.flags {
@@ -4254,15 +4339,23 @@ impl Store {
         Ok(())
     }
 
-    /// (folder raw name, uid) for every copy of a message the server knows a UID for.
-    pub fn message_copies(&self, id: i64) -> Result<Vec<(i64, String, u32)>> {
+    /// (folder id, folder raw name, address) for every copy of a message the server has: its UID,
+    /// or its remote id where the server has no UIDs.
+    pub fn message_copies(&self, id: i64) -> Result<Vec<(i64, String, crate::actions::Remote)>> {
         let db = self.rdb();
         let mut stmt = db.prepare_cached(
-            "SELECT f.id, f.raw_name, e.uid FROM entries e JOIN folders f ON f.id=e.folder_id
-             WHERE e.message_id=?1 AND e.uid IS NOT NULL",
+            "SELECT f.id, f.raw_name, e.uid, e.remote_id FROM entries e JOIN folders f ON f.id=e.folder_id
+             WHERE e.message_id=?1 AND (e.uid IS NOT NULL OR e.remote_id IS NOT NULL)",
         )?;
-        let rows = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let rows = stmt.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<u32>>(2)?, r.get::<_, Option<String>>(3)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (fid, raw, uid, remote_id) = row?;
+            if let Some(at) = crate::actions::Remote::of(uid, remote_id) {
+                out.push((fid, raw, at));
+            }
+        }
+        Ok(out)
     }
 
     /// Show a message we're sending at once, in `folder_id` (Sent) and its conversation, before
@@ -4285,6 +4378,7 @@ impl Store {
         let rec = HeaderRecord {
             original_message_id: None,
             uid: 0,
+            remote_id: None,
             gm_msgid: None,
             email_id: None,
             gm_labels: None,
@@ -4505,7 +4599,7 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()?;
             let mut near = db.prepare_cached(
                 "SELECT m.to_addrs FROM entries e INDEXED BY entries_list JOIN messages m ON m.id = e.message_id
-                 WHERE e.folder_id = ?1 AND e.date BETWEEN ?2 - 600 AND ?2 + 600 AND e.uid IS NOT NULL
+                 WHERE e.folder_id = ?1 AND e.date BETWEEN ?2 - 600 AND ?2 + 600 AND (e.uid IS NOT NULL OR e.remote_id IS NOT NULL)
                    AND m.local_copy = 0 AND m.subject = ?3 AND lower(m.from_addr) = ?4",
             )?;
             let mut out = Vec::new();
@@ -4554,14 +4648,14 @@ impl Store {
             db.prepare_cached(
                 "SELECT p.folder_id, p.message_id FROM entries p INDEXED BY entries_waiting
                  JOIN messages m ON m.id = p.message_id
-                 WHERE p.uid IS NULL AND m.gm_msgid IS NULL AND m.local_copy = 0
+                 WHERE p.uid IS NULL AND p.remote_id IS NULL AND m.gm_msgid IS NULL AND m.local_copy = 0
                    AND m.pending_send IS NULL AND m.draft_id IS NULL AND m.message_id <> ''
                    AND (?1 IS NULL OR m.account_id = ?1)
                    AND NOT EXISTS (SELECT 1 FROM pending_ops o WHERE o.account_id = m.account_id)
                    AND EXISTS (
                        SELECT 1 FROM messages t INDEXED BY messages_msgid JOIN entries te ON te.message_id = t.id
                        WHERE t.account_id = m.account_id AND t.message_id = m.message_id AND t.id <> m.id
-                         AND te.folder_id = p.folder_id AND te.uid IS NOT NULL)",
+                         AND te.folder_id = p.folder_id AND (te.uid IS NOT NULL OR te.remote_id IS NOT NULL))",
             )?
             .query_map(params![account], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?
@@ -4631,25 +4725,25 @@ impl Store {
         Ok(v.flatten())
     }
 
-    /// Copies placed locally (a move) still waiting for their UID: (folder id, raw name).
+    /// Copies placed locally (a move) still waiting for their address: (folder id, raw name).
     pub fn message_waiting_copies(&self, id: i64) -> Result<Vec<(i64, String)>> {
         let db = self.rdb();
         let mut stmt = db.prepare_cached(
             "SELECT f.id, f.raw_name FROM entries e JOIN folders f ON f.id=e.folder_id
-             WHERE e.message_id=?1 AND e.uid IS NULL",
+             WHERE e.message_id=?1 AND e.uid IS NULL AND e.remote_id IS NULL",
         )?;
         let rows = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Which of `among` (an action's messages) a server command was for: by the folder and UID
-    /// it was addressed to (as they were before the action: `snap`), its Gmail id, or its
+    /// Which of `among` (an action's messages) a server command was for: by the folder and address
+    /// it was sent to (as they were before the action: `snap`), its Gmail id, or its
     /// Message-ID. Empty when it can't be told (an append, or a message not among them).
     pub fn messages_of_op(&self, account_id: i64, op: &crate::actions::ServerOp, snap: &Snapshot) -> Result<Vec<i64>> {
         use crate::actions::ServerOp;
         let among = snap.message_ids();
         let db = self.rdb();
-        let by_uids = |folder: &str, uids: &[u32]| -> Result<Vec<i64>> {
+        let by_address = |folder: &str, at: &[crate::actions::Remote]| -> Result<Vec<i64>> {
             let fid: Option<i64> = db
                 .query_row("SELECT id FROM folders WHERE account_id=?1 AND raw_name=?2", params![account_id, folder], |r| r.get(0))
                 .optional()?;
@@ -4657,7 +4751,7 @@ impl Store {
             let mut out: Vec<i64> = snap
                 .entries
                 .iter()
-                .filter(|e| e.folder_id == fid && e.uid.is_some_and(|u| uids.contains(&u)))
+                .filter(|e| e.folder_id == fid && crate::actions::Remote::of(e.uid, e.remote_id.clone()).is_some_and(|a| at.contains(&a)))
                 .map(|e| e.message_id)
                 .collect();
             out.dedup();
@@ -4670,10 +4764,10 @@ impl Store {
             Ok(ids.into_iter().filter(|id| among.contains(id)).collect())
         };
         match op {
-            ServerOp::Labels { folder, uid, .. } | ServerOp::Move { folder, uid, .. } | ServerOp::Flags { folder, uid, .. } | ServerOp::Expunge { folder, uid } => {
-                by_uids(folder, &[*uid])
+            ServerOp::Labels { folder, at, .. } | ServerOp::Move { folder, at, .. } | ServerOp::Flags { folder, at, .. } | ServerOp::Expunge { folder, at } => {
+                by_address(folder, std::slice::from_ref(at))
             }
-            ServerOp::FlagsMany { folder, uids, .. } | ServerOp::ExpungeMany { folder, uids } => by_uids(folder, uids),
+            ServerOp::FlagsMany { folder, at, .. } | ServerOp::ExpungeMany { folder, at } => by_address(folder, at),
             ServerOp::Find { gm_msgid, .. } => {
                 let mut stmt = db.prepare_cached("SELECT id FROM messages WHERE account_id=?1 AND gm_msgid=?2")?;
                 let ids: Vec<i64> = stmt.query_map(params![account_id, *gm_msgid as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
@@ -5184,7 +5278,7 @@ impl Store {
         let mut stmt = db.prepare_cached(
             "SELECT m.id, m.keywords,
                     (SELECT e.folder_id FROM entries e JOIN folders f ON f.id = e.folder_id
-                     WHERE e.message_id = m.id AND e.uid IS NOT NULL
+                     WHERE e.message_id = m.id AND (e.uid IS NOT NULL OR e.remote_id IS NOT NULL)
                        AND coalesce(f.role, '') NOT IN ('trash', 'junk')
                      ORDER BY CASE f.role WHEN 'inbox' THEN 0 WHEN 'all' THEN 1 ELSE 2 END LIMIT 1)
              FROM messages m
@@ -5314,6 +5408,7 @@ mod tests {
         HeaderRecord {
             original_message_id: None,
             uid,
+            remote_id: None,
             gm_msgid: Some(gm),
             email_id: None,
             gm_labels: Some(labels.iter().map(|s| s.to_string()).collect()),
@@ -5471,6 +5566,7 @@ mod tests {
         let rec = |uid: u32, name: &str, addr: &str| HeaderRecord {
             original_message_id: None,
             uid,
+            remote_id: None,
             gm_msgid: None,
             email_id: None,
             gm_labels: None,
@@ -5771,11 +5867,11 @@ mod tests {
         // The action's messages: a and b (not c).
         let snap = store.snapshot(&[a, b]).unwrap();
         let of = |op: ServerOp| store.messages_of_op(acct.id, &op, &snap).unwrap();
-        let mv = |uid| ServerOp::Move { folder: "INBOX".into(), uid, target: "Trash".into() };
+        let mv = |uid: u32| ServerOp::Move { folder: "INBOX".into(), at: uid.into(), target: "Trash".into() };
         assert_eq!(of(mv(1)), vec![a]);
         assert_eq!(of(mv(3)), Vec::<i64>::new(), "not one of the action's");
-        assert_eq!(of(ServerOp::Move { folder: "Elsewhere".into(), uid: 1, target: "Trash".into() }), Vec::<i64>::new());
-        let mut many = of(ServerOp::FlagsMany { folder: "INBOX".into(), uids: vec![1, 2], flag: "\\Seen".into(), on: true });
+        assert_eq!(of(ServerOp::Move { folder: "Elsewhere".into(), at: 1.into(), target: "Trash".into() }), Vec::<i64>::new());
+        let mut many = of(ServerOp::FlagsMany { folder: "INBOX".into(), at: vec![1.into(), 2.into()], flag: "\\Seen".into(), on: true });
         many.sort_unstable();
         assert_eq!(many, vec![a.min(b), a.max(b)]);
         assert_eq!(of(ServerOp::FindByMessageId { message_id: "<b@x>".into(), then: Box::new(mv(0)) }), vec![b]);
@@ -5784,6 +5880,69 @@ mod tests {
         let part = snap.only(&[a]);
         assert_eq!(part.message_ids(), vec![a]);
         assert!(part.entries.iter().all(|e| e.message_id == a) && !part.entries.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copies_addressed_by_remote_id_sync_move_undo_and_go() {
+        use crate::actions::{Remote, ServerOp};
+        let dir = std::env::temp_dir().join(format!("mail-core-remote-ids-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Outlook, "h", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role, selectable: true };
+        store.sync_folder_list(acct.id, &[lf("AAMk-inbox", Some(FolderRole::Inbox)), lf("AAMk-archive", Some(FolderRole::Archive))]).unwrap();
+        let fid = |n: &str| store.folders(acct.id).unwrap().iter().find(|f| f.raw_name == n).unwrap().id;
+        let (inbox, archive) = (fid("AAMk-inbox"), fid("AAMk-archive"));
+        let msg = |rid: &str, mid: &str| HeaderRecord {
+            uid: 0,
+            remote_id: Some(rid.into()),
+            gm_msgid: None,
+            gm_labels: None,
+            message_id: Some(mid.into()),
+            ..rec(1, 0, &[])
+        };
+        let none = HashMap::new();
+        let count = || -> i64 { store.db().query_row("SELECT count(*) FROM messages", [], |r| r.get(0)).unwrap() };
+        store.upsert_headers(acct.id, inbox, &[msg("AAMk-1", "a@example.com"), msg("AAMk-2", "b@example.com")], &none).unwrap();
+        // Synced again: the same rows, found by their ids.
+        store.upsert_headers(acct.id, inbox, &[msg("AAMk-1", "a@example.com"), msg("AAMk-2", "b@example.com")], &none).unwrap();
+        assert_eq!(count(), 2);
+        let ids = store.message_ids_for_remote_ids(inbox, &["AAMk-1", "AAMk-2"]).unwrap();
+        let (a, b) = (ids[0], ids[1]);
+        assert_eq!(store.message_copies(a).unwrap(), vec![(inbox, "AAMk-inbox".to_string(), Remote::Id("AAMk-1".into()))]);
+        let loc = store.body_location(a, None).unwrap().unwrap();
+        assert_eq!((loc.folder_id, loc.uid, loc.remote_id.as_deref()), (inbox, 0, Some("AAMk-1")));
+        let mut local = store.local_remote_ids(inbox).unwrap();
+        local.sort();
+        assert_eq!(local, ["AAMk-1", "AAMk-2"]);
+        assert!(store.local_uids(inbox).unwrap().is_empty(), "no UIDs made up");
+        // A flag change, by its id.
+        store.update_flags(inbox, &[FlagChange { uid: 0, remote_id: Some("AAMk-1".into()), flags: flags::SEEN, ..Default::default() }], &none).unwrap();
+        let read: i64 = store.db().query_row("SELECT flags FROM messages WHERE id=?1", [a], |r| r.get(0)).unwrap();
+        assert_eq!(read & flags::SEEN, flags::SEEN);
+        // Moved here (the command still queued): it waits in Archive for its address there, and
+        // the command is known to be about it. Undone, it's back in the Inbox with its id.
+        let snap = store.snapshot(&[a]).unwrap();
+        let mv = LocalChange { message_ids: vec![a], remove: vec![(inbox, a)], add: vec![(archive, a)], ..Default::default() };
+        store.apply_local(&mv).unwrap();
+        assert_eq!(store.message_waiting_copies(a).unwrap(), vec![(archive, "AAMk-archive".to_string())]);
+        assert!(store.message_copies(a).unwrap().is_empty(), "not on the server anywhere yet");
+        let op = ServerOp::Move { folder: "AAMk-inbox".into(), at: Remote::Id("AAMk-1".into()), target: "AAMk-archive".into() };
+        assert_eq!(store.messages_of_op(acct.id, &op, &snap).unwrap(), vec![a]);
+        store.restore(&snap).unwrap();
+        assert_eq!(store.message_copies(a).unwrap(), vec![(inbox, "AAMk-inbox".to_string(), Remote::Id("AAMk-1".into()))]);
+        // Moved again, and the server's copy arrives in Archive: it takes the waiting row over.
+        store.apply_local(&mv).unwrap();
+        store.remove_remote_ids(inbox, &["AAMk-1".into()]).unwrap();
+        store.upsert_headers(acct.id, archive, &[msg("AAMk-1", "a@example.com")], &none).unwrap();
+        assert_eq!(count(), 2, "the same message, not a new one");
+        assert_eq!(store.message_copies(a).unwrap(), vec![(archive, "AAMk-archive".to_string(), Remote::Id("AAMk-1".into()))]);
+        // Gone from the server: gone here.
+        store.remove_remote_ids(inbox, &["AAMk-2".into()]).unwrap();
+        assert_eq!(count(), 1);
+        assert!(store.message_ids_for_remote_ids(inbox, &["AAMk-2"]).unwrap().is_empty());
+        let _ = b;
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -6734,6 +6893,7 @@ mod tests {
                  ALTER TABLE messages DROP COLUMN attachments_stored;
                  DROP INDEX messages_unindexed; ALTER TABLE messages DROP COLUMN body_indexed;
                  DROP INDEX messages_head_unindexed; ALTER TABLE messages DROP COLUMN head_indexed;
+                 DROP INDEX entries_remote; ALTER TABLE entries DROP COLUMN remote_id;
                  DROP TABLE identities;
                  CREATE TABLE identities (id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, email TEXT NOT NULL,
                    name TEXT NOT NULL, new_sig INTEGER, reply_sig INTEGER, is_default INTEGER NOT NULL DEFAULT 0);
@@ -6799,7 +6959,7 @@ mod tests {
 
         // Archived and unlabelled via All Mail: leaves Inbox and Work, stays in All Mail.
         store
-            .update_flags(all, &[FlagChange { uid: 900, flags: flags::SEEN, keywords: vec![], labels: Some(vec![]) }], &labels)
+            .update_flags(all, &[FlagChange { uid: 900, remote_id: None, flags: flags::SEEN, keywords: vec![], labels: Some(vec![]) }], &labels)
             .unwrap();
         assert_eq!(store.list_messages(inbox, 0, 10).unwrap().total, 0);
         assert_eq!(store.list_messages(work, 0, 10).unwrap().total, 0);
@@ -6847,7 +7007,7 @@ mod tests {
         assert_eq!(store.list_messages(work, 0, 10).unwrap().total, 0);
         // A flag change seen in Trash doesn't bring them back either.
         store
-            .update_flags(trash, &[FlagChange { uid: 44, flags: flags::SEEN, keywords: vec![], labels: Some(vec!["\\Sent".into()]) }], &labels)
+            .update_flags(trash, &[FlagChange { uid: 44, remote_id: None, flags: flags::SEEN, keywords: vec![], labels: Some(vec!["\\Sent".into()]) }], &labels)
             .unwrap();
         assert_eq!(store.list_messages(sent, 0, 10).unwrap().total, 0);
         let _ = std::fs::remove_dir_all(&dir);
@@ -6903,12 +7063,13 @@ mod tests {
         db.execute_batch(&format!(
             "ALTER TABLE accounts DROP COLUMN nickname;
              DROP INDEX messages_head_unindexed; ALTER TABLE messages DROP COLUMN head_indexed;
+             DROP INDEX entries_remote; ALTER TABLE entries DROP COLUMN remote_id;
              CREATE TABLE account_names (account_id INTEGER PRIMARY KEY, name TEXT NOT NULL);
              INSERT INTO account_names VALUES ({id}, 'Home mail');
              PRAGMA user_version={};",
-            // before the nickname step, which is followed by the ones for shared mailboxes and
-            // for search in headers
-            SCHEMA_VERSION - 3
+            // before the nickname step, which is followed by the ones for shared mailboxes, for
+            // search in headers and for remote ids
+            SCHEMA_VERSION - 4
         ))
         .unwrap();
         drop(db);
