@@ -230,4 +230,4 @@ To diagnose a single message that won't download, `mailsync probe you@example.co
 
 ## HTML email
 
-Bodies are sanitized in Rust (ammonia; scripts, handlers and forms removed; tables, inline styles and `<style>` kept). `cid:` images are inlined. The reader renders the result in a sandboxed iframe with no script execution and a CSP that blocks remote content until you click "Load images". Links open in the system browser.
+Bodies are sanitized in Rust (ammonia; scripts, handlers and forms removed; tables, inline styles and `<style>` kept). `cid:` images are inlined. The reader renders the result in a sandboxed iframe with no script execution and a CSP that blocks remote content until you click "Load images". Links open in the system browser. On Linux through GTK (`open_link`, `gtk::show_uri_on_window`), which gets an activation token for the click and passes it to the browser, so one already open on another virtual desktop comes forward under Wayland; elsewhere, or if that fails, through the opener plugin.

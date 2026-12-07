@@ -30,8 +30,9 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-# A notification's click brings the window up on its virtual desktop (notify.rs, `activation`):
-# the token GNOME sends with the click (D-Bus), handed to the window (GTK, Wayland). All three
+# Clicks go to the right virtual desktop under Wayland, with an activation token: a
+# notification's, sent with the click over D-Bus and handed to the window (notify.rs,
+# `activation`), and a link's, asked of GTK for the browser (lib.rs, `open_link`). All of them
 # are already in the build, through notify-rust and Tauri.
 zbus = { version = "6.2.1", default-features = false, features = ["proxy"] }
 futures-lite = "2.6.1"

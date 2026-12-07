@@ -511,6 +511,36 @@ fn cancel_sign_in(core: State<'_, Arc<Core>>) {
     core.cancel_sign_in();
 }
 
+/// A link clicked in window `from`, opened in the browser. On Linux through GTK, which asks the
+/// desktop for an activation token for the click and gives it to the browser: under Wayland
+/// that lets a browser already open on another virtual desktop come forward with the page (the
+/// opener plugin starts xdg-open without one). Elsewhere, and if GTK can't, the opener plugin.
+fn open_link(app: &tauri::AppHandle, from: &str, url: &str) {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Some(w) = app.get_webview_window(from) {
+        let (app, url) = (app.clone(), url.to_string());
+        let queued = w.clone().run_on_main_thread(move || {
+            let shown = w.gtk_window().map_err(|e| e.to_string()).and_then(|gw| {
+                gtk::show_uri_on_window(Some(&gw), &url, gtk::current_event_time()).map_err(|e| e.to_string())
+            });
+            if let Err(e) = shown {
+                tracing::info!("opening a link through GTK: {e}; through the opener instead");
+                if let Err(e) = app.opener().open_url(&url, None::<&str>) {
+                    tracing::warn!("opening a link: {e}");
+                }
+            }
+        });
+        if queued.is_ok() {
+            return;
+        }
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let _ = from;
+    if let Err(e) = app.opener().open_url(url, None::<&str>) {
+        tracing::warn!("opening a link: {e}");
+    }
+}
+
 fn open_sign_in(app: &tauri::AppHandle, url: &str) {
     if let Err(e) = app.opener().open_url(url, None::<&str>) {
         tracing::warn!("opening the sign-in page: {e}");
@@ -1337,14 +1367,14 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     }
     let window = builder
         .on_new_window(move |url, _features| {
-            let _ = opener.opener().open_url(url.as_str(), None::<&str>);
+            open_link(&opener, "main", url.as_str());
             tauri::webview::NewWindowResponse::Deny
         })
         .on_navigation(move |url| {
             if is_app_url(url) {
                 return true;
             }
-            let _ = nav_opener.opener().open_url(url.as_str(), None::<&str>);
+            open_link(&nav_opener, "main", url.as_str());
             false
         })
         .build()?;
@@ -1748,6 +1778,7 @@ async fn open_compose(app: tauri::AppHandle, draft_id: i64) -> Res<()> {
     }
     let opener = app.clone();
     let nav_opener = app.clone();
+    let (new_label, nav_label) = (label.clone(), label.clone());
     // The size the last compose window was left at (see window_state; same GNOME care).
     let saved = window_state::load(&app, window_state::COMPOSE);
     let requested = saved.as_ref().map(|s| (s.width, s.height)).unwrap_or((760.0, 720.0));
@@ -1765,14 +1796,14 @@ async fn open_compose(app: tauri::AppHandle, draft_id: i64) -> Res<()> {
     let window = builder
         // Links in a quoted message open in the browser, as in the main window.
         .on_new_window(move |url, _features| {
-            let _ = opener.opener().open_url(url.as_str(), None::<&str>);
+            open_link(&opener, &new_label, url.as_str());
             tauri::webview::NewWindowResponse::Deny
         })
         .on_navigation(move |url| {
             if is_app_url(url) {
                 return true;
             }
-            let _ = nav_opener.opener().open_url(url.as_str(), None::<&str>);
+            open_link(&nav_opener, &nav_label, url.as_str());
             false
         })
         .build()
@@ -1816,14 +1847,14 @@ async fn open_settings(app: tauri::AppHandle, at: Option<String>, account_id: Op
     }
     let window = builder
         .on_new_window(move |url, _features| {
-            let _ = opener.opener().open_url(url.as_str(), None::<&str>);
+            open_link(&opener, "settings", url.as_str());
             tauri::webview::NewWindowResponse::Deny
         })
         .on_navigation(move |url| {
             if is_app_url(url) {
                 return true;
             }
-            let _ = nav_opener.opener().open_url(url.as_str(), None::<&str>);
+            open_link(&nav_opener, "settings", url.as_str());
             false
         })
         .on_page_load(move |_w, p| {
