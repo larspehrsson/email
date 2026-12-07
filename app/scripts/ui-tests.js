@@ -5783,6 +5783,34 @@ describe('several messages', () => {
     }
   });
 
+  test('the end ⇧-arrows move is ringed, while the list has the keys', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const ringed = () =>
+        page.locator('.folder-layer .row').evaluateAll((els) =>
+          els
+            .filter((e) => getComputedStyle(e.querySelector('.row-inner')).boxShadow !== 'none')
+            .map((e) => e.dataset.id),
+        );
+      const id = (i) => page.locator('.folder-layer .row').nth(i).getAttribute('data-id');
+      await page.locator('.folder-layer .row').nth(1).click();
+      assert.deepEqual(await ringed(), [], 'one selected: no ring');
+      await page.keyboard.press('Shift+ArrowDown');
+      await page.keyboard.press('Shift+ArrowDown');
+      await hasText(page.locator('.multi-pane .reader-subject'), '3 messages selected');
+      assert.deepEqual(await ringed(), [await id(3)], 'the moving end');
+      await page.keyboard.press('Shift+ArrowUp');
+      await hasText(page.locator('.multi-pane .reader-subject'), '2 messages selected');
+      assert.deepEqual(await ringed(), [await id(2)], 'it moves back');
+      // The keys go elsewhere: no ring.
+      await page.locator('.search-field input').focus();
+      await page.waitForFunction(() => [...document.querySelectorAll('.folder-layer .row-inner')].every((e) => getComputedStyle(e).boxShadow === 'none'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('⌘/Ctrl+A picks the whole folder, conversations too; ⇧-arrows extend', async () => {
     const { page, errors, close } = await open({ threaded: true });
     try {

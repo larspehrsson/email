@@ -793,6 +793,10 @@ export function MessageList(props: {
     if (!up && !down) return {};
     return { '--row-radius': `${up ? 0 : 8}px ${up ? 0 : 8}px ${down ? 0 : 8}px ${down ? 0 : 8}px` };
   };
+  /** Of several picked, the end ⇧-arrows and ⇧-click move (the other stays where it was
+   *  clicked): ringed, while the keys come here. */
+  const rowHead = (i: number): Record<string, string> =>
+    multiPicked() && i === selIndex() && listFocused() && windowActive() && shownAt(i) ? { '--row-head': 'inset 0 0 0 2px var(--sel-head)' } : {};
 
   // ---- picking several rows: ⌘/Ctrl-click one more, ⇧-click a range, ⇧-arrows extend it,
   // Select All takes every row (most not loaded: their ids come from the core). Search results
@@ -1521,6 +1525,7 @@ export function MessageList(props: {
                     transform: `translateY(${item.start + (head() ? GROUP_HEAD : 0)}px)`,
                     ...selectedRowVars(!!m() && shownSelected(m()!.id), listFocused(), !windowActive()),
                     ...rowRadius(mi()),
+                    ...rowHead(mi()),
                   }}
                   onMouseDown={(e) => {
                     if (e.button !== 0) return;

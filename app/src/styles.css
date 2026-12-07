@@ -36,6 +36,8 @@
   --sel-bg: #0a6cff;
   --sel-text: #ffffff;
   --sel-muted: rgba(255, 255, 255, 0.8);
+  /* the ring on the moving end of several picked: darker than the selection (lighter in dark) */
+  --sel-head: color-mix(in srgb, var(--sel-bg), black 45%);
   --sel-bg-inactive: #e6e6eb;
   /* the selection while the window is in the background: grey, not blue */
   --sel-bg-away: rgba(0, 0, 0, 0.08);
@@ -93,6 +95,7 @@
 
   --sel-bg: #2d6ae0;
   --sel-muted: rgba(255, 255, 255, 0.75);
+  --sel-head: color-mix(in srgb, var(--sel-bg), white 55%);
   --sel-bg-inactive: rgba(255, 255, 255, 0.085);
   --sel-bg-away: rgba(255, 255, 255, 0.1);
   --sidebar-sel: rgba(255, 255, 255, 0.09);
@@ -789,6 +792,8 @@ body.resizing iframe {
   padding: calc((var(--row-h) - 56px) / 2) 14px 0 11px;
   /* square where the row beside it is selected too (MessageList, inline: `rowRadius`) */
   border-radius: var(--row-radius, 8px);
+  /* the moving end of several picked (`rowHead`) */
+  box-shadow: var(--row-head, none);
 }
 /* hairline between rows, inset to align with text */
 .row-inner::after {
