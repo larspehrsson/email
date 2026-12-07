@@ -304,6 +304,85 @@ async fn actions_reach_the_server_and_undo_stops_them() {
     until("Delete me in Trash here", 20, || a.subjects(FolderRole::Trash).iter().any(|s| s == "Delete me")).await;
 }
 
+/// A TCP relay to the test IMAP server whose connections can all go quiet at once, as when the
+/// network or the server drops them without a word: `freeze` stops relaying on every connection
+/// open now (each stays open, nothing more passes); connections made after it work.
+struct Relay {
+    port: u16,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Relay {
+    async fn start(to: (String, u16)) -> Relay {
+        use std::sync::atomic::Ordering;
+        let listener = tokio::net::TcpListener::bind((to.0.as_str(), 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let generation = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let current = generation.clone();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let Ok(server) = tokio::net::TcpStream::connect((to.0.as_str(), to.1)).await else { continue };
+                let born = current.load(Ordering::SeqCst);
+                let (cr, cw) = client.into_split();
+                let (sr, sw) = server.into_split();
+                for (mut r, mut w) in [(Box::new(cr) as Box<dyn tokio::io::AsyncRead + Unpin + Send>, Box::new(sw) as Box<dyn tokio::io::AsyncWrite + Unpin + Send>), (Box::new(sr), Box::new(cw))] {
+                    let current = current.clone();
+                    tokio::spawn(async move {
+                        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                        let mut buf = vec![0u8; 16 * 1024];
+                        loop {
+                            let Ok(n) = r.read(&mut buf).await else { break };
+                            if n == 0 {
+                                break;
+                            }
+                            if current.load(Ordering::SeqCst) != born {
+                                // Frozen: held open (r and w live on), nothing passes, no close.
+                                std::future::pending::<()>().await;
+                            }
+                            if w.write_all(&buf[..n]).await.is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        Relay { port, generation }
+    }
+
+    fn freeze(&self) {
+        self.generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_made_after_the_connection_went_quiet_goes_on_a_new_one() {
+    let Some(mut s) = servers() else { return };
+    let user = new_user("quiet");
+    let mut other = other_client(&s, &user).await;
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Star me", 1), None).await;
+    let relay = Relay::start(s.imap.clone()).await;
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    until("the message", 30, || a.messages(FolderRole::Inbox).len() == 1).await;
+    let inbox = a.folder(FolderRole::Inbox);
+    let id = a.messages(FolderRole::Inbox)[0].id;
+    // Quiet for longer than the app trusts a connection without asking, then dropped silently.
+    tokio::time::sleep(Duration::from_secs(18)).await;
+    relay.freeze();
+    let asked = Instant::now();
+    a.core.apply_action(Action::Flag, &[id], inbox.id).unwrap();
+    let uid = on_server(&mut other, "INBOX", "Star me").await[0];
+    let end = asked + Duration::from_secs(30);
+    while !flags_on_server(&mut other, "INBOX", uid).await.iter().any(|f| f.contains("Flagged")) {
+        // Waiting out the dead connection's stall (a minute) would take longer than this.
+        assert!(Instant::now() < end, "the flag never reached the server");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    eprintln!("flag on the server after {:?}", asked.elapsed());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn emptying_trash_deletes_its_mail_on_the_server_and_only_that() {
     let Some(s) = servers() else { return };

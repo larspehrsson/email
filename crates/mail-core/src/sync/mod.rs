@@ -612,6 +612,16 @@ macro_rules! guarded {
 /// it's dropped and reconnected. Measured as inactivity, not total time, so a big chunk on a
 /// slow link is never cut off while it's still arriving.
 const STALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// A connection quiet for this long is asked first (`answers`) before queued changes go on it:
+/// one the server or the network dropped without a word would otherwise hold them for
+/// `STALL_TIMEOUT`, or for the system's TCP keepalive, minutes.
+const QUIET_CHECK: Duration = Duration::from_secs(15);
+
+/// The connection answers a NOOP within 10 s. One dropped without a word can leave it
+/// unanswered for minutes.
+async fn answers(c: &mut Connection) -> bool {
+    matches!(tokio::time::timeout(Duration::from_secs(10), c.session.noop()).await, Ok(Ok(_)))
+}
 /// How long a check for new mail is waited for (shown as "Updating…") at most.
 const CHECK_WAIT: Duration = Duration::from_secs(20);
 
@@ -1577,7 +1587,7 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
             // Bounded: a connection the server dropped quietly can leave a NOOP unanswered for
             // many minutes (and every folder change after it waiting).
             if let Some(c) = conn.as_mut() {
-                if !matches!(tokio::time::timeout(Duration::from_secs(10), c.session.noop()).await, Ok(Ok(_))) {
+                if !answers(c).await {
                     tracing::info!("folder change: the connection didn't answer; a new one");
                     conn = None;
                 }
@@ -1728,7 +1738,7 @@ async fn folder_job(shared: &Shared, c: &mut Connection, op: &FolderOp) -> Resul
         }
     }
     .await;
-    if done.is_ok() || matches!(tokio::time::timeout(Duration::from_secs(10), c.session.noop()).await, Ok(Ok(_))) {
+    if done.is_ok() || answers(c).await {
         let listed = c.list_folders().await?;
         shared.store.sync_folder_list(shared.account.id, &listed)?;
         shared.emit(CoreEvent::FoldersChanged { account_id: shared.account.id });
@@ -1964,6 +1974,17 @@ async fn run_outbox(
     // Commands sent in this call: it steps aside only after at least one, so a stream of jobs
     // (new mail's bodies come through the same channel) can't keep it from sending anything.
     let mut sent_now = 0usize;
+    // A connection quiet for a while, asked before it gets anything due (the user waits on it).
+    // Without an answer, a new one at once: nothing claimed or tried, so it counts as no attempt.
+    // (A folder change asks its connection itself, before sending `only`.)
+    if only.is_none()
+        && conn.activity.idle_for() > QUIET_CHECK
+        && shared.store.next_op_due(shared.account.id)?.is_some_and(|t| t <= now_ms())
+        && !answers(conn).await
+    {
+        tracing::info!(quiet_s = conn.activity.idle_for().as_secs(), "queued changes: the connection didn't answer; a new one");
+        return Err(imap::disconnected("the server didn't answer before the queued changes were sent".into()));
+    }
     let next = || match only {
         Some(ids) => shared.store.claim_op_among(shared.account.id, ids),
         None => shared.store.claim_due_op(shared.account.id, now_ms()),
