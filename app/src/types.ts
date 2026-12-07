@@ -204,6 +204,8 @@ export interface ListFilter {
   flagged?: boolean;
   attachments?: boolean;
   keep?: number[];
+  /** A search of every folder: without what's only in Trash or Spam (see MessagePage.hiddenTrash) */
+  hideTrash?: boolean;
 }
 
 /** A person in the address book (id 0: not saved yet). */
@@ -467,6 +469,8 @@ export interface AddAccountArgs {
 export interface MessagePage {
   total: number;
   messages: MessageSummary[];
+  /** A search with `hideTrash`: how many more it found only in Trash or Spam */
+  hiddenTrash?: number;
 }
 
 export interface FoldersChangedPayload {

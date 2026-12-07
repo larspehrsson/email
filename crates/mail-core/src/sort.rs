@@ -69,6 +69,9 @@ pub struct ListFilter {
     /// was set, so reading one (which makes it read) doesn't take it out from under the reader,
     /// and every page of the list agrees on which rows there are.
     pub keep: Vec<i64>,
+    /// A search of every folder: leave out mail that's only in Trash or Spam (the page counts
+    /// it, `MessagePage::hidden_trash`). Not a folder's: one shows all of its own.
+    pub hide_trash: bool,
 }
 
 impl ListFilter {

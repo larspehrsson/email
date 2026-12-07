@@ -265,6 +265,15 @@ export function setSearchQuery(q: string): void {
   }
 }
 
+/** Search options › Trash and Spam: a search of every folder finds what's only in them too
+ *  (else the results' header counts it, with Show all to tick this). */
+const [searchTrash, setSearchTrashSig] = createSignal<boolean>(loadPref<boolean>('ui.searchTrash', false) === true);
+export { searchTrash };
+export function setSearchTrash(on: boolean): void {
+  setSearchTrashSig(on);
+  savePref('ui.searchTrash', on);
+}
+
 export function setSearchScope(s: SearchScope): void {
   setSearchView(null);
   setSearchScopeSig(s);

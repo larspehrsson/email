@@ -2124,6 +2124,25 @@ body.resizing iframe {
 .list-title h2.search-count {
   white-space: nowrap;
 }
+/* After the count: "534 more in Trash and Spam", which shows them too; cut with … in a narrow list. */
+.search-trash {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.search-trash:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
 /* What the search looks through, over the count: one line, cut with … in a narrow list. */
 .list-sub.search-scope {
   display: block;

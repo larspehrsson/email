@@ -729,6 +729,11 @@ const RESULT_FOLDER: &str = "(SELECT e.folder_id FROM entries e JOIN folders f O
      WHERE e.message_id = m.id
      ORDER BY CASE f.role WHEN 'inbox' THEN 0 WHEN 'all' THEN 3 WHEN 'trash' THEN 2 WHEN 'junk' THEN 2 ELSE 1 END LIMIT 1)";
 
+/// Message `m` is in a folder other than Trash and Spam (what a search of every folder shows
+/// unless asked for those too).
+const OUTSIDE_TRASH: &str = "EXISTS (SELECT 1 FROM entries e JOIN folders f ON f.id = e.folder_id
+     WHERE e.message_id = m.id AND coalesce(f.role, '') NOT IN ('trash', 'junk'))";
+
 /// Cross-folder identity of a message on servers without Gmail ids: the server's EMAILID
 /// (RFC 8474) when it has one, else Message-ID plus size (copies of a message are byte-for-byte
 /// identical). Gmail messages use `gm_msgid` instead; messages with neither stay per-folder.
@@ -1928,7 +1933,7 @@ impl Store {
                 to: crate::contacts::parse_list(&r.get::<_, String>(13)?),
             })
         })?;
-        Ok(MessagePage { total, messages: rows.collect::<rusqlite::Result<_>>()? })
+        Ok(MessagePage { total, messages: rows.collect::<rusqlite::Result<_>>()?, hidden_trash: 0 })
     }
 
     /// Conversations with at least one message in `folder_id`, newest first.
@@ -2244,6 +2249,11 @@ impl Store {
              AND EXISTS (SELECT 1 FROM entries e WHERE e.message_id = m.id)",
         );
         scope.push_str(&filter.sql_keeping("m.id"));
+        // Every folder's: what's only in Trash or Spam stays out (an opened one too: deleting it
+        // takes it out of the results, as out of a folder).
+        if filter.hide_trash && folder_id.is_none() {
+            scope.push_str(&format!(" AND {OUTSIDE_TRASH}"));
+        }
         // A term matches in the header index or in the text: the union of the two.
         for t in terms.into_iter().flatten() {
             let mut sets = Vec::new();
@@ -2337,8 +2347,16 @@ impl Store {
             None => "m.date DESC, m.id DESC".to_string(),
             Some(k) => format!("{k}, m.date DESC, m.id DESC"),
         };
-        let Some((scope, args)) = self.search_scope(account_id.into(), folder_id, query, fields, filter, limit, offset)? else {
-            return Ok(MessagePage { total: 0, messages: vec![] });
+        let account_id = account_id.into();
+        let Some((scope, args)) = self.search_scope(account_id, folder_id, query, fields, filter, limit, offset)? else {
+            return Ok(MessagePage { total: 0, messages: vec![], hidden_trash: 0 });
+        };
+        // The same search with Trash and Spam, for counting what's only there.
+        let search_args = if filter.hide_trash && folder_id.is_none() {
+            let all = ListFilter { hide_trash: false, ..filter.clone() };
+            self.search_scope(account_id, folder_id, query, fields, &all, limit, offset)?
+        } else {
+            None
         };
         let db = self.rdb();
         let from = "messages m";
@@ -2346,6 +2364,15 @@ impl Store {
             // Same numbering as the page query; ?3/?4 are unused here but keep positions aligned.
             let sql = format!("SELECT count(*) FROM {from} WHERE {scope} AND ?3 IS NOT NULL AND ?4 IS NOT NULL");
             db.query_row(&sql, rusqlite::params_from_iter(args.iter().map(|b| b.as_ref())), |r| r.get(0))?
+        };
+        // What it left out: found only in Trash or Spam.
+        let hidden_trash: u32 = match (filter.hide_trash && folder_id.is_none(), &search_args) {
+            (true, Some((all, all_args))) => db.query_row(
+                &format!("SELECT count(*) FROM {from} WHERE {all} AND NOT {OUTSIDE_TRASH} AND ?3 IS NOT NULL AND ?4 IS NOT NULL"),
+                rusqlite::params_from_iter(all_args.iter().map(|b| b.as_ref())),
+                |r| r.get(0),
+            )?,
+            _ => 0,
         };
         let mut stmt = db.prepare_cached(&format!(
             "SELECT m.id, coalesce(?2, {RESULT_FOLDER}, 0),
@@ -2355,7 +2382,7 @@ impl Store {
              FROM {from} WHERE {scope} ORDER BY {order} LIMIT ?3 OFFSET ?4"
         ))?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args.iter().map(|b| b.as_ref())), placed_summary)?;
-        Ok(MessagePage { total, messages: rows.collect::<rusqlite::Result<_>>()? })
+        Ok(MessagePage { total, messages: rows.collect::<rusqlite::Result<_>>()?, hidden_trash })
     }
 
     /// A message's sender: (account, name, address). For one of our own, the newest someone else
@@ -5710,6 +5737,52 @@ mod tests {
         // Each in its own folder; a search of one folder, that folder (and only what's in it).
         assert_eq!(store.result_folders(&ids, None).unwrap(), vec![(b, archive), (a, inbox)]);
         assert_eq!(store.result_folders(&ids, Some(inbox)).unwrap(), vec![(a, inbox)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_of_every_folder_can_leave_out_trash_and_spam() {
+        let dir = std::env::temp_dir().join(format!("mail-core-search-trash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("x@example.com", "x", Provider::Imap, "h", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role, selectable: true };
+        store
+            .sync_folder_list(
+                acct.id,
+                &[lf("INBOX", Some(FolderRole::Inbox)), lf("Trash", Some(FolderRole::Trash)), lf("Junk", Some(FolderRole::Junk))],
+            )
+            .unwrap();
+        let folders = store.folders(acct.id).unwrap();
+        let id = |n: &str| folders.iter().find(|f| f.raw_name == n).unwrap().id;
+        let (inbox, trash, junk) = (id("INBOX"), id("Trash"), id("Junk"));
+        let msg = |uid: u32, mid: &str, subject: &str| HeaderRecord {
+            gm_msgid: None,
+            gm_labels: None,
+            message_id: Some(mid.into()),
+            subject: subject.into(),
+            ..rec(uid, 0, &[])
+        };
+        let none = HashMap::new();
+        store.upsert_headers(acct.id, inbox, &[msg(1, "a@x", "Invoice one"), msg(2, "c@x", "Lunch")], &none).unwrap();
+        store.upsert_headers(acct.id, trash, &[msg(3, "b@x", "Invoice two"), msg(4, "d@x", "Lunch again")], &none).unwrap();
+        store.upsert_headers(acct.id, junk, &[msg(5, "e@x", "Invoice three")], &none).unwrap();
+        let a = store.message_ids_for_uids(inbox, &[1]).unwrap()[0];
+        let hide = ListFilter { hide_trash: true, ..ListFilter::default() };
+        let search = |folder, filter: &ListFilter| store.search_with(acct.id, folder, "invoice", &[], filter, ListSort::Received, 0, 100).unwrap();
+
+        // Every folder: the Inbox's, and the two only in Trash or Spam counted, not shown.
+        let page = search(None, &hide);
+        assert_eq!((page.total, page.hidden_trash), (1, 2));
+        assert_eq!(page.messages.iter().map(|m| m.id).collect::<Vec<_>>(), vec![a]);
+        assert_eq!(store.search_ids_with(acct.id, None, "invoice", &[], &hide, ListSort::Received, 0, 100).unwrap(), vec![a]);
+        assert_eq!(store.search_groups(acct.id, None, "invoice", &[], &hide, ListSort::Received, &[]).unwrap()[0].count, 1);
+        // Asked for them: all three, nothing left out.
+        let page = search(None, &ListFilter::default());
+        assert_eq!((page.total, page.hidden_trash), (3, 0));
+        // A search of Trash itself shows its own.
+        let page = search(Some(trash), &hide);
+        assert_eq!((page.total, page.hidden_trash), (1, 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

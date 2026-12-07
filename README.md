@@ -107,7 +107,9 @@ your computer), in every
 account, every folder or just the current one, matching in all of them or only some ("Match in"),
 and if you tick Headers, in the headers too (to find calendar invitations by their
 calendar's header, or mail sent with a certain program):
-both in the options next to the search field. The results sort and filter (unread, starred, with
+both in the options next to the search field. Mail that's only in Trash or Spam stays out of a
+search of every folder: the count says how many more are there, and clicking it shows them too
+(or tick Trash and Spam in the options). The results sort and filter (unread, starred, with
 attachments) with View options, as a folder does. It understands
 `from:`, `to:`, `subject:`, `body:`, `attachment:`, `header:`, `"exact phrases"` and `-exclusions`.
 The words you searched for are marked in the message you open, and Ctrl/⌘+F finds text in

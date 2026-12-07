@@ -242,6 +242,8 @@ pub struct SelectionInfo {
 pub struct MessagePage {
     pub total: u32,
     pub messages: Vec<MessageSummary>,
+    /// A search with `ListFilter::hide_trash`: how many more it found only in Trash or Spam.
+    pub hidden_trash: u32,
 }
 
 /// Messages from one sender (see `Store::sender_messages`).

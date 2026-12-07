@@ -7,11 +7,13 @@ import {
   SEARCH_FIELDS,
   searchScopeNow,
   searchFieldsNow,
+  searchTrash,
   activeSearchView,
   selectedFolderId,
   setSearchFields,
   setSearchHeaders,
   setSearchScope,
+  setSearchTrash,
   toggleSearchField,
   type SearchScope,
 } from '../state';
@@ -21,7 +23,7 @@ import type { SearchField } from '../api';
 import { CheckIcon, FunnelIcon } from './Icons';
 
 // The search options, in one menu behind an icon after the search field: where to look (All
-// accounts, All folders, the current folder), what plain words are matched in (Match in: any
+// accounts, All folders, the current folder; with Trash and Spam or not), what plain words are matched in (Match in: any
 // of them together; it stays open while ticking, ⌥/Alt-click ticks only that one, Everything
 // ticks the usual five or unticks them; Headers, a box of its own, off to begin with, adds the
 // headers' names and values, as X-Mailer or a calendar's: ⌥/Alt-click looks only there). The funnel is accent-colored while Match in narrows
@@ -107,8 +109,16 @@ function OptionsMenu(props: { anchor: HTMLElement; onClose: (refocus: boolean) =
   );
   // `label` read inside, so a label that changes (the folder's) doesn't make a new item, which
   // would lose the focus (and Esc then goes to the search field).
-  const item = (role: 'menuitemradio' | 'menuitemcheckbox', on: () => boolean, label: string | (() => string), title: string, pick: (e: MouseEvent) => void, mark: () => JSX.Element) => (
-    <button role={role} aria-checked={on()} class="vm-item" title={title} onClick={pick}>
+  const item = (
+    role: 'menuitemradio' | 'menuitemcheckbox',
+    on: () => boolean,
+    label: string | (() => string),
+    title: string,
+    pick: (e: MouseEvent) => void,
+    mark: () => JSX.Element,
+    off: () => boolean = () => false,
+  ) => (
+    <button role={role} aria-checked={on()} aria-disabled={off()} class="vm-item" classList={{ disabled: off() }} title={title} onClick={(e) => !off() && pick(e)}>
       <span class="vm-check" classList={{ on: on(), radio: role === 'menuitemradio' }} aria-hidden="true">
         <Show when={on()}>{mark()}</Show>
       </span>
@@ -117,8 +127,8 @@ function OptionsMenu(props: { anchor: HTMLElement; onClose: (refocus: boolean) =
   );
   const radio = (value: SearchScope, label: string | (() => string), title: string) =>
     item('menuitemradio', () => scope() === value, label, title, () => setSearchScope(value), () => <span class="vm-dot" />);
-  const check = (on: () => boolean, label: string, title: string, pick: (e: MouseEvent) => void) =>
-    item('menuitemcheckbox', on, label, title, pick, () => <CheckIcon size={11} />);
+  const check = (on: () => boolean, label: string, title: string, pick: (e: MouseEvent) => void, off?: () => boolean) =>
+    item('menuitemcheckbox', on, label, title, pick, () => <CheckIcon size={11} />, off);
   return (
     <Portal>
       <div
@@ -144,6 +154,14 @@ function OptionsMenu(props: { anchor: HTMLElement; onClose: (refocus: boolean) =
         <Show when={multi()}>{radio('accounts', 'All accounts', "Every account's mail")}</Show>
         {radio('all', 'All folders', "This account's folders")}
         {radio('folder', folderName, 'Only this folder')}
+        {/* A folder's search has all of its own: only every folder's leaves these out. */}
+        {check(
+          searchTrash,
+          'Trash and Spam',
+          "Also find what's only in Trash or Spam (a search of one folder always looks through all of it)",
+          () => setSearchTrash(!searchTrash()),
+          () => scope() === 'folder',
+        )}
         <div class="vm-sep" />
         <div class="vm-section">Match in</div>
         {/* The usual five: Headers is asked for on its own (it stays as it is). */}

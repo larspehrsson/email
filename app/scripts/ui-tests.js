@@ -1436,6 +1436,56 @@ describe('search', () => {
     }
   });
 
+  test("a search of every folder leaves out what's only in Trash and Spam, says how many, and Show all brings them in", async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const count = async () => {
+        await page.waitForTimeout(400);
+        await page.waitForFunction(() => /\d+ results?$/.test(document.querySelector('.search-count span')?.textContent?.trim() ?? ''));
+        return Number((await page.locator('.search-count span').first().textContent()).replace(/[^\d]/g, ''));
+      };
+      const note = page.locator('.search-trash');
+      const trashOption = async () => {
+        const menu = await searchOptions(page);
+        return menu.getByRole('menuitemcheckbox', { name: 'Trash and Spam' });
+      };
+      await page.fill('.search-field input', 'Northwind');
+      await page.waitForSelector('.search-layer .row');
+      const shown = await count();
+      await note.waitFor();
+      const more = (await note.textContent()).trim();
+      assert.match(more, /^[\d,]+ more in Trash and Spam$/);
+      const hidden = Number(more.replace(/[^\d]/g, ''));
+      assert.ok(hidden > 0, more);
+      // None of the results is in Trash or Spam.
+      const folders = await page.locator('.search-layer .row .folder-tag').allTextContents();
+      assert.ok(!folders.some((f) => /^(Trash|Spam|Junk)$/.test(f.trim())), `no Trash or Spam: ${[...new Set(folders)]}`);
+      assert.equal(await (await trashOption()).getAttribute('aria-checked'), 'false', 'off to begin with');
+      await page.keyboard.press('Escape');
+      // Clicked: those too, the option ticked, nothing left to say.
+      await note.click();
+      await page.waitForFunction((n) => document.querySelector('.search-count span')?.textContent?.replace(/[^\d]/g, '') === String(n), shown + hidden);
+      assert.equal(await note.count(), 0, 'no note once they are in');
+      assert.equal(await (await trashOption()).getAttribute('aria-checked'), 'true');
+      // Unticked again in the options: left out again.
+      await (await trashOption()).click();
+      await page.keyboard.press('Escape');
+      assert.equal(await count(), shown);
+      await note.waitFor();
+      // A search of one folder has all of its own: the option doesn't apply, nothing is left out.
+      const menu = await searchOptions(page);
+      await menu.getByRole('menuitemradio', { name: 'All folders' }).waitFor();
+      await menu.locator('[role="menuitemradio"]').last().click();
+      assert.equal(await (await trashOption()).getAttribute('aria-disabled'), 'true');
+      await page.keyboard.press('Escape');
+      await count();
+      assert.equal(await note.count(), 0, 'not for a search of one folder');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Ctrl/⌘+F finds text in the open message: counted, stepped through, cleared on Esc', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -1599,6 +1649,8 @@ describe('search', () => {
       await page.waitForSelector('.search-layer .row');
       const menu = await searchOptions(page);
       await menu.getByRole('menuitemradio', { name: 'All accounts' }).click();
+      // Trash too: the deleted ones are still found there.
+      await menu.getByRole('menuitemcheckbox', { name: 'Trash and Spam' }).click();
       await page.keyboard.press('Escape');
       await page.waitForTimeout(400);
       await page.waitForFunction(() => /\d+ results?$/.test(document.querySelector('.search-count span')?.textContent?.trim() ?? ''));
@@ -5198,7 +5250,7 @@ describe('message source', () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
       // One with an attachment: thousands of lines of base64 in its source.
-      await page.fill('.search-field input', 'Northwind');
+      await page.fill('.search-field input', 'attachment:roadmap');
       await page.waitForSelector('.search-layer .row');
       await page.locator('.search-layer .row:has(.clip)').first().click();
       await page.keyboard.press('ControlOrMeta+Alt+u');

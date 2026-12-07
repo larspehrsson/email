@@ -48,6 +48,7 @@ import {
   revealRequest,
   listFilter,
   setListFilter,
+  setSearchTrash,
   filterOn,
   filterLabel,
   NO_FILTER,
@@ -274,6 +275,8 @@ export interface SearchSpec {
   query: string;
   /** null = all fields */
   fields: SearchField[] | null;
+  /** Search options › Trash and Spam: a search of every folder finds what's only there too */
+  trash: boolean;
   /** View options › Show (unread, starred, with attachments) */
   filter: QuickFilter;
   /** View options › Sort by (no group headings in results) */
@@ -377,13 +380,31 @@ export function MessageList(props: {
   /** Results opened while a search is filtered (View options › Show): kept whatever the filter
    *  says, as in a folder (see `kept` below). Begins again with each new search. */
   const searchKept = new Set<number>();
-  const searchFilter = (sp: SearchSpec) => (filterOn(sp.filter) ? { ...sp.filter, keep: [...searchKept] } : null);
+  /** A search of every folder leaves out what's only in Trash or Spam, unless Search options
+   *  › Trash and Spam is ticked (a search of one folder shows all of its own). */
+  const hidesTrash = (sp: SearchSpec) => sp.folderId == null && !sp.trash;
+  const searchFilter = (sp: SearchSpec) =>
+    filterOn(sp.filter)
+      ? { ...sp.filter, keep: [...searchKept], hideTrash: hidesTrash(sp) }
+      : hidesTrash(sp)
+        ? { hideTrash: true }
+        : null;
+  /** How many more each search found only in Trash or Spam (for the line under its count). */
+  const [inTrash, setInTrash] = createSignal(new WeakMap<SearchSpec, number>(), { equals: false });
   const searchFetcher = (sp: SearchSpec) => (offset: number, limit: number) =>
     noFields(sp)
       ? Promise.resolve({ total: 0, items: [] as Item[] })
       : api
           .searchMessages(sp.accountId, sp.folderId, sp.query, offset, limit, sp.fields, searchFilter(sp), sp.sort ?? 'received')
-          .then((r) => ({ total: r.total, items: r.messages as Item[] }));
+          .then((r) => {
+            if (inTrash().get(sp) !== (r.hiddenTrash ?? 0)) setInTrash((m) => m.set(sp, r.hiddenTrash ?? 0));
+            return { total: r.total, items: r.messages as Item[] };
+          });
+  /** Found only in Trash or Spam and left out, for the search on screen. */
+  const trashLeftOut = () => {
+    const sp = applied();
+    return sp ? (inTrash().get(sp) ?? 0) : 0;
+  };
   const selectedId = threaded ? selectedThreadId : selectedMessageId;
   const select = (it: Item) => (threaded ? selectThread(it as ThreadSummary) : selectMessage(it as MessageSummary));
   let scrollEl!: HTMLDivElement;
@@ -1250,6 +1271,17 @@ export function MessageList(props: {
                       : `${fmtNum(model.state.total ?? 0)} ${model.state.total === 1 ? 'result' : 'results'}`}
                   </Show>
                 </span>
+                {/* What a search of every folder left out: only in Trash or Spam. (The spinner after it
+                    is hidden whenever this changes: the new results are in.) */}
+                <Show when={model.state.total != null && trashLeftOut() > 0}>
+                  <button
+                    class="search-trash"
+                    title={`${fmtNum(trashLeftOut())} more found only in Trash or Spam: show all (Search options › Trash and Spam)`}
+                    onClick={() => setSearchTrash(true)}
+                  >
+                    {fmtNum(trashLeftOut())} more in Trash and Spam
+                  </button>
+                </Show>
                 {/* Reserved slot: visible while a newer query is pending, no layout shift. */}
                 <span
                   class="spinner small search-pending"

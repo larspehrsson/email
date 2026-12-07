@@ -1426,6 +1426,8 @@ export function createMockBackend(): Backend {
     const out: MessageSummary[] = [];
     for (const f of folders.values()) {
       if ((accountId != null && f.accountId !== accountId) || (folderId != null && f.id !== folderId)) continue;
+      // Every folder's, without Trash and Spam (the demo's messages are each in one folder).
+      if (filter?.hideTrash && folderId == null && (f.role === 'trash' || f.role === 'junk')) continue;
       const acc = accounts.find((a) => a.id === f.accountId);
       const toTokens = tokenize(`${acc?.displayName ?? ''} ${acc?.email ?? ''}`);
       for (const m of folderMsgs.get(f.id) ?? []) {
@@ -2060,7 +2062,12 @@ export function createMockBackend(): Backend {
       const key = `${accountId}|${folderId}|${query}|${fields?.join(',') ?? ''}|${JSON.stringify(filter ?? null)}|${sort ?? 'received'}`;
       if (searchCache?.key !== key) searchCache = { key, results: sortResults(runSearch(accountId, folderId, query, fields, filter ?? null), sort ?? 'received') };
       const results = searchCache.results;
-      return { total: results.length, messages: results.slice(offset, offset + limit).map((m) => ({ ...m })) };
+      // What leaving out Trash and Spam left out.
+      const hiddenTrash =
+        filter?.hideTrash && folderId == null
+          ? runSearch(accountId, folderId, query, fields, { ...filter, hideTrash: false }).length - results.length
+          : 0;
+      return { total: results.length, messages: results.slice(offset, offset + limit).map((m) => ({ ...m })), hiddenTrash };
     },
     async search_index_of({ accountId, folderId, query, fields, filter, sort, id }) {
       await latency();
