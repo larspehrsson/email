@@ -2786,6 +2786,7 @@ impl Core {
     pub fn settings_file(&self, ui: serde_json::Map<String, serde_json::Value>) -> Result<SettingsSaved> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
         let file = settings_file::export(&self.store, ui, self.own_google_client().is_some(), now)?;
+        settings_file::remove_old(&self.store.dir().join("settings"), now);
         let dir = self.store.dir().join("settings").join(now.to_string());
         std::fs::create_dir_all(&dir).with_context(|| format!("making {}", dir.display()))?;
         let path = dir.join(settings_file::FILE_NAME);

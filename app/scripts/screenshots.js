@@ -272,6 +272,18 @@ const SCENES = [
     },
   },
   {
+    // Settings mailed to yourself, opened on another computer: what importing them does.
+    name: 'settings-import',
+    query: '&settingsmail',
+    async run({ page, shot }) {
+      await openRow(page, '.row:has-text("Email settings"):has-text("John Doe") >> nth=0');
+      await page.click('.settings-banner button');
+      await page.waitForSelector('.settings-import');
+      await page.waitForTimeout(300);
+      await shot(page);
+    },
+  },
+  {
     // The Paper theme (Settings › General › Theme).
     name: 'paper',
     async run({ page, shot }) {

@@ -336,6 +336,21 @@ pub fn preview(store: &Store, file: &SettingsFile) -> Result<Preview> {
     })
 }
 
+/// How long a file made to send stays: a draft may still be attaching it.
+const KEEP_MS: i64 = 7 * 24 * 3600 * 1000;
+
+/// Remove the files made to send more than a week ago from `dir` (one folder each, named by
+/// when it was made). Anything else there is left alone.
+pub fn remove_old(dir: &std::path::Path, now_ms: i64) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let made = e.file_name().to_str().and_then(|n| n.parse::<i64>().ok());
+        if made.is_some_and(|m| m < now_ms - KEEP_MS) && e.path().is_dir() {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 /// What a file holds, for the message that carries it to say (a copy filed away says which
 /// settings it has).
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -768,6 +783,21 @@ mod tests {
         assert_eq!(done.added.len(), 2);
         let here: Vec<String> = fresh.accounts().unwrap().into_iter().map(|a| a.email).collect();
         assert!(!here.contains(&"john@example.net".to_string()), "{here:?}");
+    }
+
+    #[test]
+    fn files_made_to_send_go_after_a_week() {
+        let (_s, dir) = store();
+        let sent = dir.join("settings");
+        let now = 100 * 24 * 3600 * 1000;
+        for name in [(now - KEEP_MS - 1).to_string(), (now - 1000).to_string(), "notes".into()] {
+            std::fs::create_dir_all(sent.join(&name)).unwrap();
+            std::fs::write(sent.join(&name).join(FILE_NAME), "{}").unwrap();
+        }
+        remove_old(&sent, now);
+        let mut left: Vec<String> = std::fs::read_dir(&sent).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, [(now - 1000).to_string(), "notes".into()]);
     }
 
     #[test]

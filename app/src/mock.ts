@@ -2402,7 +2402,7 @@ export function createMockBackend(): Backend {
       const here = (email: string) => accounts.some((a) => a.email === email);
       return {
         preview: {
-          made: Date.UTC(2026, 11, 7, 15),
+          made: Date.UTC(2026, 9, 12, 15),
           app: '0.1.0',
           accounts: [
             { email: 'john.doe@example.com', new: !here('john.doe@example.com'), signIn: 'Google sign-in', servers: null, notes: [] },
