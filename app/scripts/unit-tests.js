@@ -14,6 +14,9 @@ import { autoLinks, fencedParts } from '../src/lib/textParts.ts';
 import { folderLayout } from '../src/lib/folderLayout.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
+import { translator } from '../src/lib/i18n.ts';
+import { en } from '../src/locales/en.ts';
+import { uiTextProblems } from './ui-text-check.js';
 
 const a = (addr, name = null) => ({ name, addr });
 const addrs = (list) => list.map((x) => x.addr);
@@ -435,4 +438,46 @@ test('the dev icons are a full set beside the stable ones, each file there', () 
   assert.deepEqual(readdirSync(new URL('icons-dev/', tauri)).sort(), readdirSync(new URL('icons/', tauri)).sort());
   const stable = JSON.parse(readFileSync(new URL('tauri.conf.json', tauri), 'utf8')).bundle.icon;
   assert.deepEqual(icons, stable.map((f) => f.replace('icons/', 'icons-dev/')), 'the same icons as the stable app');
+});
+
+// ------------------------------------------------------------- UI text (#92)
+
+test('t fills holes, numbers as numbers, and picks the plural form for the count', () => {
+  const { t } = translator(
+    { a: { hi: 'Hi {name}', n: { zero: 'No tags', one: '{count} tag', other: '{count} tags' }, m: { one: 'one of {who}', other: '{count} of {who}' } } },
+    'en',
+  );
+  assert.equal(t('a.hi', { name: 'Jane' }), 'Hi Jane');
+  assert.equal(t('a.n', { count: 0 }), 'No tags');
+  assert.equal(t('a.n', { count: 1 }), '1 tag');
+  assert.equal(t('a.n', { count: 1234 }), `${new Intl.NumberFormat().format(1234)} tags`);
+  assert.equal(t('a.m', { count: 3, who: 'John' }), '3 of John', 'no zero form: other');
+});
+
+test('a language picks its own plural forms; text it lacks comes from the fallback, a missing key shows as itself', () => {
+  const { t } = translator({ n: { one: '{count} étiquette', other: '{count} étiquettes' } }, 'fr', { n: { one: '', other: '' }, only: 'English' });
+  assert.equal(t('n', { count: 0 }), '0 étiquette', 'French: 0 is singular');
+  assert.equal(t('only'), 'English');
+  assert.equal(t('nope'), 'nope');
+});
+
+test('parts keeps what isn\'t text where its hole is', () => {
+  const { parts } = translator({ x: '{email} · new, {how}' }, 'en');
+  const bold = { bold: 'john.doe@example.com' };
+  assert.deepEqual(parts('x', { email: bold, how: 'Microsoft sign-in' }), [bold, ' · new, Microsoft sign-in']);
+});
+
+test('the English text has no group named other (that marks a count)', () => {
+  const groups = (node, path) => {
+    for (const [k, v] of Object.entries(node)) {
+      if (typeof v !== 'object') continue;
+      if (!('other' in v)) groups(v, `${path}${k}.`);
+    }
+    assert.ok(!('other' in node) || Object.values(node).every((v) => typeof v === 'string'), path);
+  };
+  groups(en, '');
+});
+
+test('UI text: US spelling, and none inline in a file that uses t() (scripts/ui-text-check.js)', () => {
+  assert.deepEqual(uiTextProblems(), []);
 });

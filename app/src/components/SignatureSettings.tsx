@@ -47,7 +47,7 @@ export function SignaturesSection() {
     }
     if (
       needsHtml(htmlDraft()) &&
-      !(await confirmDialog("The simple editor can't keep colours, fonts or tables: they'd be lost. Switch anyway?", 'Switch'))
+      !(await confirmDialog("The simple editor can't keep colors, fonts or tables: they'd be lost. Switch anyway?", 'Switch'))
     )
       return;
     loading = true;
@@ -312,7 +312,7 @@ export function SignaturesSection() {
               class="fmt-btn sig-html-btn"
               classList={{ on: mode() === 'html' }}
               aria-pressed={mode() === 'html'}
-              title={mode() === 'html' ? 'Back to the simple editor' : 'Edit as HTML (paste a signature made elsewhere, with colours and layout)'}
+              title={mode() === 'html' ? 'Back to the simple editor' : 'Edit as HTML (paste a signature made elsewhere, with colors and layout)'}
               disabled={current() == null}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => void switchMode()}

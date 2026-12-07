@@ -986,7 +986,7 @@ impl Core {
         open(oauth::google_authorize_url(client, oauth::GOOGLE_MAIL_SCOPES, &uri, redirect.state(), &pkce.challenge, hint));
         let code = tokio::select! {
             code = redirect.code() => code?,
-            _ = self.sign_in_cancel.notified() => bail!("Sign-in cancelled."),
+            _ = self.sign_in_cancel.notified() => bail!("Sign-in canceled."),
         };
         let tokens = oauth::google_exchange(client, &code, &pkce.verifier, &uri).await?;
         if !oauth::grants_google_mail(&tokens) {
@@ -1027,7 +1027,7 @@ impl Core {
         open(oauth::microsoft_authorize_url(&uri, redirect.state(), &pkce.challenge, login_hint.map(str::trim).filter(|h| !h.is_empty()), graph));
         let code = tokio::select! {
             code = redirect.code() => code?,
-            _ = self.sign_in_cancel.notified() => bail!("Sign-in cancelled."),
+            _ = self.sign_in_cancel.notified() => bail!("Sign-in canceled."),
         };
         let tokens = oauth::microsoft_exchange(&code, &pkce.verifier, &uri).await?;
         let email = tokens
@@ -1441,7 +1441,7 @@ impl Core {
             Some(s) => s.fetch_part(req),
             None => return Err(anyhow!("This account isn't connected.")),
         }
-        let data = rx.await.map_err(|_| anyhow!("download was cancelled"))??;
+        let data = rx.await.map_err(|_| anyhow!("download was canceled"))??;
         self.store.cache_attachment(message_id, index, &data)?;
         Ok((part.name.clone(), part.mime.clone(), data))
     }
@@ -1494,7 +1494,7 @@ impl Core {
             Some(s) => s.fetch_part(req),
             None => return Err(anyhow!("This account isn't connected.")),
         }
-        let raw = rx.await.map_err(|_| anyhow!("download was cancelled"))??;
+        let raw = rx.await.map_err(|_| anyhow!("download was canceled"))??;
         Ok((raw, subject))
     }
 
@@ -2175,7 +2175,7 @@ impl Core {
         }
         let color = color.map(str::trim).filter(|c| !c.is_empty());
         if color.is_some_and(|c| c.len() > 16 || !c.chars().all(|ch| ch.is_ascii_lowercase())) {
-            bail!("not a marker colour");
+            bail!("not a marker color");
         }
         self.store.set_account_mark(account_id, letter.as_deref(), color)
     }
@@ -2293,7 +2293,7 @@ impl Core {
         open(oauth::google_authorize_url(&client, oauth::GOOGLE_CONTACTS_SCOPES, &uri, redirect.state(), &pkce.challenge, Some(&account.email)));
         let code = tokio::select! {
             code = redirect.code() => code?,
-            _ = self.sign_in_cancel.notified() => bail!("Sign-in cancelled."),
+            _ = self.sign_in_cancel.notified() => bail!("Sign-in canceled."),
         };
         let tokens = oauth::google_exchange(&client, &code, &pkce.verifier, &uri).await?;
         let refresh = tokens.refresh_token.clone().ok_or_else(|| anyhow!("Google didn't allow staying signed in (no refresh token)."))?;

@@ -1811,7 +1811,7 @@ export function createMockBackend(): Backend {
         setTimeout(() => resolve(true), 3000);
       });
       signInCancel = null;
-      if (!ok) throw 'Sign-in cancelled.';
+      if (!ok) throw 'Sign-in canceled.';
       const email = (loginHint ?? '').trim() || 'john.doe@outlook.com';
       if (accounts.some((x) => x.email === email)) throw `Account ${email} already exists`;
       const acc = createAccount(email, displayName?.trim() || email, 'outlook', SMALL_FOLDERS);
@@ -1830,7 +1830,7 @@ export function createMockBackend(): Backend {
         setTimeout(() => resolve(true), 1500);
       });
       signInCancel = null;
-      if (!ok) throw 'Sign-in cancelled.';
+      if (!ok) throw 'Sign-in canceled.';
       const email = (loginHint ?? '').trim() || 'john.doe@gmail.com';
       const known = accounts.find((x) => x.email === email);
       if (known) {
@@ -1852,7 +1852,7 @@ export function createMockBackend(): Backend {
         setTimeout(() => resolve(true), 1500);
       });
       signInCancel = null;
-      if (!ok) throw 'Sign-in cancelled.';
+      if (!ok) throw 'Sign-in canceled.';
       acc.auth = 'google';
       setStatus(accountId, 'idle', null, 0, 0, null);
     },
@@ -2482,7 +2482,7 @@ export function createMockBackend(): Backend {
       await sleep(5);
       const nm = name.trim();
       if (!nm) throw 'A tag needs a name';
-      if (!/^#[0-9a-f]{6}$/i.test(color)) throw 'Invalid colour';
+      if (!/^#[0-9a-f]{6}$/i.test(color)) throw 'Invalid color';
       const clash = tagDefs.find((d) => norm(d.name) === norm(nm) && d.keyword !== keyword);
       if (clash) throw `A tag named "${clash.name}" already exists`;
       const existing = keyword ? tagDefs.find((d) => d.keyword === keyword) : undefined;

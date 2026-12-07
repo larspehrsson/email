@@ -120,7 +120,7 @@ export const api = {
     call('add_google_account', { loginHint, displayName }),
   /** Sign a Gmail account in with Google: again, or instead of its app password. */
   googleSignIn: (accountId: number): Promise<void> => call('google_sign_in', { accountId }),
-  /** Stop waiting for a browser sign-in (the pending call fails with "Sign-in cancelled."). */
+  /** Stop waiting for a browser sign-in (the pending call fails with "Sign-in canceled."). */
   cancelSignIn: (): Promise<void> => call('cancel_sign_in', undefined),
   addAccount: (a: AddAccountArgs): Promise<Account> =>
     call('add_account', {

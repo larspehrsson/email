@@ -6,9 +6,10 @@ import { confirmDialog, placeNear, useDismiss } from './Actions';
 import { openTagView } from '../state';
 import { CheckIcon, CloseIcon } from './Icons';
 import { Modal } from './Modal';
+import { t } from '../locales';
 
 /** Defined tags in position order: the ones 1–9 and the menu act on. */
-export const definedTags = () => tagList().filter((t) => t.defined);
+export const definedTags = () => tagList().filter((tag) => tag.defined);
 
 // ------------------------------------------------------------- indicators
 
@@ -18,7 +19,7 @@ export function TagDots(props: { tags: readonly string[] }) {
   const title = () => sorted().map((k) => tagInfo(k).name).join(', ');
   return (
     <Show when={sorted().length > 0}>
-      <span class="tag-dots" title={title()} aria-label={`Tags: ${title()}`}>
+      <span class="tag-dots" title={title()} aria-label={t('tags.dotsLabel', { names: title() })}>
         <For each={sorted().slice(0, 4)}>{(k) => <span class="tag-dot" style={{ background: tagInfo(k).color }} />}</For>
         <Show when={sorted().length > 4}>
           <span class="tag-more">+{sorted().length - 4}</span>
@@ -46,17 +47,17 @@ export function TagChips(props: { tags: readonly string[]; onRemove: (k: string)
       <span class="tag-chips">
         <For each={sorted().slice(0, MAX)}>
           {(k) => (
-            <span class="tag-chip" title={tagInfo(k).defined ? tagInfo(k).name : `${k} (not defined here)`}>
+            <span class="tag-chip" title={tagInfo(k).defined ? tagInfo(k).name : t('tags.notDefinedHere', { keyword: k })}>
               <button
                 class="tag-chip-main"
                 onClick={() => props.onOpen?.(k)}
-                aria-label={`Search tag ${tagInfo(k).name}`}
-                title={props.onOpen ? `Mail tagged ${tagInfo(k).name}, in every account` : undefined}
+                aria-label={t('tags.search', { name: tagInfo(k).name })}
+                title={props.onOpen ? t('tags.mailTagged', { name: tagInfo(k).name }) : undefined}
               >
                 <span class="tag-dot" style={{ background: tagInfo(k).color }} />
                 <span class="tag-chip-name">{tagInfo(k).name}</span>
               </button>
-              <button class="tag-chip-x" aria-label={`Remove tag ${tagInfo(k).name}`} title="Remove tag" onClick={() => props.onRemove(k)}>
+              <button class="tag-chip-x" aria-label={t('tags.removeNamed', { name: tagInfo(k).name })} title={t('tags.remove')} onClick={() => props.onRemove(k)}>
                 <CloseIcon size={8} />
               </button>
             </span>
@@ -119,7 +120,7 @@ export function TagMenu(props: {
         ref={el}
         class="view-menu tag-menu"
         role="menu"
-        aria-label="Tags"
+        aria-label={t('tags.menu.label')}
         style={{ left: `${pos().left}px`, top: `${pos().top}px`, right: 'auto', width: `${MENU_W}px` }}
         onKeyDown={(e) => {
           e.stopPropagation();
@@ -133,8 +134,8 @@ export function TagMenu(props: {
             list[(i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus();
           } else if (/^[1-9]$/.test(e.key)) {
             e.preventDefault();
-            const t = definedTags()[Number(e.key) - 1];
-            if (t) toggle(t.keyword);
+            const tag = definedTags()[Number(e.key) - 1];
+            if (tag) toggle(tag.keyword);
           } else if (e.key === '0') {
             e.preventDefault();
             props.onClear();
@@ -142,23 +143,23 @@ export function TagMenu(props: {
         }}
       >
         <For each={tagList()}>
-          {(t, i) => (
+          {(tag, i) => (
             <button
               role="menuitemcheckbox"
-              aria-checked={state(t.keyword) === 'all' ? 'true' : state(t.keyword) === 'some' ? 'mixed' : 'false'}
+              aria-checked={state(tag.keyword) === 'all' ? 'true' : state(tag.keyword) === 'some' ? 'mixed' : 'false'}
               class="vm-item"
-              onClick={() => toggle(t.keyword)}
+              onClick={() => toggle(tag.keyword)}
             >
-              <span class="vm-check" classList={{ on: state(t.keyword) !== 'none' }} aria-hidden="true">
-                <Show when={state(t.keyword) === 'all'} fallback={<Show when={state(t.keyword) === 'some'}>–</Show>}>
+              <span class="vm-check" classList={{ on: state(tag.keyword) !== 'none' }} aria-hidden="true">
+                <Show when={state(tag.keyword) === 'all'} fallback={<Show when={state(tag.keyword) === 'some'}>–</Show>}>
                   <CheckIcon size={11} />
                 </Show>
               </span>
-              <span class="tag-dot" style={{ background: t.color }} />
-              <span class="vm-label" classList={{ muted: !t.defined }}>
-                {t.name}
+              <span class="tag-dot" style={{ background: tag.color }} />
+              <span class="vm-label" classList={{ muted: !tag.defined }}>
+                {tag.name}
               </span>
-              <Show when={t.defined && i() < 9}>
+              <Show when={tag.defined && i() < 9}>
                 <kbd>{i() + 1}</kbd>
               </Show>
             </button>
@@ -167,7 +168,7 @@ export function TagMenu(props: {
         <div class="vm-sep" />
         <button role="menuitem" class="vm-item" onClick={() => props.onClear()}>
           <span class="vm-check" aria-hidden="true" />
-          <span class="vm-label">Remove all tags</span>
+          <span class="vm-label">{t('tags.menu.removeAll')}</span>
           <kbd>0</kbd>
         </button>
         <button
@@ -179,7 +180,7 @@ export function TagMenu(props: {
           }}
         >
           <span class="vm-check" aria-hidden="true" />
-          <span class="vm-label">Manage tags…</span>
+          <span class="vm-label">{t('tags.menu.manage')}</span>
         </button>
       </div>
     </Portal>
@@ -201,12 +202,12 @@ function ColorPicker(props: { value: string; onPick: (c: string) => void }) {
             class="tag-swatch"
             classList={{ on: c.toLowerCase() === props.value.toLowerCase() }}
             style={{ background: c }}
-            aria-label={`Colour ${c}`}
+            aria-label={t('tags.manage.color', { color: c })}
             onClick={() => props.onPick(c)}
           />
         )}
       </For>
-      <label class="tag-custom" title="Custom colour">
+      <label class="tag-custom" title={t('tags.manage.customColor')}>
         <input type="color" value={props.value} onInput={(e) => props.onPick(e.currentTarget.value.toUpperCase())} />
       </label>
     </div>
@@ -231,11 +232,11 @@ function TagRow(props: { t: TagDef; onError: (s: string | null) => void }) {
   return (
     <div class="tag-row" classList={{ undefined: !props.t.defined }}>
       <div class="tag-row-main">
-        <button class="tag-swatch big" style={{ background: color() }} aria-label="Change colour" onClick={() => setPalette((v) => !v)} />
+        <button class="tag-swatch big" style={{ background: color() }} aria-label={t('tags.manage.changeColor')} onClick={() => setPalette((v) => !v)} />
         <input
           class="tag-name"
           value={name()}
-          aria-label="Tag name"
+          aria-label={t('tags.manage.name')}
           onInput={(e) => setName(e.currentTarget.value)}
           onKeyDown={(e) => {
             e.stopPropagation();
@@ -243,28 +244,28 @@ function TagRow(props: { t: TagDef; onError: (s: string | null) => void }) {
           }}
           onBlur={() => props.t.defined && name().trim() !== props.t.name && void save()}
         />
-        <span class="tag-kw" title="IMAP keyword">
+        <span class="tag-kw" title={t('tags.manage.keyword')}>
           {props.t.keyword}
         </span>
         <Show
           when={props.t.defined}
           fallback={
             <>
-              <span class="tag-from">from another app</span>
+              <span class="tag-from">{t('tags.manage.fromAnotherApp')}</span>
               <button class="btn secondary tag-btn" onClick={() => void save()}>
-                Define
+                {t('tags.manage.define')}
               </button>
             </>
           }
         >
           <button
             class="act-btn danger"
-            aria-label={`Delete tag ${props.t.name}`}
-            title="Delete tag"
+            aria-label={t('tags.manage.deleteNamed', { name: props.t.name })}
+            title={t('tags.manage.delete')}
             onClick={async () => {
               const ok = await confirmDialog(
-                `Delete tag "${props.t.name}"? Messages keep the tag on the server; it will show as '${props.t.keyword}' until defined again.`,
-                'Delete tag',
+                t('tags.manage.deleteConfirm', { name: props.t.name, keyword: props.t.keyword }),
+                t('tags.manage.delete'),
               );
               if (!ok) return;
               try {
@@ -310,21 +311,21 @@ function ManageTags() {
   };
   onMount(() => void refreshTags());
   return (
-    <Modal label="Manage tags" class="manage-tags" onClose={() => setManageOpen(false)} onKeyDown={(e) => e.stopPropagation()}>
+    <Modal label={t('tags.manage.label')} class="manage-tags" onClose={() => setManageOpen(false)} onKeyDown={(e) => e.stopPropagation()}>
       <div class="modal-head">
-        <h2>Tags</h2>
-        <button class="icon-btn" onClick={() => setManageOpen(false)} aria-label="Close">
+        <h2>{t('tags.manage.title')}</h2>
+        <button class="icon-btn" onClick={() => setManageOpen(false)} aria-label={t('common.close')}>
           <CloseIcon />
         </button>
       </div>
       <div class="tag-rows">
-        <For each={tagList()}>{(t) => <TagRow t={t} onError={setErr} />}</For>
+        <For each={tagList()}>{(tag) => <TagRow t={tag} onError={setErr} />}</For>
       </div>
       <div class="tag-new">
-        <button class="tag-swatch big" style={{ background: newColor() }} aria-label="Colour for the new tag" onClick={() => setNewPalette((v) => !v)} />
+        <button class="tag-swatch big" style={{ background: newColor() }} aria-label={t('tags.manage.newColor')} onClick={() => setNewPalette((v) => !v)} />
         <input
           class="tag-name"
-          placeholder="New tag"
+          placeholder={t('tags.manage.newName')}
           value={newName()}
           onInput={(e) => setNewName(e.currentTarget.value)}
           onKeyDown={(e) => {
@@ -333,7 +334,7 @@ function ManageTags() {
           }}
         />
         <button class="btn primary tag-btn" disabled={!newName().trim()} onClick={() => void add()}>
-          Add
+          {t('tags.manage.add')}
         </button>
       </div>
       <Show when={newPalette()}>

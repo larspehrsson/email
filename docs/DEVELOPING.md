@@ -161,6 +161,26 @@ computer a few seconds after start for one without it (answered once: `graph.off
 localStorage), and whenever tags or snooze are used on one (the buttons stay on for it). Shared
 mailboxes aren't offered it: theirs would be their account's.
 
+## UI text
+
+The UI's text is in one place, a catalog per language, so it can be translated (#92). US English is the source: `app/src/locales/en.ts`, grouped by the part of the window it's in. A component shows it with `t()` from `app/src/locales` (`lib/i18n.ts` does the work, unit tested):
+
+```ts
+t('tags.menu.manage')                        // 'Manage tags…'
+t('tags.removeNamed', { name: tag.name })    // 'Remove tag {name}'
+t('settings.accounts', { count: n })         // { zero: 'No accounts', one: '{count} account', other: '{count} accounts' }
+parts('x.y', { email: <strong>{email}</strong> })   // a hole that holds markup: the pieces, to render
+```
+
+TypeScript checks the key, and that each `{hole}` gets a value (`count` a number, shown as numbers are; its form chosen by `Intl.PluralRules`, `zero` for 0 in any language). A key that doesn't exist shows as itself. Another language is a catalog beside `en.ts` with the same keys, chosen in `locales/index.ts`; what it lacks comes from English.
+
+New text goes in the catalog, and a component is converted when it's worked on: the tag editor (`Tags.tsx`) is the first. `npm run test:unit` runs `app/scripts/ui-text-check.js` (also `node scripts/ui-text-check.js` on its own), which fails on:
+
+- British spelling (colour, cancelled, organise…) in any string or JSX text of the app, and in the strings of the Rust crates, whose messages reach the user. Comments and names aren't checked.
+- Text written inline in a file that imports `locales`: JSX text, attributes people read (`title`, `aria-label`, `placeholder`, `alt`, `label`), and the text of toasts and dialogs. Files not converted yet are left alone.
+
+The core's messages are still written where they're raised, in English; how they're translated is still open in #92.
+
 ## Test against real servers
 
 `crates/mail-core/tests/server.rs` runs the sync engine against Dovecot (IMAP: CONDSTORE, QRESYNC, MOVE, IDLE, special-use folders) and Mailpit (SMTP), in Docker or Podman. Each test signs in as a new user, so it starts from an empty mailbox; a second connection plays another mail client (puts mail in, changes it, checks what reached the server). Covered: the first sync in chunks with all bodies, new mail by IDLE, read and deleted elsewhere, actions reaching the server (and an undone one not), and sending (out through SMTP, filed in Sent, the server's copy replacing the local one; for now ignored, as it hangs). CI runs them on every push.

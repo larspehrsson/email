@@ -2193,6 +2193,26 @@ describe('saved searches in Favorites', () => {
     }
   });
 
+  test('Manage tags… opens the tag editor, its text from the catalog in US English', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('.folder-layer .row').first().click();
+      await page.locator('.reader .act-btn[aria-label="Tag"]').first().click();
+      const menu = page.locator('.tag-menu');
+      assert.match(await menu.textContent(), /Remove all tags/);
+      await menu.locator('.vm-item', { hasText: 'Manage tags…' }).click();
+      const dialog = page.locator('.manage-tags');
+      assert.equal(await dialog.locator('h2').textContent(), 'Tags');
+      await dialog.locator('.tag-row .tag-swatch.big[aria-label="Change color"]').first().click();
+      assert.equal(await dialog.locator('.tag-custom').first().getAttribute('title'), 'Custom color');
+      assert.equal(await dialog.locator('.tag-new input.tag-name').getAttribute('placeholder'), 'New tag');
+      assert.equal(await dialog.locator('.tag-row .act-btn.danger').first().getAttribute('title'), 'Delete tag');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test("a tag's chip shows its mail in every account; ☆ keeps it under the tag's name and icon; nothing matching dims it, in its place", async () => {
     // The search set to this folder only: the chip's search looks everywhere all the same.
     const { page, errors, close } = await open({ threaded: false, init: () => localStorage.setItem('ui.searchScope', JSON.stringify('folder')) });
