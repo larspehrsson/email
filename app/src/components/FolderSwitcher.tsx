@@ -8,7 +8,7 @@ import { DRAG } from '../lib/platform';
 import { norm } from '../lib/query';
 import { accountMark, accounts, folderById, foldersByAccount, selectedFolderId, selectFolder, accountName, accountTitle } from '../state';
 import { ChevronIcon, RoleIcon } from './Icons';
-import { isInboxPath, ROLE_ORDER } from './Sidebar';
+import { badgeFor, isInboxPath, ROLE_ORDER } from './Sidebar';
 
 // ------------------------------------------------------------- helpers
 
@@ -272,8 +272,8 @@ function Switcher() {
                       <RoleIcon role={e.f.role ?? (isInboxPath(e.f) ? 'inbox' : null)} size={14} />
                     </span>
                     <span class="mp-name">{e.label}</span>
-                    <Show when={e.f.unread > 0}>
-                      <span class="fs-count">{fmtNum(e.f.unread)}</span>
+                    <Show when={badgeFor(e.f) > 0}>
+                      <span class="fs-count">{fmtNum(badgeFor(e.f))}</span>
                     </Show>
                   </div>
                 );

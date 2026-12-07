@@ -3627,6 +3627,36 @@ describe("the webview's own menu", () => {
   });
 });
 
+describe('folder switcher', () => {
+  test('its counts are the sidebar\'s: Drafts how many, none for Trash and Spam', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const side = async (name) => {
+        const b = page.locator('.sidebar .folder', { hasText: name }).first().locator('.badge');
+        return (await b.count()) ? (await b.textContent()).trim() : '';
+      };
+      const switcher = async (name) => {
+        await page.keyboard.press('ControlOrMeta+g');
+        await page.locator('.folder-switcher .mp-filter').fill(name);
+        const c = page.locator('.folder-switcher .fs-row').first().locator('.fs-count');
+        const n = (await c.count()) ? (await c.textContent()).trim() : '';
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('.folder-switcher', { state: 'detached' });
+        return n;
+      };
+      for (const name of ['Inbox', 'Drafts', 'Trash', 'Spam']) {
+        assert.equal(await switcher(name), await side(name), name);
+      }
+      assert.notEqual(await side('Drafts'), '', 'Drafts shows how many');
+      assert.equal(await switcher('Trash'), '', 'no count for Trash');
+      assert.equal(await switcher('Spam'), '', 'no count for Spam');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('folder menu', () => {
   test('right-click a folder: Mark all as read', async () => {
     const { page, errors, close } = await open({ threaded: false });
