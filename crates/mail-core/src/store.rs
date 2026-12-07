@@ -326,9 +326,8 @@ CREATE INDEX IF NOT EXISTS entries_list ON entries(folder_id, date DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS entries_uid ON entries(folder_id, uid) WHERE uid IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS entries_remote ON entries(folder_id, remote_id) WHERE remote_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS entries_msg ON entries(message_id);
--- Copies placed locally (a move, a Gmail label) that are waiting for their UID (or remote id:
--- the queries add `remote_id IS NULL`).
-CREATE INDEX IF NOT EXISTS entries_waiting ON entries(folder_id) WHERE uid IS NULL;
+-- Copies placed locally (a move, a Gmail label) that are waiting for their UID or remote id.
+CREATE INDEX IF NOT EXISTS entries_waiting ON entries(folder_id) WHERE uid IS NULL AND remote_id IS NULL;
 -- entries.thread_id mirrors messages.thread_id so a folder's conversations can be listed from
 -- one covering index.
 CREATE INDEX IF NOT EXISTS entries_thread ON entries(folder_id, thread_id, date);
@@ -538,6 +537,14 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
         }
         Ok(())
     },
+    // 20: the copies waiting for an address are those without a remote id too (a copy synced
+    // through a service has none of the UIDs `entries_waiting` was for)
+    |db| {
+        Ok(db.execute_batch(
+            "DROP INDEX IF EXISTS entries_waiting;
+             CREATE INDEX entries_waiting ON entries(folder_id) WHERE uid IS NULL AND remote_id IS NULL;",
+        )?)
+    },
 ];
 const SCHEMA_VERSION: i64 = BASE_VERSION + MIGRATIONS.len() as i64;
 
@@ -722,6 +729,14 @@ pub struct FolderSyncState {
     pub top_uid: u32,
     pub low_uid: u32,
     pub complete: bool,
+}
+
+/// How a folder copy is addressed on the server: by its IMAP UID, or by a service's id
+/// (Microsoft Graph's) where there are no UIDs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressKind {
+    Uid,
+    RemoteId,
 }
 
 /// Where to fetch a message body from.
@@ -3096,15 +3111,22 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Where to download a body from. Prefers `preferred_folder` (e.g. Gmail's All Mail).
-    pub fn body_location(&self, id: i64, preferred_folder: Option<i64>) -> Result<Option<BodyLocation>> {
+    /// Where to download a body from, over IMAP (a copy with a UID) or from a service (one with
+    /// its id): `by`. Prefers `preferred_folder` (e.g. Gmail's All Mail).
+    pub fn body_location(&self, id: i64, preferred_folder: Option<i64>, by: AddressKind) -> Result<Option<BodyLocation>> {
+        let has = match by {
+            AddressKind::Uid => "e.uid IS NOT NULL",
+            AddressKind::RemoteId => "e.remote_id IS NOT NULL",
+        };
         Ok(self
             .db()
             .query_row(
-                "SELECT e.message_id, e.folder_id, f.raw_name, coalesce(e.uid, 0), m.size, e.remote_id
-                 FROM entries e JOIN folders f ON f.id=e.folder_id JOIN messages m ON m.id=e.message_id
-                 WHERE e.message_id=?1 AND (e.uid IS NOT NULL OR e.remote_id IS NOT NULL)
-                 ORDER BY (e.folder_id = ?2) DESC LIMIT 1",
+                &format!(
+                    "SELECT e.message_id, e.folder_id, f.raw_name, coalesce(e.uid, 0), m.size, e.remote_id
+                     FROM entries e JOIN folders f ON f.id=e.folder_id JOIN messages m ON m.id=e.message_id
+                     WHERE e.message_id=?1 AND {has}
+                     ORDER BY (e.folder_id = ?2) DESC LIMIT 1"
+                ),
                 params![id, preferred_folder.unwrap_or(-1)],
                 |r| {
                     Ok(BodyLocation {
@@ -3132,9 +3154,19 @@ impl Store {
         let old: String = self.rdb().query_row("SELECT imap_host FROM accounts WHERE id=?1", [account_id], |r| r.get(0))?;
         self.db().execute("UPDATE accounts SET imap_host=?2, imap_port=?3 WHERE id=?1", params![account_id, host, port])?;
         if !old.eq_ignore_ascii_case(host) {
-            for f in self.folders(account_id)? {
-                self.reset_folder(f.id)?;
-            }
+            self.addresses_changed(account_id)?;
+        }
+        Ok(())
+    }
+
+    /// Every address stored for the account's mail means nothing now: it's on another server, or
+    /// it goes through IMAP instead of a service (Microsoft Graph), or the other way round. As for
+    /// a UIDVALIDITY change, each folder syncs again from the start: its copies go, their messages
+    /// stay (bodies too) and come back by identity with their new addresses. So a copy is never
+    /// addressed both ways, nor kept twice.
+    pub fn addresses_changed(&self, account_id: i64) -> Result<()> {
+        for f in self.folders(account_id)? {
+            self.reset_folder(f.id)?;
         }
         Ok(())
     }
@@ -5911,8 +5943,10 @@ mod tests {
         let ids = store.message_ids_for_remote_ids(inbox, &["AAMk-1", "AAMk-2"]).unwrap();
         let (a, b) = (ids[0], ids[1]);
         assert_eq!(store.message_copies(a).unwrap(), vec![(inbox, "AAMk-inbox".to_string(), Remote::Id("AAMk-1".into()))]);
-        let loc = store.body_location(a, None).unwrap().unwrap();
+        let loc = store.body_location(a, None, AddressKind::RemoteId).unwrap().unwrap();
         assert_eq!((loc.folder_id, loc.uid, loc.remote_id.as_deref()), (inbox, 0, Some("AAMk-1")));
+        // Never to IMAP: it has no UID (a fetch of UID 0 would fail).
+        assert!(store.body_location(a, None, AddressKind::Uid).unwrap().is_none());
         let mut local = store.local_remote_ids(inbox).unwrap();
         local.sort();
         assert_eq!(local, ["AAMk-1", "AAMk-2"]);
@@ -5943,6 +5977,48 @@ mod tests {
         assert_eq!(count(), 1);
         assert!(store.message_ids_for_remote_ids(inbox, &["AAMk-2"]).unwrap().is_empty());
         let _ = b;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_account_switching_between_imap_and_graph_keeps_each_message_once() {
+        use crate::actions::Remote;
+        let dir = std::env::temp_dir().join(format!("mail-core-switch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Outlook, "h", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role, selectable: true };
+        store.sync_folder_list(acct.id, &[lf("INBOX", Some(FolderRole::Inbox))]).unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let none = HashMap::new();
+        let by = |uid: u32, rid: Option<&str>, mid: &str| HeaderRecord {
+            uid,
+            remote_id: rid.map(Into::into),
+            gm_msgid: None,
+            gm_labels: None,
+            message_id: Some(mid.into()),
+            ..rec(uid, 0, &[])
+        };
+        let count = || -> i64 { store.db().query_row("SELECT count(*) FROM messages", [], |r| r.get(0)).unwrap() };
+        // Synced through Microsoft Graph, a body downloaded.
+        store.upsert_headers(acct.id, inbox, &[by(0, Some("AAMk-1"), "a@example.com"), by(0, Some("AAMk-2"), "b@example.com")], &none).unwrap();
+        let ids = store.message_ids_for_remote_ids(inbox, &["AAMk-1", "AAMk-2"]).unwrap();
+        store.store_body(ids[0], b"Subject: a\r\n\r\nhello", None, false, None).unwrap();
+        // Then over IMAP: its folders start again, and the same messages come back by UID.
+        store.addresses_changed(acct.id).unwrap();
+        assert_eq!(store.folder_sync_state(inbox).unwrap().top_uid, 0, "synced again from the start");
+        store.upsert_headers(acct.id, inbox, &[by(7, None, "a@example.com"), by(8, None, "b@example.com")], &none).unwrap();
+        assert_eq!(count(), 2, "each message once");
+        assert_eq!(store.message_copies(ids[0]).unwrap(), vec![(inbox, "INBOX".to_string(), Remote::Uid(7))], "addressed by its UID alone");
+        assert!(store.local_remote_ids(inbox).unwrap().is_empty());
+        assert_eq!(store.body(ids[0]).unwrap().as_deref(), Some(&b"Subject: a\r\n\r\nhello"[..]), "its body kept");
+        assert!(store.body_location(ids[1], None, AddressKind::RemoteId).unwrap().is_none());
+        // And back through Graph: the same.
+        store.addresses_changed(acct.id).unwrap();
+        store.upsert_headers(acct.id, inbox, &[by(0, Some("AAMk-1"), "a@example.com"), by(0, Some("AAMk-2"), "b@example.com")], &none).unwrap();
+        assert_eq!(count(), 2);
+        assert_eq!(store.message_copies(ids[0]).unwrap(), vec![(inbox, "INBOX".to_string(), Remote::Id("AAMk-1".into()))]);
+        assert!(store.local_uids(inbox).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -6893,7 +6969,8 @@ mod tests {
                  ALTER TABLE messages DROP COLUMN attachments_stored;
                  DROP INDEX messages_unindexed; ALTER TABLE messages DROP COLUMN body_indexed;
                  DROP INDEX messages_head_unindexed; ALTER TABLE messages DROP COLUMN head_indexed;
-                 DROP INDEX entries_remote; ALTER TABLE entries DROP COLUMN remote_id;
+                 DROP INDEX entries_remote; DROP INDEX entries_waiting; ALTER TABLE entries DROP COLUMN remote_id;
+                 CREATE INDEX entries_waiting ON entries(folder_id) WHERE uid IS NULL;
                  DROP TABLE identities;
                  CREATE TABLE identities (id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, email TEXT NOT NULL,
                    name TEXT NOT NULL, new_sig INTEGER, reply_sig INTEGER, is_default INTEGER NOT NULL DEFAULT 0);
@@ -6909,6 +6986,8 @@ mod tests {
         assert!(store.signatures().unwrap().signatures.is_empty());
         assert!(store.identities().unwrap().is_empty(), "other addresses: None can be chosen");
         assert!(!store.domain_rules().unwrap(), "no rule for a domain: domain rules stay off");
+        let waiting: String = store.rdb().query_row("SELECT sql FROM sqlite_master WHERE name='entries_waiting'", [], |r| r.get(0)).unwrap();
+        assert!(waiting.contains("remote_id IS NULL"), "copies with a remote id aren't waiting: {waiting}");
         drop(store);
         assert_eq!(version(&dir), SCHEMA_VERSION);
         // Someone who had a rule for a domain before they became a setting keeps them working.
@@ -6968,7 +7047,7 @@ mod tests {
         assert!(!all_page.messages[0].unread);
 
         // Body is fetched from All Mail when preferred.
-        let loc = store.body_location(all_page.messages[0].id, Some(all)).unwrap().unwrap();
+        let loc = store.body_location(all_page.messages[0].id, Some(all), AddressKind::Uid).unwrap().unwrap();
         assert_eq!((loc.folder_id, loc.uid), (all, 900));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -7063,13 +7142,14 @@ mod tests {
         db.execute_batch(&format!(
             "ALTER TABLE accounts DROP COLUMN nickname;
              DROP INDEX messages_head_unindexed; ALTER TABLE messages DROP COLUMN head_indexed;
-             DROP INDEX entries_remote; ALTER TABLE entries DROP COLUMN remote_id;
+             DROP INDEX entries_remote; DROP INDEX entries_waiting; ALTER TABLE entries DROP COLUMN remote_id;
+                 CREATE INDEX entries_waiting ON entries(folder_id) WHERE uid IS NULL;
              CREATE TABLE account_names (account_id INTEGER PRIMARY KEY, name TEXT NOT NULL);
              INSERT INTO account_names VALUES ({id}, 'Home mail');
              PRAGMA user_version={};",
             // before the nickname step, which is followed by the ones for shared mailboxes, for
-            // search in headers and for remote ids
-            SCHEMA_VERSION - 4
+            // search in headers, for remote ids and for the waiting copies' index
+            SCHEMA_VERSION - 5
         ))
         .unwrap();
         drop(db);

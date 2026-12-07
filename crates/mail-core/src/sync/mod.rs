@@ -1296,7 +1296,7 @@ async fn download(
     // Group by the folder we can fetch each message from.
     let mut by_folder: HashMap<String, Vec<(u32, i64)>> = HashMap::new();
     for &id in ids {
-        if let Some(loc) = shared.store.body_location(id, preferred)? {
+        if let Some(loc) = shared.store.body_location(id, preferred, crate::store::AddressKind::Uid)? {
             by_folder.entry(loc.raw_name).or_default().push((loc.uid, id));
         }
     }
@@ -2148,7 +2148,7 @@ async fn run_outbox(
 async fn fetch_part(shared: &Shared, conn: &mut Connection, req: &PartRequest, preferred: Option<i64>) -> Result<Vec<u8>> {
     let loc = shared
         .store
-        .body_location(req.message_id, preferred)?
+        .body_location(req.message_id, preferred, crate::store::AddressKind::Uid)?
         .ok_or_else(|| anyhow::anyhow!("This message is no longer on the server."))?;
     conn.ensure_selected(&loc.raw_name).await?;
     if req.whole {
@@ -2190,7 +2190,7 @@ async fn body_task(shared: Arc<Shared>) -> Result<()> {
                 if inflight.contains(&id) || failures.get(&id).is_some_and(|&n| n >= MAX_BODY_FAILURES) {
                     continue;
                 }
-                let Some(loc) = shared.store.body_location(id, preferred)? else { continue };
+                let Some(loc) = shared.store.body_location(id, preferred, crate::store::AddressKind::Uid)? else { continue };
                 // Keep a batch within one folder so it is a single UID FETCH.
                 if *folder.get_or_insert(loc.folder_id) != loc.folder_id {
                     continue;

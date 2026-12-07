@@ -254,28 +254,30 @@ impl std::fmt::Display for Remote {
 }
 
 /// One server command, addressed by folder raw name and the message's [`Remote`] address there.
-/// (`at` was `uid` and `uids` before there were ids: the aliases read commands queued then.)
+/// Saved (in `pending_ops`) under `uid` and `uids`, as before there were ids, so an older build
+/// still runs the commands this one queued by UID (one by a service's id it can't read: it drops
+/// it, but it can't reach a service either); `at` reads too.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum ServerOp {
     /// Gmail: change labels (`add`/`remove` are X-GM-LABELS values, e.g. `\Inbox`, `Work`).
     Labels {
         folder: String,
-        #[serde(alias = "uid")]
+        #[serde(rename = "uid", alias = "at")]
         at: Remote,
         add: Vec<String>,
         remove: Vec<String>,
     },
     Move {
         folder: String,
-        #[serde(alias = "uid")]
+        #[serde(rename = "uid", alias = "at")]
         at: Remote,
         target: String,
     },
     /// `flag` is an IMAP flag such as `\Seen`.
     Flags {
         folder: String,
-        #[serde(alias = "uid")]
+        #[serde(rename = "uid", alias = "at")]
         at: Remote,
         flag: String,
         on: bool,
@@ -283,7 +285,7 @@ pub enum ServerOp {
     /// [`ServerOp::Flags`] for many messages of one folder in one command (see `batch_flags`).
     FlagsMany {
         folder: String,
-        #[serde(alias = "uids")]
+        #[serde(rename = "uids", alias = "at")]
         at: Vec<Remote>,
         flag: String,
         on: bool,
@@ -291,14 +293,14 @@ pub enum ServerOp {
     /// \Deleted + UID EXPUNGE (permanent).
     Expunge {
         folder: String,
-        #[serde(alias = "uid")]
+        #[serde(rename = "uid", alias = "at")]
         at: Remote,
     },
     /// [`ServerOp::Expunge`] for many messages of one folder (emptying Trash or Spam; see
     /// `batch_flags`).
     ExpungeMany {
         folder: String,
-        #[serde(alias = "uids")]
+        #[serde(rename = "uids", alias = "at")]
         at: Vec<Remote>,
     },
     /// Gmail: run `then` on the message's copy in `folder` (All Mail), found by X-GM-MSGID when
@@ -1343,7 +1345,11 @@ mod tests {
             ServerOp::FlagsMany { folder: "AAMk-inbox".into(), at: vec![Remote::Id("AAMk-2".into()), Remote::Uid(3)], flag: "\\Seen".into(), on: true },
         ];
         let json = serde_json::to_string(&by_id).unwrap();
-        assert!(json.contains(r#""at":"AAMk-1""#) && json.contains(r#""at":["AAMk-2",3]"#), "{json}");
+        assert!(json.contains(r#""uid":"AAMk-1""#) && json.contains(r#""uids":["AAMk-2",3]"#), "{json}");
+        // Saved as an older build saved it, so it still runs there.
+        assert_eq!(serde_json::to_string(&ops[..2]).unwrap(), r#"[{"op":"flags","folder":"INBOX","uid":5,"flag":"\\Seen","on":true},{"op":"expungeMany","folder":"Trash","uids":[2,9]}]"#);
+        let at = r#"{"op":"move","folder":"INBOX","at":7,"target":"Trash"}"#;
+        assert_eq!(serde_json::from_str::<ServerOp>(at).unwrap(), ServerOp::Move { folder: "INBOX".into(), at: Remote::Uid(7), target: "Trash".into() });
         assert_eq!(serde_json::from_str::<Vec<ServerOp>>(&json).unwrap(), by_id);
         assert_eq!(by_id[0].describe(), r#"move id AAMk-1 from "AAMk-inbox" to "AAMk-trash""#);
         assert_eq!(Remote::of(None, Some("x".into())), Some(Remote::Id("x".into())));

@@ -1295,12 +1295,16 @@ pub fn server_for(email: &str) -> Option<(&'static str, u16, crate::model::Provi
     })
 }
 
-/// The UID an action is addressed to over IMAP. A service's id (Microsoft Graph's) means it was
-/// queued while the account's mail went through that service: refused, so it's dropped rather
-/// than tried again.
+/// The UID an action is addressed to over IMAP. A service's id (Microsoft Graph's) can't be used
+/// here: refused, so it's dropped rather than tried again.
 fn imap_uid(at: &crate::actions::Remote) -> Result<u32> {
     at.uid().ok_or_else(|| {
-        OpRejected("this action was queued while the account's mail went through Microsoft Graph, which it no longer uses".into()).into()
+        OpRejected(
+            "the message is addressed by its Microsoft Graph id, which IMAP can't use: the action was queued while \
+             the account's mail went through Microsoft Graph, or the message hasn't synced over IMAP since"
+                .into(),
+        )
+        .into()
     })
 }
 
