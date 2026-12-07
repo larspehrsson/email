@@ -24,6 +24,8 @@ These rules apply to every change, by people and by agents.
 - `README.md`: update the feature list when a feature is added or changed. A visible feature gets
   a screenshot scene in `app/scripts/screenshots.js` (`npm run screenshots <name>`), shown in the
   README and on the website's Features page (`site/features.html`).
+- The README's "Privacy and trust" bullets are also on the website's main page (`site/index.html`):
+  change both together.
 
 ## Public repo: invented data only
 
