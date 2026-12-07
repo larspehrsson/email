@@ -1282,6 +1282,16 @@ export function MessageList(props: {
                     {fmtNum(trashLeftOut())} more in Trash and Spam
                   </button>
                 </Show>
+                {/* They're in (by that link or Search options): the way back, in the same place. */}
+                <Show when={model.state.total != null && applied()?.folderId == null && applied()?.trash}>
+                  <button
+                    class="search-trash"
+                    title="Leave out what's only in Trash or Spam again (Search options › Trash and Spam)"
+                    onClick={() => setSearchTrash(false)}
+                  >
+                    Exclude Trash and Spam
+                  </button>
+                </Show>
                 {/* Reserved slot: visible while a newer query is pending, no layout shift. */}
                 <span
                   class="spinner small search-pending"

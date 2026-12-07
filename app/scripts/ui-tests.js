@@ -1465,13 +1465,22 @@ describe('search', () => {
       // Clicked: those too, the option ticked, nothing left to say.
       await note.click();
       await page.waitForFunction((n) => document.querySelector('.search-count span')?.textContent?.replace(/[^\d]/g, '') === String(n), shown + hidden);
-      assert.equal(await note.count(), 0, 'no note once they are in');
+      assert.equal((await note.textContent()).trim(), 'Exclude Trash and Spam', 'in its place, the way back');
       assert.equal(await (await trashOption()).getAttribute('aria-checked'), 'true');
-      // Unticked again in the options: left out again.
+      await page.keyboard.press('Escape');
+      // Clicked: left out again, the option unticked.
+      await note.click();
+      await page.waitForFunction((n) => document.querySelector('.search-count span')?.textContent?.replace(/[^\d]/g, '') === String(n), shown);
+      await hasText(note, more, 'counted again');
+      assert.equal(await (await trashOption()).getAttribute('aria-checked'), 'false');
+      // Ticked and unticked in the options: the same.
+      await (await trashOption()).click();
+      await page.keyboard.press('Escape');
+      await page.waitForFunction((n) => document.querySelector('.search-count span')?.textContent?.replace(/[^\d]/g, '') === String(n), shown + hidden);
       await (await trashOption()).click();
       await page.keyboard.press('Escape');
       assert.equal(await count(), shown);
-      await note.waitFor();
+      await hasText(note, more);
       // A search of one folder has all of its own: the option doesn't apply, nothing is left out.
       const menu = await searchOptions(page);
       await menu.getByRole('menuitemradio', { name: 'All folders' }).waitFor();
@@ -1479,7 +1488,7 @@ describe('search', () => {
       assert.equal(await (await trashOption()).getAttribute('aria-disabled'), 'true');
       await page.keyboard.press('Escape');
       await count();
-      assert.equal(await note.count(), 0, 'not for a search of one folder');
+      assert.equal(await note.count(), 0, 'not for a search of one folder, either way');
       assert.deepEqual(errors, []);
     } finally {
       await close();

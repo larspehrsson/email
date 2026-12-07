@@ -109,7 +109,7 @@ and if you tick Headers, in the headers too (to find calendar invitations by the
 calendar's header, or mail sent with a certain program):
 both in the options next to the search field. Mail that's only in Trash or Spam stays out of a
 search of every folder: the count says how many more are there, and clicking it shows them too
-(or tick Trash and Spam in the options). The results sort and filter (unread, starred, with
+(or tick Trash and Spam in the options); "Exclude Trash and Spam" then leaves them out again. The results sort and filter (unread, starred, with
 attachments) with View options, as a folder does. It understands
 `from:`, `to:`, `subject:`, `body:`, `attachment:`, `header:`, `"exact phrases"` and `-exclusions`.
 The words you searched for are marked in the message you open, and Ctrl/⌘+F finds text in
