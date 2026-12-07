@@ -729,8 +729,9 @@ export interface SettingsPreview {
   made: number;
   app: string;
   /** Each account: `new` here, else overwritten. Servers only for a new one not at Gmail or
-   *  Microsoft; `notes`, for one here: its mail downloaded again, or its sign-in asked again. */
-  accounts: { email: string; new: boolean; signIn: string; servers: string | null; notes: string[] }[];
+   *  Microsoft; `notes`, for one here: its mail downloaded again, or its sign-in asked again;
+   *  `opensThrough`, a shared mailbox's account (in the list before it). */
+  accounts: { email: string; new: boolean; signIn: string; servers: string | null; notes: string[]; opensThrough: string | null }[];
   ownGoogleClient: boolean;
 }
 

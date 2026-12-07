@@ -249,9 +249,9 @@ not spam also teaches your provider's spam filter.
   puts your accounts (without their passwords), signatures, tags, picture rules and options in a
   message to yourself. On the other computer, add the account it went to, open the message and
   choose Import these settings…: each account is new or overwritten, and the settings come as a
-  whole; untick what should stay as it is. Each new account asks for its sign-in. Keep the
-  message to set up the next one. Shared mailboxes, account pictures and AI apps aren't carried
-  yet.
+  whole; untick what should stay as it is. Each new account asks for its sign-in, and its shared
+  mailboxes come with it. Keep the message to set up the next one. Account pictures and AI apps
+  aren't carried yet.
 
   ![Importing settings from a message: each account new or to overwrite, and the settings](docs/screenshots/settings-import.png)
 - **Something not working?** Settings › Troubleshooting shows the app's log.

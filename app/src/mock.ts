@@ -2405,8 +2405,9 @@ export function createMockBackend(): Backend {
           made: Date.UTC(2026, 9, 12, 15),
           app: '0.1.0',
           accounts: [
-            { email: 'john.doe@example.com', new: !here('john.doe@example.com'), signIn: 'Google sign-in', servers: null, notes: [] },
-            { email: 'john.doe@example.net', new: !here('john.doe@example.net'), signIn: 'Microsoft sign-in', servers: null, notes: [] },
+            { email: 'john.doe@example.com', new: !here('john.doe@example.com'), signIn: 'Google sign-in', servers: null, notes: [], opensThrough: null },
+            { email: 'john.doe@example.net', new: !here('john.doe@example.net'), signIn: 'Microsoft sign-in', servers: null, notes: [], opensThrough: null },
+            { email: 'team@example.net', new: !here('team@example.net'), signIn: 'Microsoft sign-in', servers: null, notes: [], opensThrough: 'john.doe@example.net' },
           ],
           ownGoogleClient: false,
         },
@@ -2423,6 +2424,15 @@ export function createMockBackend(): Backend {
         setStatus(acc.id, 'auth', null, 0, 0, 'No saved sign-in for this account.');
         added.push(acc.id);
         emit('folders-changed', { accountId: acc.id });
+      }
+      // The shared mailbox, under the account it opens through.
+      const through = accounts.find((a) => a.email === 'john.doe@example.net');
+      if (through && !accounts.some((a) => a.email === 'team@example.net') && ticked.includes('team@example.net')) {
+        const team = createAccount('team@example.net', 'team@example.net', 'outlook', SMALL_FOLDERS);
+        team.sharedOf = through.id;
+        setStatus(team.id, 'auth', null, 0, 0, 'No saved sign-in for this account.');
+        added.push(team.id);
+        emit('folders-changed', { accountId: team.id });
       }
       const g = accounts.find((a) => a.email === 'john.doe@example.com');
       if (g && ticked.includes('john.doe@example.com')) {

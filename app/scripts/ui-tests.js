@@ -3709,12 +3709,14 @@ describe('settings mailed to yourself', () => {
       await banner.locator('button', { hasText: 'Import these settings…' }).click();
       const dialog = page.locator('.settings-import');
       await dialog.waitFor();
-      const account = (email) => dialog.locator('.si-account', { hasText: email });
+      // (By its own address: a shared mailbox's line names its account too.)
+      const account = (email) => dialog.locator('.si-account').filter({ has: page.locator('strong').getByText(email, { exact: true }) });
       assert.equal(await account('john.doe@example.net').locator('.si-tag').textContent(), 'New');
       assert.equal(await account('john.doe@example.com').locator('.si-tag').textContent(), 'Overwrite');
       const settings = dialog.locator('.si-account', { hasText: 'Signatures, tags' });
       const boxes = dialog.locator('.si-account input');
-      assert.equal(await boxes.count(), 3, 'two accounts, the settings');
+      assert.equal(await boxes.count(), 4, 'two accounts, a shared mailbox, the settings');
+      assert.match(await account('team@example.net').textContent(), /Shared mailbox, opens through john\.doe@example\.net/);
       for (const b of await boxes.all()) assert.ok(await b.isChecked(), 'all ticked to start');
       // Keep this computer's options (the window would start again with the file's).
       await settings.locator('input').uncheck();
@@ -3722,6 +3724,7 @@ describe('settings mailed to yourself', () => {
       await page.locator('.toast', { hasText: 'Sign in to the account added' }).waitFor();
       await page.locator('.sidebar .account', { hasText: 'john.doe@example.net' }).waitFor();
       await page.locator('.sidebar .account', { hasText: 'Home' }).waitFor();
+      await page.locator('.sidebar .account', { hasText: 'team@example.net' }).waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -3734,10 +3737,13 @@ describe('settings mailed to yourself', () => {
       await settingsRow(page, 'John Doe').first().click();
       await page.locator('.settings-banner button', { hasText: 'Import these settings…' }).click();
       const dialog = page.locator('.settings-import');
-      const box = (text) => dialog.locator('.si-account', { hasText: text }).locator('input');
+      const box = (text) => dialog.locator('.si-account').filter({ has: page.getByText(text, { exact: true }) }).locator('input');
       await box('john.doe@example.net').uncheck();
+      // Its shared mailbox can't come without it.
+      assert.ok(await box('team@example.net').isDisabled());
+      assert.ok(!(await box('team@example.net').isChecked()));
       await box('john.doe@example.com').uncheck();
-      await box('Signatures, tags').uncheck();
+      await dialog.locator('.si-account', { hasText: 'Signatures, tags' }).locator('input').uncheck();
       const importBtn = dialog.locator('.form-actions button', { hasText: 'Import' });
       assert.ok(await importBtn.isDisabled(), 'all unticked: nothing to import');
       await box('john.doe@example.com').check();
@@ -3745,6 +3751,7 @@ describe('settings mailed to yourself', () => {
       await page.locator('.toast', { hasText: 'Settings imported.' }).waitFor();
       await page.locator('.sidebar .account', { hasText: 'Home' }).waitFor();
       assert.equal(await page.locator('.sidebar .account', { hasText: 'john.doe@example.net' }).count(), 0, 'not added');
+      assert.equal(await page.locator('.sidebar .account', { hasText: 'team@example.net' }).count(), 0, 'nor its shared mailbox');
       assert.deepEqual(errors, []);
     } finally {
       await close();

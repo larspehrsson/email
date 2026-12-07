@@ -38,6 +38,7 @@ export const en = {
       new: 'New',
       overwrite: 'Overwrite',
       servers: 'Servers: {servers}',
+      opensThrough: 'Shared mailbox, opens through {account}',
       signIn: 'A new account asks for its sign-in in the sidebar: passwords aren\'t in the settings.',
       settings: 'Settings',
       settingsBox: 'Signatures, tags, picture rules, privacy choices and window options',

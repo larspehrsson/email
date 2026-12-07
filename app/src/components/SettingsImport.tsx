@@ -58,16 +58,22 @@ function ImportDialog(props: { messageId: number; preview: SettingsPreview; onCl
   const [settings, setSettings] = createSignal(true);
   const [busy, setBusy] = createSignal(false);
   const [err, setErr] = createSignal<string | null>(null);
-  const chosen = () => p().accounts.map((a) => a.email).filter(ticked);
+  // A shared mailbox can't be added without the account it opens through.
+  const blocked = (a: SettingsPreview['accounts'][number]) =>
+    !!a.opensThrough && p().accounts.some((x) => x.new && x.email === a.opensThrough && !ticked(x.email));
+  const chosen = () => p().accounts.filter((a) => ticked(a.email) && !blocked(a)).map((a) => a.email);
   const go = async () => {
     setErr(null);
     setBusy(true);
     try {
+      // To sign in to: the new accounts (a shared mailbox opens with its account's sign-in).
+      // (Counted now: the dialog's preview is gone once it closes.)
+      const signIns = p().accounts.filter((a) => a.new && !a.opensThrough && chosen().includes(a.email)).length;
       const done = await api.settingsImport(props.messageId, chosen(), settings());
       if (settings()) takeUiSettings(done.ui);
       await reloadAccounts(false);
       props.onClose();
-      showToast({ kind: 'ok', text: t('settingsTransfer.preview.done', { count: done.added.length }) });
+      showToast({ kind: 'ok', text: t('settingsTransfer.preview.done', { count: Math.min(signIns, done.added.length) }) });
       // The window's options are read as it starts: start it again with them.
       if (settings()) setTimeout(() => location.reload(), 1200);
     } catch (e) {
@@ -92,11 +98,14 @@ function ImportDialog(props: { messageId: number; preview: SettingsPreview; onCl
           <div class="si-accounts">
             <For each={p().accounts}>
               {(a) => (
-                <Tick on={ticked(a.email)} onChange={(on) => tick(a.email, on)}>
+                <Tick on={ticked(a.email) && !blocked(a)} disabled={blocked(a)} onChange={(on) => tick(a.email, on)}>
                   <strong>{a.email}</strong>
                   <span class={`si-tag${a.new ? ' new' : ''}`}>{a.new ? t('settingsTransfer.preview.new') : t('settingsTransfer.preview.overwrite')}</span>
                   <Show when={a.servers}>
                     <span class="si-detail">{t('settingsTransfer.preview.servers', { servers: a.servers ?? '' })}</span>
+                  </Show>
+                  <Show when={a.opensThrough}>
+                    {(through) => <span class="si-detail">{t('settingsTransfer.preview.opensThrough', { account: through() })}</span>}
                   </Show>
                   <For each={a.notes}>{(n) => <span class="si-detail">{n}</span>}</For>
                 </Tick>
@@ -134,10 +143,10 @@ function ImportDialog(props: { messageId: number; preview: SettingsPreview; onCl
 }
 
 /** A line of the preview under its box. */
-function Tick(props: { on: boolean; onChange: (on: boolean) => void; children: JSX.Element }) {
+function Tick(props: { on: boolean; disabled?: boolean; onChange: (on: boolean) => void; children: JSX.Element }) {
   return (
-    <label class="si-account">
-      <input type="checkbox" checked={props.on} onChange={(e) => props.onChange(e.currentTarget.checked)} />
+    <label class="si-account" classList={{ disabled: !!props.disabled }}>
+      <input type="checkbox" checked={props.on} disabled={props.disabled} onChange={(e) => props.onChange(e.currentTarget.checked)} />
       <span>{props.children}</span>
     </label>
   );

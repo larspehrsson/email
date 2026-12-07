@@ -7858,6 +7858,9 @@ body.dragging-message iframe {
 .si-account input {
   margin-top: 3px;
 }
+.si-account.disabled {
+  color: var(--text-2);
+}
 .si-tag {
   margin-left: 8px;
   padding: 0 6px;

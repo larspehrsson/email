@@ -66,6 +66,10 @@ pub struct AccountSettings {
     /// Only for accounts that aren't Gmail or Microsoft: theirs come from the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub servers: Option<Servers>,
+    /// A shared mailbox (Microsoft 365): the account it opens through, by address, before it in
+    /// the file. It has no sign-in or servers of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens_through: Option<String>,
     /// The name its mail is sent under.
     pub sender_name: String,
     #[serde(default)]
@@ -153,6 +157,8 @@ pub struct PreviewAccount {
     /// For one here, what overwriting it means beyond its settings: "Its mail is downloaded
     /// again from mail.example.net:993", "It signs in with Microsoft: asks for it again".
     pub notes: Vec<String>,
+    /// A shared mailbox: the account it opens through.
+    pub opens_through: Option<String>,
 }
 
 /// What an import did.
@@ -198,8 +204,12 @@ pub fn export(store: &Store, ui: Map<String, Value>, own_google_client: bool, no
     let name_of = |id: Option<i64>| id.and_then(|id| sig_name.get(&id).cloned());
     let identities = store.identities()?;
     let mut accounts = Vec::new();
-    // Shared mailboxes open with another account's sign-in: not carried yet.
-    for a in store.accounts()?.into_iter().filter(|a| a.shared_of.is_none()) {
+    // Each shared mailbox after the account it opens through, which it names.
+    let all = store.accounts()?;
+    let mut ordered: Vec<&Account> = all.iter().filter(|a| a.shared_of.is_none()).collect();
+    ordered.extend(all.iter().filter(|a| a.shared_of.is_some_and(|p| all.iter().any(|x| x.id == p))));
+    for a in ordered {
+        let opens_through = a.shared_of.and_then(|p| all.iter().find(|x| x.id == p)).map(|p| p.email.clone());
         let defaults = sigs.defaults.iter().find(|d| d.account_id == a.id);
         let servers = (a.provider == Provider::Imap).then(|| Servers {
             imap_host: a.imap_host.clone(),
@@ -217,6 +227,7 @@ pub fn export(store: &Store, ui: Map<String, Value>, own_google_client: bool, no
             provider: a.provider.as_str().into(),
             sign_in: auth_name(a.auth).into(),
             servers,
+            opens_through,
             sender_name: a.display_name.clone(),
             nickname: a.nickname.clone(),
             mark_letter: a.mark_letter.clone(),
@@ -276,6 +287,13 @@ pub fn parse(bytes: &[u8]) -> Result<SettingsFile> {
             bail!("This settings file has an account without an address (\"{}\").", a.email);
         }
         parse_auth(&a.sign_in)?;
+        if let Some(p) = &a.opens_through {
+            let before = &file.accounts[..file.accounts.iter().position(|x| std::ptr::eq(x, a)).unwrap_or(0)];
+            if !before.iter().any(|x| x.opens_through.is_none() && x.email.eq_ignore_ascii_case(p) && x.sign_in == "microsoft") {
+                bail!("The shared mailbox {} in this settings file doesn't say which Microsoft account opens it.", a.email);
+            }
+            continue;
+        }
         if Provider::parse(&a.provider) == Provider::Imap {
             match &a.servers {
                 Some(s) if !s.imap_host.trim().is_empty() && s.imap_port != 0 => {}
@@ -310,7 +328,7 @@ pub fn preview(store: &Store, file: &SettingsFile) -> Result<Preview> {
             .map(|a| {
                 let here = local_account(&accounts, &a.email);
                 let mut notes = Vec::new();
-                if let Some(l) = here {
+                if let Some(l) = here.filter(|_| a.opens_through.is_none()) {
                     if let Some(sv) = &a.servers {
                         let now = Servers { imap_host: l.imap_host.clone(), imap_port: l.imap_port, smtp_host: l.smtp_host.clone(), smtp_port: l.smtp_port };
                         if !sv.imap_host.eq_ignore_ascii_case(&l.imap_host) {
@@ -329,6 +347,7 @@ pub fn preview(store: &Store, file: &SettingsFile) -> Result<Preview> {
                     sign_in: sign_in_label(&a.provider, &a.sign_in),
                     servers: if here.is_none() { a.servers.as_ref().map(servers_shown) } else { None },
                     notes,
+                    opens_through: a.opens_through.clone(),
                 }
             })
             .collect(),
@@ -411,7 +430,7 @@ pub fn reconnecting(store: &Store, file: &SettingsFile, ticked: &[String]) -> Re
     let accounts = store.accounts()?;
     let mut out = Vec::new();
     for a in file.accounts.iter().filter(|a| ticked.iter().any(|e| e.eq_ignore_ascii_case(&a.email))) {
-        if let Some(l) = local_account(&accounts, &a.email) {
+        if let Some(l) = local_account(&accounts, &a.email).filter(|_| a.opens_through.is_none()) {
             if connection(a)?.differs(l) {
                 out.push(l.id);
             }
@@ -497,24 +516,38 @@ pub fn apply(store: &Store, file: &SettingsFile, ticked: &[String], settings: bo
         if !ticked.iter().any(|e| e.eq_ignore_ascii_case(&a.email)) {
             continue;
         }
-        let c = connection(a)?;
-        let smtp = c.smtp.as_ref().map(|(h, p)| (h.as_str(), *p));
-        let id = match local_account(&accounts, &a.email) {
-            // Overwritten: its servers and how it signs in too (`reconnecting`).
-            Some(l) => {
-                if c.differs(l) {
-                    store.set_imap_server(l.id, &c.host, c.port)?;
-                    store.set_account_auth(l.id, c.auth)?;
-                    store.set_smtp_server(l.id, smtp)?;
+        let id = if let Some(through) = &a.opens_through {
+            // A shared mailbox: added under its account (here, or added above); its connection is its account's.
+            match local_account(&accounts, &a.email) {
+                Some(l) => l.id,
+                None => {
+                    let parents = store.accounts()?;
+                    let Some(p) = local_account(&parents, through).filter(|p| p.shared_of.is_none()) else { continue };
+                    let Some(added) = store.insert_shared_account(&a.email, p.id, &p.imap_host, p.imap_port)? else { continue };
+                    applied.added.push(added);
+                    added
                 }
-                l.id
             }
-            None => {
-                let added = store.insert_account(&a.email, &a.sender_name, c.provider, &c.host, c.port)?;
-                store.set_account_auth(added.id, c.auth)?;
-                store.set_smtp_server(added.id, smtp)?;
-                applied.added.push(added.id);
-                added.id
+        } else {
+            let c = connection(a)?;
+            let smtp = c.smtp.as_ref().map(|(h, p)| (h.as_str(), *p));
+            match local_account(&accounts, &a.email) {
+                // Overwritten: its servers and how it signs in too (`reconnecting`).
+                Some(l) => {
+                    if c.differs(l) {
+                        store.set_imap_server(l.id, &c.host, c.port)?;
+                        store.set_account_auth(l.id, c.auth)?;
+                        store.set_smtp_server(l.id, smtp)?;
+                    }
+                    l.id
+                }
+                None => {
+                    let added = store.insert_account(&a.email, &a.sender_name, c.provider, &c.host, c.port)?;
+                    store.set_account_auth(added.id, c.auth)?;
+                    store.set_smtp_server(added.id, smtp)?;
+                    applied.added.push(added.id);
+                    added.id
+                }
             }
         };
         store.set_display_name(id, &a.sender_name)?;
@@ -562,8 +595,8 @@ mod tests {
         file.accounts.iter().map(|a| a.email.clone()).collect()
     }
 
-    /// John's setup: a Gmail account, a Microsoft one and one on his own server, a signature,
-    /// a send-as address, a tag, a picture rule and his theme.
+    /// John's setup: a Gmail account, a Microsoft one with a shared mailbox and one on his own
+    /// server, a signature, a send-as address, a tag, a picture rule and his theme.
     fn johns() -> (Store, std::path::PathBuf) {
         let (s, dir) = store();
         let g = s.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "imap.gmail.com", 993).unwrap();
@@ -590,6 +623,9 @@ mod tests {
         s.set_tag(None, "Waiting on", "#ff9500").unwrap();
         s.set_remote_sender("news@example.com", true).unwrap();
         s.set_domain_rules(true).unwrap();
+        // A shared mailbox, opened through the Microsoft account.
+        let team = s.insert_shared_account("team@example.net", m.id, "outlook.office365.com", 993).unwrap().unwrap();
+        s.set_account_nickname(team, Some("Team")).unwrap();
         (s, dir)
     }
 
@@ -629,11 +665,13 @@ mod tests {
             ("john.doe@example.com", true, "Google sign-in"),
             ("john@example.net", true, "Microsoft sign-in"),
             ("jd@example.org", true, "Password"),
+            ("team@example.net", true, "Microsoft sign-in"),
         ]);
         assert_eq!(p.accounts[2].servers.as_deref(), Some("mail.example.org:993, mail.example.org:587"));
+        assert_eq!(p.accounts[3].opens_through.as_deref(), Some("john@example.net"));
 
         let done = apply(&fresh, &file, &all(&file), true).unwrap();
-        assert_eq!(done.added.len(), 3);
+        assert_eq!(done.added.len(), 4);
         assert_eq!(done.ui, ui());
         let accounts = fresh.accounts().unwrap();
         let g = accounts.iter().find(|a| a.email == "john.doe@example.com").unwrap();
@@ -643,6 +681,8 @@ mod tests {
         let o = accounts.iter().find(|a| a.email == "jd@example.org").unwrap();
         assert_eq!((o.imap_host.as_str(), o.smtp_port), ("mail.example.org", Some(587)));
         assert!(fresh.keeps_attachments(o.id).unwrap());
+        let team = accounts.iter().find(|a| a.email == "team@example.net").unwrap();
+        assert_eq!((team.shared_of, team.nickname.as_deref()), (Some(m.id), Some("Team")), "under its account");
         // Set up the same: the file it makes is the one it took in.
         let again = export(&fresh, ui(), false, 1).unwrap();
         assert_eq!(again, file);
@@ -688,7 +728,7 @@ mod tests {
         // Nothing ticked: nothing changes.
         let (here, _d2) = setup();
         let p = preview(&here, &file).unwrap();
-        assert_eq!(p.accounts.iter().map(|a| a.new).collect::<Vec<_>>(), [false, true, true]);
+        assert_eq!(p.accounts.iter().map(|a| a.new).collect::<Vec<_>>(), [false, true, true, true]);
         assert!(p.accounts[0].notes.is_empty(), "the same servers and sign-in: {p:?}");
         let tags_before = here.tags().unwrap();
         let done = apply(&here, &file, &[], false).unwrap();
@@ -720,7 +760,7 @@ mod tests {
         assert_eq!(nick(&here).as_deref(), Some("Home"));
         assert_eq!(sends_as(&here), ["john.doe+lists@example.com"]);
         assert!(here.accounts().unwrap().iter().any(|a| a.email == "jane.doe@example.com"));
-        assert_eq!(here.accounts().unwrap().len(), 4);
+        assert_eq!(here.accounts().unwrap().len(), 5);
     }
 
     #[test]
@@ -773,16 +813,40 @@ mod tests {
         let (s, _d) = johns();
         let file = export(&s, Map::new(), false, 1).unwrap();
         let sum = summary(&file);
-        assert_eq!(sum.accounts, ["john.doe@example.com", "john@example.net", "jd@example.org"]);
+        assert_eq!(sum.accounts, ["john.doe@example.com", "john@example.net", "jd@example.org", "team@example.net"]);
         // (The tags: the standard ones every install has, and John's.)
         let tags = s.tags().unwrap().into_iter().filter(|t| t.defined).count();
         assert_eq!((sum.signatures, sum.tags, sum.picture_rules), (1, tags, 1));
         let (fresh, _d2) = store();
-        let ticked = ["JOHN.DOE@example.com".to_string(), "jd@example.org".to_string()];
+        // The Microsoft account unticked: its shared mailbox can't come without it.
+        let ticked = ["JOHN.DOE@example.com".to_string(), "jd@example.org".to_string(), "team@example.net".to_string()];
         let done = apply(&fresh, &file, &ticked, true).unwrap();
         assert_eq!(done.added.len(), 2);
         let here: Vec<String> = fresh.accounts().unwrap().into_iter().map(|a| a.email).collect();
-        assert!(!here.contains(&"john@example.net".to_string()), "{here:?}");
+        assert!(!here.contains(&"john@example.net".to_string()) && !here.contains(&"team@example.net".to_string()), "{here:?}");
+    }
+
+    #[test]
+    fn a_shared_mailbox_here_is_overwritten_without_reconnecting_and_one_without_its_account_is_refused() {
+        let (s, _d) = johns();
+        let file = export(&s, Map::new(), false, 1).unwrap();
+        let (here, _d2) = store();
+        let m = here.insert_account("john@example.net", "John Doe", Provider::Outlook, "outlook.office365.com", 993).unwrap();
+        here.set_account_auth(m.id, AuthKind::Microsoft).unwrap();
+        here.set_smtp_server(m.id, Some(crate::oauth::microsoft_smtp("john@example.net"))).unwrap();
+        let team = here.insert_shared_account("team@example.net", m.id, "outlook.office365.com", 993).unwrap().unwrap();
+        let p = preview(&here, &file).unwrap();
+        let t = p.accounts.iter().find(|a| a.email == "team@example.net").unwrap();
+        assert!(!t.new && t.notes.is_empty(), "{t:?}");
+        assert_eq!(reconnecting(&here, &file, &all(&file)).unwrap(), Vec::<i64>::new(), "it opens as its account does");
+        apply(&here, &file, &["team@example.net".into()], false).unwrap();
+        let after = here.accounts().unwrap().into_iter().find(|a| a.id == team).unwrap();
+        assert_eq!((after.nickname.as_deref(), after.shared_of), (Some("Team"), Some(m.id)));
+
+        let mut bad = file.clone();
+        bad.accounts.retain(|a| a.email != "john@example.net");
+        let e = parse(&serde_json::to_vec(&bad).unwrap()).unwrap_err().to_string();
+        assert!(e.contains("doesn't say which Microsoft account opens it"), "{e}");
     }
 
     #[test]
