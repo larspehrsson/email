@@ -3764,6 +3764,28 @@ describe('settings mailed to yourself', () => {
     }
   });
 
+  test("Settings' window, open while they're imported, lists the accounts added, the shared mailbox too", async () => {
+    const { page, errors, context, close } = await open({ threaded: false, query: '&settingsmail' });
+    try {
+      const win = await context.newPage();
+      win.on('pageerror', (e) => errors.push(e.message));
+      await win.goto(base + '?demo&settings');
+      const nav = (email) => win.locator('.st-nav-acct', { hasText: email });
+      await nav('john.doe@example.com').waitFor();
+      assert.equal(await nav('john.doe@example.net').count(), 0, 'not there yet');
+      await settingsRow(page, 'John Doe').first().click();
+      await page.locator('.settings-banner button', { hasText: 'Import these settings…' }).click();
+      const dialog = page.locator('.settings-import');
+      await dialog.locator('.si-account', { hasText: 'Signatures, tags' }).locator('input').uncheck();
+      await dialog.locator('.form-actions button', { hasText: 'Import' }).click();
+      await nav('john.doe@example.net').waitFor({ timeout: 4000 });
+      await nav('team@example.net').waitFor({ timeout: 4000 });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('accounts unticked in the preview are left out or as they are', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&settingsmail' });
     try {

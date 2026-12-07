@@ -42,6 +42,7 @@ import { fieldMatches, norm, parseQuery, tokenize, type Term } from './lib/query
 import { sizeRangeLabel } from './lib/listGroups';
 
 const MOCK_DRAFTS = 'mock.drafts';
+const MOCK_IMPORTED = 'mock.importedAccounts';
 function loadMockDrafts(): Record<number, SendRequest> {
   try {
     return JSON.parse(localStorage.getItem(MOCK_DRAFTS) ?? '{}') as Record<number, SendRequest>;
@@ -1094,6 +1095,33 @@ export function createMockBackend(): Backend {
   });
   setTimeout(syncDraftCopies, 0);
 
+  /** What importing the sample settings with `ticked` accounts does (the account ids added). */
+  function importSettings(ticked: string[]): number[] {
+    const added: number[] = [];
+    if (!accounts.some((a) => a.email === 'john.doe@example.net') && ticked.includes('john.doe@example.net')) {
+      const acc = createAccount('john.doe@example.net', 'John Doe', 'outlook', SMALL_FOLDERS);
+      acc.auth = 'microsoft';
+      setStatus(acc.id, 'auth', null, 0, 0, 'No saved sign-in for this account.');
+      added.push(acc.id);
+      emit('folders-changed', { accountId: acc.id });
+    }
+    // The shared mailbox, under the account it opens through.
+    const through = accounts.find((a) => a.email === 'john.doe@example.net');
+    if (through && !accounts.some((a) => a.email === 'team@example.net') && ticked.includes('team@example.net')) {
+      const team = createAccount('team@example.net', 'team@example.net', 'outlook', SMALL_FOLDERS);
+      team.sharedOf = through.id;
+      setStatus(team.id, 'auth', null, 0, 0, 'No saved sign-in for this account.');
+      added.push(team.id);
+      emit('folders-changed', { accountId: team.id });
+    }
+    const g = accounts.find((a) => a.email === 'john.doe@example.com');
+    if (g && g.nickname !== 'Home' && ticked.includes('john.doe@example.com')) {
+      g.nickname = 'Home';
+      emit('folders-changed', { accountId: g.id });
+    }
+    return added;
+  }
+
   function recount(f: Folder) {
     const list = folderMsgs.get(f.id) ?? [];
     f.total = list.length;
@@ -1799,6 +1827,9 @@ export function createMockBackend(): Backend {
         if (i >= 0) accounts.splice(i, 1);
         for (const f of [...folders.values()]) if (f.accountId === id) folders.delete(f.id);
       }
+      // Imported in another page: here too.
+      const imported = localStorage.getItem(MOCK_IMPORTED);
+      if (imported) importSettings(JSON.parse(imported) as string[]);
       return accounts.map((a) => ({ ...a }));
     },
     async add_account(a: AddAccountArgs) {
@@ -2424,28 +2455,9 @@ export function createMockBackend(): Backend {
     async settings_import({ id, accounts: ticked, settings }) {
       await sleep(300);
       if (id !== settingsSamples.mine) throw 'This message has no settings to import.';
-      const added: number[] = [];
-      if (!accounts.some((a) => a.email === 'john.doe@example.net') && ticked.includes('john.doe@example.net')) {
-        const acc = createAccount('john.doe@example.net', 'John Doe', 'outlook', SMALL_FOLDERS);
-        acc.auth = 'microsoft';
-        setStatus(acc.id, 'auth', null, 0, 0, 'No saved sign-in for this account.');
-        added.push(acc.id);
-        emit('folders-changed', { accountId: acc.id });
-      }
-      // The shared mailbox, under the account it opens through.
-      const through = accounts.find((a) => a.email === 'john.doe@example.net');
-      if (through && !accounts.some((a) => a.email === 'team@example.net') && ticked.includes('team@example.net')) {
-        const team = createAccount('team@example.net', 'team@example.net', 'outlook', SMALL_FOLDERS);
-        team.sharedOf = through.id;
-        setStatus(team.id, 'auth', null, 0, 0, 'No saved sign-in for this account.');
-        added.push(team.id);
-        emit('folders-changed', { accountId: team.id });
-      }
-      const g = accounts.find((a) => a.email === 'john.doe@example.com');
-      if (g && ticked.includes('john.doe@example.com')) {
-        g.nickname = 'Home';
-        emit('folders-changed', { accountId: g.id });
-      }
+      // In localStorage, like a removed account: another page (Settings' window) has them too.
+      localStorage.setItem(MOCK_IMPORTED, JSON.stringify(ticked));
+      const added = importSettings(ticked);
       return { added, ui: settings ? { ...SETTINGS_UI } : {} };
     },
     async http_pictures() {
