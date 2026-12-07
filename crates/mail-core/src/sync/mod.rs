@@ -612,9 +612,9 @@ macro_rules! guarded {
 /// it's dropped and reconnected. Measured as inactivity, not total time, so a big chunk on a
 /// slow link is never cut off while it's still arriving.
 const STALL_TIMEOUT: Duration = Duration::from_secs(60);
-/// A connection quiet for this long is asked first (`answers`) before queued changes go on it:
-/// one the server or the network dropped without a word would otherwise hold them for
-/// `STALL_TIMEOUT`, or for the system's TCP keepalive, minutes.
+/// A connection quiet for this long is asked first (`answers`) before queued changes, an opened
+/// message or an attachment go on it: one the server or the network dropped without a word would
+/// otherwise hold them for the stall timeout, or for the system's TCP keepalive, minutes.
 const QUIET_CHECK: Duration = Duration::from_secs(15);
 
 /// The connection answers a NOOP within 10 s. One dropped without a word can leave it
@@ -1498,6 +1498,16 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
                     if !refresh.contains(&f) {
                         refresh.push(f);
                     }
+                }
+            }
+        }
+        // The user waits on these: a connection quiet for a while is asked first, and without an
+        // answer they go on a new one at once (not after the stall timeout).
+        if !(bodies.is_empty() && parts.is_empty() && refresh.is_empty()) {
+            if let Some(c) = conn.as_mut() {
+                if c.activity.idle_for() > QUIET_CHECK && !answers(c).await {
+                    tracing::info!(quiet_s = c.activity.idle_for().as_secs(), "the connection didn't answer; a new one for what was asked");
+                    conn = None;
                 }
             }
         }

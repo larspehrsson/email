@@ -137,6 +137,11 @@ impl Drop for App {
 }
 
 async fn app(s: &Servers, user: &str) -> App {
+    app_with(s, user, true).await
+}
+
+/// `app`, downloading bodies in the background or only when a message is opened.
+async fn app_with(s: &Servers, user: &str, download_bodies: bool) -> App {
     let dir = std::env::temp_dir().join(format!("mail-server-test-{}", user.split('@').next().unwrap()));
     let _ = std::fs::remove_dir_all(&dir);
     // Small header chunks, so a modest mailbox already takes several; one body worker; the
@@ -145,7 +150,7 @@ async fn app(s: &Servers, user: &str) -> App {
         &dir,
         Secrets::memory(),
         Arc::new(mail_core::sync::chunked::ChunkedNewestFirst::new(40)),
-        SyncOptions { body_workers: 1, download_bodies: true, refresh_interval: Duration::from_secs(600) },
+        SyncOptions { body_workers: 1, download_bodies, refresh_interval: Duration::from_secs(600) },
     )
     .expect("opening the store");
     let account = core
@@ -381,6 +386,28 @@ async fn a_change_made_after_the_connection_went_quiet_goes_on_a_new_one() {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     eprintln!("flag on the server after {:?}", asked.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_opened_after_the_connection_went_quiet_comes_on_a_new_one() {
+    let Some(mut s) = servers() else { return };
+    let user = new_user("quiet-open");
+    let mut other = other_client(&s, &user).await;
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Open me", 1), None).await;
+    let relay = Relay::start(s.imap.clone()).await;
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app_with(&s, &user, false).await;
+    folders_listed(&a).await;
+    until("the message", 30, || a.messages(FolderRole::Inbox).len() == 1).await;
+    let id = a.messages(FolderRole::Inbox)[0].id;
+    tokio::time::sleep(Duration::from_secs(18)).await;
+    relay.freeze();
+    let asked = Instant::now();
+    // Opened: not downloaded yet, so it's asked for.
+    assert!(a.core.get_message(id).unwrap().is_none(), "not downloaded before it's opened");
+    // Waiting out the dead connection's stall (30 s for an opened message) would take longer.
+    until("the opened message", 25, || a.core.get_message(id).unwrap().is_some()).await;
+    eprintln!("opened after {:?}", asked.elapsed());
 }
 
 #[tokio::test(flavor = "multi_thread")]
