@@ -4,7 +4,7 @@
  *  computer's own and stay out; so do account and folder ids (they differ between installs). */
 
 import { api, errorMessage, type SettingsSaved } from '../api';
-import { fmtNum } from './format';
+import { parts, t } from '../locales';
 import { newMessageToSelf } from './compose';
 
 /** The options that travel. All JSON (`savePref`). */
@@ -56,17 +56,27 @@ export function takeUiSettings(ui: Record<string, unknown>): void {
   }
 }
 
-const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** The message's text: what it is, what it holds (a copy filed away says so), how to use it. */
 export function settingsMessageHtml(sum: SettingsSaved['summary']): string {
-  const count = (n: number, one: string) => `${fmtNum(n)} ${n === 1 ? one : `${one}s`}`;
+  const p = (s: string) => `<p>${esc(s)}</p>`;
   const accounts = sum.accounts.map((a) => `<li>${esc(a)}</li>`).join('');
+  const button = `<b>${esc(t('settingsTransfer.banner.import'))}</b>`;
   return (
-    '<p>These are my Email settings, attached: my accounts (without their passwords), signatures, tags, picture rules and options.</p>' +
-    `<p>${sum.accounts.length === 1 ? 'The account' : `The ${fmtNum(sum.accounts.length)} accounts`}:</p><ul>${accounts}</ul>` +
-    `<p>And ${count(sum.signatures, 'signature')}, ${count(sum.tags, 'tag')} and ${count(sum.pictureRules, 'picture rule')}.</p>` +
-    '<p>To use them on another computer, add the account this message is in, open it there, and choose <b>Import these settings…</b> above it.</p>'
+    p(t('settingsTransfer.message.intro')) +
+    p(t('settingsTransfer.message.accounts', { count: sum.accounts.length })) +
+    `<ul>${accounts}</ul>` +
+    p(
+      t('settingsTransfer.message.rest', {
+        signatures: t('settingsTransfer.message.signatures', { count: sum.signatures }),
+        tags: t('settingsTransfer.message.tags', { count: sum.tags }),
+        rules: t('settingsTransfer.message.rules', { count: sum.pictureRules }),
+      }),
+    ) +
+    `<p>${parts('settingsTransfer.message.howTo', { button: { html: button } })
+      .map((x) => (typeof x === 'string' ? esc(x) : x.html))
+      .join('')}</p>`
   );
 }
 
@@ -76,21 +86,17 @@ export async function sendSettingsToMyself(): Promise<string | null> {
   try {
     const accounts = await api.listAccounts();
     const from = accounts.find((a) => a.sharedOf == null);
-    if (!from) return 'Add an account first: the settings go to your own address.';
+    if (!from) return t('settingsTransfer.send.noAccount');
     const saved = await api.settingsFile(currentUiSettings());
     const files = await api.fileInfo([saved.path]);
-    await newMessageToSelf(from.id, 'Email settings', settingsMessageHtml(saved.summary), files);
+    await newMessageToSelf(from.id, t('settingsTransfer.name'), settingsMessageHtml(saved.summary), files);
     return null;
   } catch (e) {
     return errorMessage(e);
   }
 }
 
-/** "Made on Dec 7, 2026" for the preview. */
+/** "Saved Dec 7, 2026" for the bar above the message. */
 export function madeLabel(ms: number): string {
-  return ms > 0 ? `Saved ${new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}` : '';
-}
-
-export function accountsLabel(n: number): string {
-  return n === 1 ? '1 account' : `${fmtNum(n)} accounts`;
+  return ms > 0 ? t('settingsTransfer.banner.saved', { date: new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) }) : '';
 }

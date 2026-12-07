@@ -8,7 +8,7 @@ import { pictureLevel, setPictureLevel, type PictureLevel } from '../lib/senderI
 import { attachmentSearch, domainRules, httpPictures, setAttachmentSearch, setDomainRules, setHttpPictures } from '../lib/privacy';
 import { setTheme, theme, THEMES } from '../lib/theme';
 import { pinFavorites, setPinFavorites } from '../lib/favorites';
-import { sendSettingsToMyself } from '../lib/settingsFile';
+import { SendSettings } from './SettingsImport';
 import { accountLogo, logoFromFile, setAccountLogo } from '../lib/accountLogos';
 import {
   bindKey,
@@ -1227,11 +1227,6 @@ function GeneralSection() {
     }
     await refetch();
   };
-  const [sendMsg, setSendMsg] = createSignal<string | null>(null);
-  const sendSettings = async () => {
-    setSendMsg(null);
-    setSendMsg(await sendSettingsToMyself());
-  };
   // Starting at login: asked of the system each time the page opens.
   const [atLogin, { mutate: setAtLogin }] = createResource(() => api.startAtLogin().catch(() => false));
   const [loginMsg, setLoginMsg] = createSignal<string | null>(null);
@@ -1394,17 +1389,7 @@ function GeneralSection() {
       </SettingsGroup>
       <SettingsGroup title="Another computer">
         <Field label="Settings" class="st-field-top">
-          <div class="st-stack">
-            <span class="st-muted">
-              Your accounts (without their passwords), signatures, tags, picture rules and options, in a message to yourself. Open it
-              in Email on another computer to import them; keep it to use again.
-            </span>
-            <button class="btn secondary st-send-settings" onClick={() => void sendSettings()}>
-              Send settings to myself…
-            </button>
-            {/* (Room kept for the line, so nothing moves when it shows.) */}
-            <span class="st-status error st-send-settings-error">{sendMsg() ?? ''}</span>
-          </div>
+          <SendSettings />
         </Field>
       </SettingsGroup>
     </div>

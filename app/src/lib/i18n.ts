@@ -40,7 +40,7 @@ export interface Translator<C> {
   t<K extends Key<C>>(key: K, ...args: Args<At<C, K>>): string;
   /** The same in pieces, for a hole that holds markup (a name in bold): strings, and the
    *  params' other values where their holes are. */
-  parts<V, K extends Key<C>>(key: K, ...args: Args<At<C, K>, V>): (string | V)[];
+  parts<K extends Key<C>, P extends Params<At<C, K>, unknown>>(key: K, params: P): (string | Exclude<P[keyof P], string | number>)[];
 }
 
 /** `t` and `parts` for `messages`, in language `lang` (its plural rules), taking text missing

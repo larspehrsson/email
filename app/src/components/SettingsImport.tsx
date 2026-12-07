@@ -1,6 +1,7 @@
 import { createResource, createSignal, For, Show, type JSX } from 'solid-js';
 import { api, errorMessage, type SettingsPreview } from '../api';
-import { madeLabel, takeUiSettings } from '../lib/settingsFile';
+import { madeLabel, sendSettingsToMyself, takeUiSettings } from '../lib/settingsFile';
+import { t } from '../locales';
 import { reloadAccounts } from '../state';
 import { CloseIcon } from './Icons';
 import { Modal } from './Modal';
@@ -19,9 +20,9 @@ export function SettingsBanner(props: { messageId: number; class?: string }) {
   const [open, setOpen] = createSignal<SettingsPreview | null>(null);
   return (
     <div class={`remote-banner settings-banner ${props.class ?? ''}`}>
-      <span>Email settings</span>
+      <span>{t('settingsTransfer.name')}</span>
       <span class="dot-sep">·</span>
-      <Show when={!offer.loading} fallback={<span class="settings-banner-note">Checking…</span>}>
+      <Show when={!offer.loading} fallback={<span class="settings-banner-note">{t('settingsTransfer.banner.checking')}</span>}>
         <Show
           when={offer()?.preview}
           fallback={
@@ -35,7 +36,7 @@ export function SettingsBanner(props: { messageId: number; class?: string }) {
               <span>{madeLabel(p().made)}</span>
               <span class="dot-sep">·</span>
               <button class="link-btn" onClick={() => setOpen(p())}>
-                Import these settings…
+                {t('settingsTransfer.banner.import')}
               </button>
             </>
           )}
@@ -66,11 +67,7 @@ function ImportDialog(props: { messageId: number; preview: SettingsPreview; onCl
       if (settings()) takeUiSettings(done.ui);
       await reloadAccounts(false);
       props.onClose();
-      const n = done.added.length;
-      showToast({
-        kind: 'ok',
-        text: n ? `Settings imported. Sign in to the ${n === 1 ? 'account' : `${n} accounts`} added: the sidebar asks for each.` : 'Settings imported.',
-      });
+      showToast({ kind: 'ok', text: t('settingsTransfer.preview.done', { count: done.added.length }) });
       // The window's options are read as it starts: start it again with them.
       if (settings()) setTimeout(() => location.reload(), 1200);
     } catch (e) {
@@ -82,24 +79,24 @@ function ImportDialog(props: { messageId: number; preview: SettingsPreview; onCl
     if (!busy()) props.onClose();
   };
   return (
-    <Modal label="Import settings" class="acct-dialog settings-import" onClose={close} focusCard>
+    <Modal label={t('settingsTransfer.preview.label')} class="acct-dialog settings-import" onClose={close} focusCard>
       <div class="modal-head">
-        <h2>Import these settings?</h2>
-        <button class="icon-btn" onClick={close} aria-label="Close">
+        <h2>{t('settingsTransfer.preview.title')}</h2>
+        <button class="icon-btn" onClick={close} aria-label={t('common.close')}>
           <CloseIcon />
         </button>
       </div>
       <div class="acct-dialog-body">
         <Show when={p().accounts.length}>
-          <h3>Accounts</h3>
+          <h3>{t('settingsTransfer.preview.accounts')}</h3>
           <div class="si-accounts">
             <For each={p().accounts}>
               {(a) => (
                 <Tick on={ticked(a.email)} onChange={(on) => tick(a.email, on)}>
                   <strong>{a.email}</strong>
-                  <span class={`si-tag${a.new ? ' new' : ''}`}>{a.new ? 'New' : 'Overwrite'}</span>
+                  <span class={`si-tag${a.new ? ' new' : ''}`}>{a.new ? t('settingsTransfer.preview.new') : t('settingsTransfer.preview.overwrite')}</span>
                   <Show when={a.servers}>
-                    <span class="si-detail">Servers: {a.servers}</span>
+                    <span class="si-detail">{t('settingsTransfer.preview.servers', { servers: a.servers ?? '' })}</span>
                   </Show>
                   <For each={a.notes}>{(n) => <span class="si-detail">{n}</span>}</For>
                 </Tick>
@@ -107,29 +104,29 @@ function ImportDialog(props: { messageId: number; preview: SettingsPreview; onCl
             </For>
           </div>
           <Show when={p().accounts.some((a) => a.new)}>
-            <p class="si-note">A new account asks for its sign-in in the sidebar: passwords aren't in the settings.</p>
+            <p class="si-note">{t('settingsTransfer.preview.signIn')}</p>
           </Show>
         </Show>
-        <h3>Settings</h3>
+        <h3>{t('settingsTransfer.preview.settings')}</h3>
         <div class="si-accounts">
           <Tick on={settings()} onChange={setSettings}>
-            Signatures, tags, picture rules, privacy choices and window options
+            {t('settingsTransfer.preview.settingsBox')}
           </Tick>
         </div>
         <Show when={p().ownGoogleClient}>
-          <p class="si-note">Your own Google client isn't in the settings: enter it again in Settings before signing in with Google.</p>
+          <p class="si-note">{t('settingsTransfer.preview.googleClient')}</p>
         </Show>
-        <p class="si-note">Ticked replaces what's here; unticked stays as it is.</p>
+        <p class="si-note">{t('settingsTransfer.preview.ticked')}</p>
         <Show when={err()}>
           <p class="st-acct-msg error">{err()}</p>
         </Show>
       </div>
       <div class="form-actions">
         <button class="btn secondary" disabled={busy()} onClick={close}>
-          Cancel
+          {t('common.cancel')}
         </button>
         <button class="btn primary" disabled={busy() || (!chosen().length && !settings())} onClick={() => void go()}>
-          {busy() ? 'Importing…' : 'Import'}
+          {busy() ? t('settingsTransfer.preview.importing') : t('settingsTransfer.preview.import')}
         </button>
       </div>
     </Modal>
@@ -143,5 +140,24 @@ function Tick(props: { on: boolean; onChange: (on: boolean) => void; children: J
       <input type="checkbox" checked={props.on} onChange={(e) => props.onChange(e.currentTarget.checked)} />
       <span>{props.children}</span>
     </label>
+  );
+}
+
+/** Settings › General › Another computer: send the settings to yourself. */
+export function SendSettings() {
+  const [msg, setMsg] = createSignal<string | null>(null);
+  const send = async () => {
+    setMsg(null);
+    setMsg(await sendSettingsToMyself());
+  };
+  return (
+    <div class="st-stack">
+      <span class="st-muted">{t('settingsTransfer.send.about')}</span>
+      <button class="btn secondary st-send-settings" onClick={() => void send()}>
+        {t('settingsTransfer.send.button')}
+      </button>
+      {/* (Room kept for the line, so nothing moves when it shows.) */}
+      <span class="st-status error st-send-settings-error">{msg() ?? ''}</span>
+    </div>
   );
 }

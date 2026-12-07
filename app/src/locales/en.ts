@@ -5,6 +5,52 @@ import type { Catalog } from '../lib/i18n';
 export const en = {
   common: {
     close: 'Close',
+    cancel: 'Cancel',
+  },
+  settingsTransfer: {
+    /** The message's subject, and the bar above it. */
+    name: 'Email settings',
+    send: {
+      about:
+        'Your accounts (without their passwords), signatures, tags, picture rules and options, in a message to yourself. Open it in Email on another computer to import them; keep it to use again.',
+      button: 'Send settings to myself…',
+      noAccount: 'Add an account first: the settings go to your own address.',
+    },
+    /** The message's text (HTML around it is added). */
+    message: {
+      intro: 'These are my Email settings, attached: my accounts (without their passwords), signatures, tags, picture rules and options.',
+      accounts: { one: 'The account:', other: 'The {count} accounts:' },
+      rest: 'And {signatures}, {tags} and {rules}.',
+      signatures: { one: '{count} signature', other: '{count} signatures' },
+      tags: { one: '{count} tag', other: '{count} tags' },
+      rules: { one: '{count} picture rule', other: '{count} picture rules' },
+      howTo: 'To use them on another computer, add the account this message is in, open it there, and choose {button} above it.',
+    },
+    banner: {
+      checking: 'Checking…',
+      saved: 'Saved {date}',
+      import: 'Import these settings…',
+    },
+    preview: {
+      label: 'Import settings',
+      title: 'Import these settings?',
+      accounts: 'Accounts',
+      new: 'New',
+      overwrite: 'Overwrite',
+      servers: 'Servers: {servers}',
+      signIn: 'A new account asks for its sign-in in the sidebar: passwords aren\'t in the settings.',
+      settings: 'Settings',
+      settingsBox: 'Signatures, tags, picture rules, privacy choices and window options',
+      googleClient: 'Your own Google client isn\'t in the settings: enter it again in Settings before signing in with Google.',
+      ticked: 'Ticked replaces what\'s here; unticked stays as it is.',
+      import: 'Import',
+      importing: 'Importing…',
+      done: {
+        zero: 'Settings imported.',
+        one: 'Settings imported. Sign in to the account added: the sidebar asks for it.',
+        other: 'Settings imported. Sign in to the {count} accounts added: the sidebar asks for each.',
+      },
+    },
   },
   tags: {
     dotsLabel: 'Tags: {names}',
