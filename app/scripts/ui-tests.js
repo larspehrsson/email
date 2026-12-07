@@ -32,8 +32,30 @@ after(async () => {
 });
 
 /** The demo in a fresh window, as a list of messages or of conversations. */
-async function open({ threaded, query = '', init }) {
-  const context = await browser.newContext({ viewport: { width: 1400, height: 850 }, locale: 'en-US', timezoneId: 'America/New_York' });
+/** What a page is told about the computer it runs on, for `open({ platform })`: the app reads the
+ *  user agent and `navigator.platform` / `userAgentData.platform` (`lib/platform.ts`). */
+const PLATFORMS = {
+  linux: { ua: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'Linux x86_64', name: 'Linux' },
+  windows: { ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'Win32', name: 'Windows' },
+  macos: { ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'MacIntel', name: 'macOS' },
+};
+
+/** The app in a new page. `platform` ('linux', 'windows', 'macos'): run as on that system,
+ *  whatever this computer is (else as this one), for a test of one system's chrome. */
+async function open({ threaded, query = '', init, platform }) {
+  const as = platform ? PLATFORMS[platform] : null;
+  const context = await browser.newContext({
+    viewport: { width: 1400, height: 850 },
+    locale: 'en-US',
+    timezoneId: 'America/New_York',
+    ...(as ? { userAgent: as.ua } : {}),
+  });
+  if (as) {
+    await context.addInitScript(({ platform, name }) => {
+      Object.defineProperty(Navigator.prototype, 'platform', { get: () => platform });
+      Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => ({ platform: name, brands: [], mobile: false }) });
+    }, as);
+  }
   await context.clock.setFixedTime(NOW);
   if (init) await context.addInitScript(init);
   await context.addInitScript((t) => localStorage.setItem('ui.threaded', JSON.stringify(t)), threaded);
@@ -2764,8 +2786,9 @@ describe('accounts', () => {
     }
   });
 
-  test('Quit (Linux, Windows): in View options and Ctrl+Q, from a dialog too; with an export running it asks first', { skip: process.platform === 'darwin' && 'macOS quits from the app menu' }, async () => {
-    const { page, errors, close } = await open({ threaded: false });
+  test('Quit (Linux, Windows): in View options and Ctrl+Q, from a dialog too; with an export running it asks first', async () => {
+    // As on Linux on any computer: macOS quits from the app menu instead.
+    const { page, errors, close } = await open({ threaded: false, platform: 'linux' });
     try {
       const quits = () => page.evaluate(() => window.__quits ?? 0);
       await page.locator('.folder-layer .view-menu-btn').click();
