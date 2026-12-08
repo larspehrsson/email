@@ -2700,23 +2700,16 @@ impl Core {
             Some(raw) => {
                 let mut detail = mime::render(id, &raw, self.store.message_date(id)?);
                 if let Some(d) = detail.as_mut() {
-                    // Rules trust the From address only as far as the account's server checks
-                    // it (`from_believed`); a whole domain's only when the user turned those on.
                     // The user's own (Sent, Drafts): no server checked it, as it never came in,
                     // so it isn't "not verified"; but what's in it may be anyone's (a forwarded
                     // message, a quote), so no sender's or domain's rule loads its images either.
+                    // A reply's do load when the message it answers would load its own (#105).
                     if self.store.in_sent_or_drafts(id)? {
                         d.sender_own = true;
                         d.sender_domain = None;
-                        d.remote_allowed = self.store.allow_remote(id, false, false)?;
+                        d.remote_allowed = self.store.allow_remote(id, false, false)? || self.original_loads_images(id)?;
                     } else {
-                        let believed = self.from_believed(id, d.auth_server.as_deref(), d.sender_verified)?;
-                        if !believed {
-                            d.sender_domain = None;
-                        }
-                        d.sender_unverified = !believed;
-                        let domains = d.sender_domain.is_some() && self.store.domain_rules()?;
-                        d.remote_allowed = self.store.allow_remote(id, domains, believed)?;
+                        d.remote_allowed = self.incoming_images(id, d)?;
                     }
                     d.tags = self.store.message_tags(id)?;
                 }
@@ -2762,6 +2755,33 @@ impl Core {
         let addr = self.store.message_from_addr(id)?.filter(|a| !a.trim().is_empty()).ok_or_else(|| anyhow!("This message has no sender."))?;
         self.store.set_remote_sender(&addr, true)?;
         Ok(addr)
+    }
+
+    /// Whether mail that came in loads its images: its own "Load images", or a rule for its
+    /// sender, or its domain's when the user turned those on. Rules trust the From address only
+    /// as far as the account's server checks it (`from_believed`); `d` is marked to match.
+    fn incoming_images(&self, id: i64, d: &mut MessageDetail) -> Result<bool> {
+        let believed = self.from_believed(id, d.auth_server.as_deref(), d.sender_verified)?;
+        if !believed {
+            d.sender_domain = None;
+        }
+        d.sender_unverified = !believed;
+        let domains = d.sender_domain.is_some() && self.store.domain_rules()?;
+        self.store.allow_remote(id, domains, believed)
+    }
+
+    /// Whether the message `id` replies to (stored, in the same account) loads its images, by its
+    /// own trust, decided as when it's opened: a forged message that only claims a trusted sender
+    /// gives its reply nothing, and one of the user's own gives only its own "Load images".
+    fn original_loads_images(&self, id: i64) -> Result<bool> {
+        let Some(original) = self.store.replied_to(id)? else { return Ok(false) };
+        if self.store.in_sent_or_drafts(original)? {
+            return self.store.allow_remote(original, false, false);
+        }
+        // Its sender is checked from its own headers: without its body, not believed.
+        let Some(raw) = self.store.body(original)? else { return Ok(false) };
+        let Some(mut d) = mime::render(original, &raw, self.store.message_date(original)?) else { return Ok(false) };
+        self.incoming_images(original, &mut d)
     }
 
     /// Whether picture rules may believe message `id` is from its From address. Where the
@@ -3347,6 +3367,62 @@ mod remote_rule_tests {
         let inbox = d(put(FolderRole::Inbox, 3));
         assert!(!inbox.sender_own);
         assert!(inbox.sender_unverified, "anyone can claim the user's address in mail that comes in");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A reply in Sent loads its images when the message it answers would load its own (#105):
+    /// that message's own trust, its sender checked as when it's opened, never a rule for the
+    /// user's own address.
+    #[test]
+    fn a_reply_in_sent_loads_images_when_its_original_would() {
+        let dir = std::env::temp_dir().join(format!("mail-core-reply-trust-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Core::open(&dir, Secrets::memory()).unwrap();
+        let acct = core.store.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "imap.gmail.com", 993).unwrap();
+        let lf = |raw: &str, role| ListedFolder { raw_name: raw.into(), path: vec![raw.into()], role: Some(role), selectable: true };
+        core.store.sync_folder_list(acct.id, &[lf("INBOX", FolderRole::Inbox), lf("[Gmail]/Sent Mail", FolderRole::Sent)]).unwrap();
+        let folders = core.store.folders(acct.id).unwrap();
+        let folder = |role| folders.iter().find(|f| f.role == Some(role)).unwrap().id;
+        let pass = "Authentication-Results: mx.google.com; dmarc=pass header.from=example.net\r\n";
+        // A message (`uid`, from `from`), replying to `<{to}@example.com>` if given.
+        let put = |role, uid: u32, from: &str, auth: &str, to: Option<u32>| {
+            let f = folder(role);
+            let rec = HeaderRecord {
+                uid,
+                subject: "Hi".into(),
+                from_addr: from.into(),
+                message_id: Some(format!("{uid}@example.com")),
+                in_reply_to: to.map(|t| format!("{t}@example.com")),
+                date: 1_800_000_000 + uid as i64,
+                ..Default::default()
+            };
+            core.store.upsert_headers(acct.id, f, &[rec], &std::collections::HashMap::new()).unwrap();
+            let id = core.store.message_ids_for_uids(f, &[uid]).unwrap()[0];
+            let irt = to.map(|t| format!("In-Reply-To: <{t}@example.com>\r\n")).unwrap_or_default();
+            let raw = format!("{auth}Message-ID: <{uid}@example.com>\r\n{irt}From: {from}\r\nTo: jane.doe@example.net\r\nSubject: Hi\r\n\r\nHello\r\n");
+            core.store.store_body(id, raw.as_bytes(), None, false, None).unwrap();
+            id
+        };
+        let loads = |id| core.get_message(id).unwrap().unwrap().remote_allowed;
+        core.set_remote_sender("jane.doe@example.net", true).unwrap();
+        core.set_remote_sender("john.doe@example.com", true).unwrap();
+
+        // Jane's, vouched for: it loads, and so does the reply to it.
+        let vouched = put(FolderRole::Inbox, 1, "jane.doe@example.net", pass, None);
+        assert!(loads(vouched));
+        assert!(loads(put(FolderRole::Sent, 101, "john.doe@example.com", "", Some(1))), "a reply to a message that loads");
+        // One that only claims to be Jane's: neither it nor the reply.
+        let forged = put(FolderRole::Inbox, 2, "jane.doe@example.net", "", None);
+        assert!(!loads(forged));
+        assert!(!loads(put(FolderRole::Sent, 102, "john.doe@example.com", "", Some(2))), "a reply to a forged one");
+        // Nothing stored to answer, or a reply to the user's own mail: the rule for the user's
+        // address doesn't count; that message's own Load images does.
+        assert!(!loads(put(FolderRole::Sent, 103, "john.doe@example.com", "", Some(99))), "the original isn't here");
+        let own = put(FolderRole::Sent, 104, "john.doe@example.com", "", None);
+        let reply_to_own = put(FolderRole::Sent, 105, "john.doe@example.com", "", Some(104));
+        assert!(!loads(reply_to_own), "a rule for the user's own address");
+        core.store.set_allow_remote(own, true).unwrap();
+        assert!(loads(reply_to_own), "its own Load images");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

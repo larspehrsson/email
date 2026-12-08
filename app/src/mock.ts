@@ -685,6 +685,17 @@ export function createMockBackend(): Backend {
       return false;
     }
   };
+  /** The message each one replies to, as the core reads In-Reply-To: a message sent here as a
+   *  reply, and for tests `mock.repliesTo` in localStorage (a JSON object, id to id). */
+  const repliesTo = new Map<number, number>();
+  const repliedTo = (id: number): number | undefined => {
+    if (repliesTo.has(id)) return repliesTo.get(id);
+    try {
+      return (JSON.parse(localStorage.getItem('mock.repliesTo') ?? '{}') as Record<string, number>)[id];
+    } catch {
+      return undefined;
+    }
+  };
   /** Images always load from this address: it, or "@" its domain (or a parent of it). */
   const remoteFromSender = (addr: string): boolean => {
     const a = addr.toLowerCase();
@@ -1208,12 +1219,26 @@ export function createMockBackend(): Backend {
     emit('folders-changed', { accountId: acc.id });
   }
 
+  /** In the account's own Sent or Drafts. */
+  function isOwn(m: MessageSummary): boolean {
+    const role = folders.get(m.folderId)?.role;
+    return role === 'sent' || role === 'drafts';
+  }
+
+  /** Whether a message's images load without asking, as the core decides it: its own Load images,
+   *  or mail that came in from a sender with a rule; the user's own, by the message it replies to. */
+  function loadsImages(m: MessageSummary, inherit: boolean): boolean {
+    if (remoteAllowed.has(m.id)) return true;
+    if (!isOwn(m)) return !unverified(m.fromAddr) && remoteFromSender(m.fromAddr);
+    const original = inherit ? byId.get(repliedTo(m.id) ?? -1) : undefined;
+    return !!original && loadsImages(original, false);
+  }
+
   function buildDetail(m: MessageSummary, allowRemote: boolean): MessageDetail {
     const md = meta.get(m.id);
     // The user's own mail (in Sent or Drafts), as in the core: not "unverified", but no rule
-    // loads its images (a forward in it is anyone's).
-    const ownRole = folders.get(m.folderId)?.role;
-    const own = ownRole === 'sent' || ownRole === 'drafts';
+    // loads its images (a forward in it is anyone's); a reply's do when its original's would.
+    const own = isOwn(m);
     const fromUnverified = !own && unverified(m.fromAddr);
     const acc = accounts.find((a) => a.id === md?.accountId) ?? accounts[0];
     const me: Person = acc ? { name: acc.displayName, addr: acc.email } : { name: 'You', addr: 'you@example.com' };
@@ -1272,7 +1297,7 @@ export function createMockBackend(): Backend {
       text,
       attachments: (md?.attachments ?? []).map((a) => ({ ...a })),
       hasRemoteContent,
-      remoteAllowed: remoteAllowed.has(m.id) || (!own && !fromUnverified && remoteFromSender(m.fromAddr)),
+      remoteAllowed: loadsImages(m, true),
       senderDomain: own || fromUnverified ? null : senderDomainOf(m.fromAddr),
       senderUnverified: fromUnverified,
       senderOwn: own,
@@ -2930,6 +2955,7 @@ export function createMockBackend(): Backend {
           to: [...request.to, ...request.cc],
         };
         const c = copy;
+        if (request.replyingTo != null) repliesTo.set(c.id, request.replyingTo);
         meta.set(c.id, { kind: 'person', seed: c.id, accountId: acc.id, attachments: [], cc: false, threadId: c.id });
         downloaded.add(c.id);
         byId.set(c.id, c);

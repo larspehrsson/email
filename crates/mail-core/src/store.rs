@@ -4819,6 +4819,24 @@ impl Store {
     }
 
     /// Folder ids a message is in (with or without a UID).
+    /// The message `id` replies to (its In-Reply-To), when that's stored in the same account.
+    pub fn replied_to(&self, id: i64) -> Result<Option<i64>> {
+        let db = self.rdb();
+        let row: Option<(i64, Option<String>)> = db
+            .query_row("SELECT account_id, in_reply_to FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((account_id, Some(in_reply_to))) = row else { return Ok(None) };
+        // One message, as the header means; a sender that put several there: the first.
+        let Some(original) = referenced_ids(Some(&in_reply_to), None).into_iter().next() else { return Ok(None) };
+        Ok(db
+            .query_row(
+                "SELECT id FROM messages WHERE account_id=?1 AND message_id=?2 AND id<>?3 ORDER BY id LIMIT 1",
+                params![account_id, original, id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Whether message `id` is in a Sent or Drafts folder: the user's own, sent or being written.
     pub fn in_sent_or_drafts(&self, id: i64) -> Result<bool> {
         Ok(self.rdb().query_row(

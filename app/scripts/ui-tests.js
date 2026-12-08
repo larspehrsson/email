@@ -4892,6 +4892,52 @@ describe('images', () => {
     }
   });
 
+  test("a reply in Sent loads its images when the message it answers would", async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.fill('.search-field input', 'from:lumengoods');
+      await page.waitForSelector('.search-layer .row');
+      await page.waitForTimeout(400);
+      const rows = page.locator('.search-layer .row');
+      const [original, reply] = [await rows.nth(0).getAttribute('data-id'), await rows.nth(1).getAttribute('data-id')];
+      // The second one stands in for a reply to the first (its In-Reply-To), filed in Sent.
+      await page.evaluate(([o, r]) => localStorage.setItem('mock.repliesTo', JSON.stringify({ [r]: Number(o) })), [original, reply]);
+      await page.reload();
+      await page.fill('.search-field input', 'from:lumengoods');
+      await page.waitForSelector(`.search-layer .row[data-id="${reply}"]`);
+      const row = page.locator(`.search-layer .row[data-id="${reply}"]`);
+      const subject = (await row.locator('.row-subject').textContent()).trim();
+      await row.click();
+      await hasText(reader(page), subject, 'the reply-to-be is open');
+      await page.locator('[aria-label="Move to…"]').first().click();
+      await page.locator('.move-picker .mp-filter').fill('Sent');
+      await page.locator('.move-picker .mp-row', { hasText: 'Sent' }).first().click();
+      await page.locator('.toast', { hasText: 'Moved' }).waitFor();
+      await page.fill('.search-field input', '');
+      const sent = page.locator('.sidebar .account').first().locator('.folder', { hasText: /^Sent/ }).first();
+      const banner = page.locator('.reader .remote-banner');
+      // The original's images don't load yet: nor the reply's.
+      await sent.click();
+      await page.locator(`.folder-layer .row[data-id="${reply}"]`).click();
+      await banner.waitFor();
+      // Always from the original's sender: the reply's load too (a rule for its own sender, the
+      // user, wouldn't).
+      await page.fill('.search-field input', 'from:lumengoods');
+      await page.locator(`.search-layer .row[data-id="${original}"]`).click();
+      await choose(banner.locator('.sel.remote-always'), 'From news@lumengoods.com');
+      await banner.waitFor({ state: 'detached' });
+      await page.fill('.search-field input', '');
+      await sent.click();
+      await page.locator(`.folder-layer .row[data-id="${reply}"]`).click();
+      await hasText(reader(page), subject, 'the reply is open');
+      await page.locator('.reader iframe').waitFor();
+      await banner.waitFor({ state: 'detached', timeout: 3000 }).catch(() => assert.fail('the banner stays: its images are blocked'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('mail in Sent is the user\'s own: not "Sender not verified", and no rule loads its images', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
