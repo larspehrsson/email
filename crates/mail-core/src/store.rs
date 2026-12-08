@@ -57,6 +57,7 @@ fn placed_summary(r: &rusqlite::Row) -> rusqlite::Result<MessageSummary> {
         draft_id: r.get(12)?,
         size: r.get(13)?,
         to: crate::contacts::parse_list(&r.get::<_, String>(14)?),
+        elsewhere: None,
     })
 }
 
@@ -733,6 +734,28 @@ const RESULT_FOLDER: &str = "(SELECT e.folder_id FROM entries e JOIN folders f O
 /// unless asked for those too).
 const OUTSIDE_TRASH: &str = "EXISTS (SELECT 1 FROM entries e JOIN folders f ON f.id = e.folder_id
      WHERE e.message_id = m.id AND coalesce(f.role, '') NOT IN ('trash', 'junk'))";
+
+/// Folders that hold copies of mail kept elsewhere (Gmail's All Mail, Important and Starred):
+/// their lists show each message's other folder (`elsewhere`).
+const VIEW_ROLES: &str = "('all', 'important', 'flagged')";
+
+/// The folder a message (or, with `thread`, a conversation) listed in one of `VIEW_ROLES`
+/// shows on its row: the Inbox first, then labels and folders, then Sent and Drafts, then
+/// Trash and Spam; not those views themselves. `?1` is the list's folder; `of` the message id
+/// (or the conversation id) column.
+fn elsewhere_sql(of: &str, thread: bool) -> String {
+    let (join, cond) = if thread {
+        ("JOIN messages x ON x.id = o.message_id", format!("x.thread_id = {of}"))
+    } else {
+        ("", format!("o.message_id = {of}"))
+    };
+    format!(
+        "(SELECT o.folder_id FROM entries o JOIN folders g ON g.id = o.folder_id {join}
+          WHERE {cond} AND o.folder_id <> ?1 AND coalesce(g.role, '') NOT IN {VIEW_ROLES}
+          ORDER BY CASE g.role WHEN 'inbox' THEN 0 WHEN 'sent' THEN 2 WHEN 'drafts' THEN 2
+                   WHEN 'trash' THEN 3 WHEN 'junk' THEN 3 ELSE 1 END, o.date DESC LIMIT 1)"
+    )
+}
 
 /// Cross-folder identity of a message on servers without Gmail ids: the server's EMAILID
 /// (RFC 8474) when it has one, else Message-ID plus size (copies of a message are byte-for-byte
@@ -1884,6 +1907,15 @@ impl Store {
         Ok(n)
     }
 
+    /// `folder_id` is All Mail, Important or Starred (`VIEW_ROLES`): its rows say where each
+    /// message otherwise is.
+    fn is_view(db: &Connection, folder_id: i64) -> Result<bool> {
+        Ok(db
+            .query_row(&format!("SELECT coalesce(role, '') IN {VIEW_ROLES} FROM folders WHERE id=?1"), [folder_id], |r| r.get(0))
+            .optional()?
+            .unwrap_or(false))
+    }
+
     pub fn list_messages(&self, folder_id: i64, offset: u32, limit: u32) -> Result<MessagePage> {
         self.list_messages_by(folder_id, ListSort::Received, &ListFilter::default(), offset, limit)
     }
@@ -1906,10 +1938,12 @@ impl Store {
             None => "e.date DESC, e.message_id DESC".to_string(),
             Some(k) => format!("{k}, e.date DESC, e.message_id DESC"),
         };
+        let elsewhere = if Self::is_view(&db, folder_id)? { elsewhere_sql("m.id", false) } else { "NULL".into() };
         let mut stmt = db.prepare_cached(&format!(
             "SELECT m.id, m.subject, m.from_name, m.from_addr, m.date, m.snippet, m.flags,
                     m.has_attachments, m.has_body, m.keywords,
-                    (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs
+                    (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs,
+                    {elsewhere}
              FROM entries e JOIN messages m ON m.id = e.message_id
              WHERE e.folder_id=?1{f} ORDER BY {order} LIMIT ?2 OFFSET ?3"
         ))?;
@@ -1936,6 +1970,7 @@ impl Store {
                 draft_id: r.get(11)?,
                 size: r.get(12)?,
                 to: crate::contacts::parse_list(&r.get::<_, String>(13)?),
+                elsewhere: r.get(14)?,
             })
         })?;
         Ok(MessagePage { total, messages: rows.collect::<rusqlite::Result<_>>()?, hidden_trash: 0 })
@@ -1963,6 +1998,12 @@ impl Store {
             ))?;
             stmt.query_map(params![folder_id, limit, offset], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?
+        };
+        // In All Mail, Important or Starred: where each conversation otherwise is.
+        let mut elsewhere = if Self::is_view(&db, folder_id)? {
+            Some(db.prepare_cached(&format!("SELECT {}", elsewhere_sql("?2", true)))?)
+        } else {
+            None
         };
         // The account's own address, to tell our messages from others' (replied markers).
         let me: String = db
@@ -2032,6 +2073,10 @@ impl Store {
                 sending: latest.9 == Some(false),
                 send_failed: latest.9 == Some(true),
                 snoozed_until: rows.iter().filter_map(|r| crate::tags::snoozed_until(&r.8)).max(),
+                elsewhere: match elsewhere.as_mut() {
+                    Some(q) => q.query_row(params![folder_id, thread_id], |r| r.get(0)).optional()?.flatten(),
+                    None => None,
+                },
             });
         }
         Ok(ThreadPage { total, threads })
@@ -2087,6 +2132,7 @@ impl Store {
                     draft_id: r.get(16)?,
                     size: r.get(17)?,
                     to: crate::contacts::parse_list(&r.get::<_, String>(18)?),
+                    elsewhere: None,
                 },
             ))
         })?;
@@ -5774,6 +5820,63 @@ mod tests {
         // Each in its own folder; a search of one folder, that folder (and only what's in it).
         assert_eq!(store.result_folders(&ids, None).unwrap(), vec![(b, archive), (a, inbox)]);
         assert_eq!(store.result_folders(&ids, Some(inbox)).unwrap(), vec![(a, inbox)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn all_mail_important_and_starred_say_where_each_message_otherwise_is() {
+        let dir = std::env::temp_dir().join(format!("mail-core-elsewhere-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("x@gmail.com", "x", Provider::Gmail, "h", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role, selectable: true };
+        store
+            .sync_folder_list(
+                acct.id,
+                &[
+                    lf("INBOX", Some(FolderRole::Inbox)),
+                    lf("Receipts", None),
+                    lf("[Gmail]/Sent Mail", Some(FolderRole::Sent)),
+                    lf("[Gmail]/All Mail", Some(FolderRole::All)),
+                    lf("[Gmail]/Important", Some(FolderRole::Important)),
+                    lf("[Gmail]/Starred", Some(FolderRole::Flagged)),
+                ],
+            )
+            .unwrap();
+        let folders = store.folders(acct.id).unwrap();
+        let id = |n: &str| folders.iter().find(|f| f.raw_name == n).unwrap().id;
+        let (inbox, receipts, sent, all, important, starred) =
+            (id("INBOX"), id("Receipts"), id("[Gmail]/Sent Mail"), id("[Gmail]/All Mail"), id("[Gmail]/Important"), id("[Gmail]/Starred"));
+        let none = HashMap::new();
+        // 1: Inbox and a label (Inbox wins); 2: a label; 3: sent; 4: only archived.
+        store.upsert_headers(acct.id, inbox, &[rec(1, 101, &[])], &none).unwrap();
+        store.upsert_headers(acct.id, receipts, &[rec(11, 101, &[]), rec(12, 102, &[])], &none).unwrap();
+        store.upsert_headers(acct.id, sent, &[rec(21, 103, &[])], &none).unwrap();
+        store.upsert_headers(acct.id, all, &[rec(31, 101, &[]), rec(32, 102, &[]), rec(33, 103, &[]), rec(34, 104, &[])], &none).unwrap();
+        store.upsert_headers(acct.id, important, &[rec(41, 101, &[]), rec(44, 104, &[])], &none).unwrap();
+        store.upsert_headers(acct.id, starred, &[rec(52, 102, &[])], &none).unwrap();
+        let mid = |gm: u64| -> i64 { store.db().query_row("SELECT id FROM messages WHERE gm_msgid=?1", [gm as i64], |r| r.get(0)).unwrap() };
+        let shown = |folder: i64| -> Vec<(i64, Option<i64>)> {
+            let mut v: Vec<_> = store.list_messages(folder, 0, 50).unwrap().messages.into_iter().map(|m| (m.id, m.elsewhere)).collect();
+            v.sort();
+            v
+        };
+        let threads = |folder: i64| -> Vec<(i64, Option<i64>)> {
+            let page = store.list_threads(folder, ThreadScope::default(), 0, 50).unwrap();
+            let mut v: Vec<_> = page.threads.into_iter().map(|t| (t.latest_message_id, t.elsewhere)).collect();
+            v.sort();
+            v
+        };
+        let want_all = vec![(mid(101), Some(inbox)), (mid(102), Some(receipts)), (mid(103), Some(sent)), (mid(104), None)];
+        assert_eq!(shown(all), want_all);
+        assert_eq!(threads(all), want_all, "conversations too");
+        // Important and Starred: the same, never each other or All Mail.
+        assert_eq!(shown(important), vec![(mid(101), Some(inbox)), (mid(104), None)]);
+        assert_eq!(shown(starred), vec![(mid(102), Some(receipts))]);
+        // A folder of its own doesn't say.
+        assert_eq!(shown(inbox), vec![(mid(101), None)]);
+        assert_eq!(shown(receipts), vec![(mid(101), None), (mid(102), None)]);
+        assert_eq!(threads(inbox), vec![(mid(101), None)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

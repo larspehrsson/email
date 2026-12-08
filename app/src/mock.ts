@@ -991,6 +991,21 @@ export function createMockBackend(): Backend {
     });
   }
 
+  /** In All Mail, Important or Starred: the folder a message is otherwise in, as the core's
+   *  `elsewhere`. The demo's messages are each in one folder, so it's made up, steadily from
+   *  the id: the Inbox or one of the account's folders, or nothing (only archived). */
+  function elsewhereOf(folderId: number, id: number): number | null {
+    const f = folders.get(folderId);
+    if (!f || !['all', 'important', 'flagged'].includes(f.role ?? '')) return null;
+    const own = [...folders.values()].filter(
+      (g) => g.accountId === f.accountId && g.selectable !== false && !['all', 'important', 'flagged', 'drafts', 'trash', 'junk'].includes(g.role ?? ''),
+    );
+    const inbox = own.find((g) => g.role === 'inbox');
+    const n = id % 4;
+    if (n === 3 || !own.length) return null;
+    return n === 0 && inbox ? inbox.id : own[id % own.length]!.id;
+  }
+
   function threadSummary(
     tid: number,
     folderId: number,
@@ -2117,7 +2132,7 @@ export function createMockBackend(): Backend {
       const list = sortedIn(folderId, sort ?? 'received', filter);
       return {
         total: list.length,
-        messages: list.slice(offset, offset + limit).map((m) => ({ ...m })),
+        messages: list.slice(offset, offset + limit).map((m) => ({ ...m, elsewhere: elsewhereOf(folderId, m.id) })),
       };
     },
     async search_messages({ accountId, folderId, query, offset, limit, fields, filter, sort }) {
@@ -2167,7 +2182,9 @@ export function createMockBackend(): Backend {
       }
       return {
         total: order.length,
-        threads: order.slice(offset, offset + limit).map((tid) => threadSummary(tid, folderId, newest.get(tid)!, scope, includeTrash)),
+        threads: order
+          .slice(offset, offset + limit)
+          .map((tid) => ({ ...threadSummary(tid, folderId, newest.get(tid)!, scope, includeTrash), elsewhere: elsewhereOf(folderId, newest.get(tid)!.id) })),
       };
     },
     async get_thread({ threadId, folderId, scope, includeTrash }) {

@@ -279,6 +279,36 @@ describe('conversation view: the message asked for', () => {
     }
   });
 
+  for (const threaded of [false, true]) {
+    test(`All Mail, Important and Starred say which folder each ${threaded ? 'conversation' : 'message'} is otherwise in; a folder of its own doesn't`, async () => {
+      const { page, errors, close } = await open({ threaded });
+      try {
+        const tags = async (name) => {
+          // The first account's (the demo's Gmail), in the sidebar: not a tag of that name.
+          await page.locator('.sidebar .account').first().locator('.folder', { hasText: new RegExp(`^${name}`) }).first().click();
+          await page.waitForFunction((n) => document.querySelector('.folder-layer .list-title')?.textContent?.includes(n), name);
+          await page.waitForTimeout(400);
+          await page.waitForSelector('.folder-layer .row .row-inner');
+          const rows = await page.locator('.folder-layer .row .row-inner').count();
+          const shown = (await page.locator('.folder-layer .row .folder-tag').allTextContents()).map((t) => t.trim());
+          return { rows, shown };
+        };
+        for (const name of ['All Mail', 'Important', 'Starred']) {
+          const { rows, shown } = await tags(name);
+          assert.ok(shown.length > 0, `${name}: some rows say where they are`);
+          assert.ok(shown.length < rows, `${name}: one that's only archived says nothing`);
+          assert.ok(!shown.some((t) => ['All Mail', 'Important', 'Starred'].includes(t)), `${name}: never these views: ${[...new Set(shown)]}`);
+          assert.ok(shown.includes('Inbox'), `${name}: the Inbox among them: ${[...new Set(shown)]}`);
+        }
+        const inbox = await tags('Inbox');
+        assert.equal(inbox.shown.length, 0, 'the Inbox, a folder of its own: no tags');
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+  }
+
   test('clearing a search in All Mail opens the picked message in its conversation', async () => {
     const { page, errors, close } = await open({ threaded: true });
     try {

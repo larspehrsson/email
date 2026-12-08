@@ -38,6 +38,17 @@ const SCENES = [
     },
   },
   {
+    // All Mail: each conversation says which folder it's otherwise in (the Inbox, a label).
+    name: 'all-mail',
+    async run({ page, shot }) {
+      await page.locator('.sidebar .account').first().locator('.folder', { hasText: /^All Mail/ }).first().click();
+      await page.waitForSelector('.folder-layer .row .folder-tag');
+      await page.waitForTimeout(400);
+      await openRow(page, '.folder-layer .row:has(.folder-tag) >> nth=0');
+      await shot(page);
+    },
+  },
+  {
     // Writing: a compose window, with address suggestions open.
     name: 'compose',
     async run({ page, context, shot }) {

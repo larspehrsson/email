@@ -75,7 +75,11 @@ mail in the background; you can read and write while it runs.
 
 **Every account in one window.** Gmail (with its labels), Outlook and any IMAP server side by
 side. The list scrolls through tens of thousands of messages without waiting, and new mail
-arrives as it's delivered. Conversations are grouped together, even across folders.
+arrives as it's delivered. Conversations are grouped together, even across folders. In Gmail's
+All Mail, Important and Starred, each message says which folder it's in (the Inbox, a label, Sent),
+as search results do.
+
+![All Mail, each conversation with the folder it's in](docs/screenshots/all-mail.png)
 
 **Writing mail** happens in its own window: rich text (with colors, highlights, code, code blocks and headings, and
 Markdown as you type), pictures pasted into the text,

@@ -124,6 +124,8 @@ export interface MessageSummary {
   draftId: number | null;
   /** snoozed until then (a reminder still to go off), Unix seconds */
   snoozedUntil?: number | null;
+  /** Listed in All Mail, Important or Starred: the folder it's otherwise in (shown on its row) */
+  elsewhere?: number | null;
   /** bytes (the whole message, as the server counts it) */
   size?: number;
   /** its recipients (To, then Cc): shown instead of the sender for mail of ours (Sent, Drafts) */
@@ -428,6 +430,8 @@ export interface ThreadSummary {
   sendFailed: boolean;
   /** the latest snooze time among its messages, Unix seconds */
   snoozedUntil?: number | null;
+  /** Listed in All Mail, Important or Starred: the folder it's otherwise in (shown on its row) */
+  elsewhere?: number | null;
 }
 
 /** get_thread result: the selected messages plus how many the scope hid. */

@@ -216,6 +216,9 @@ pub struct MessageSummary {
     pub size: i64,
     /// Its recipients (To, then Cc): what the list shows for mail of ours (Sent, Drafts).
     pub to: Vec<Addr>,
+    /// Listed in All Mail, Important or Starred: the folder it's otherwise in (see
+    /// `Store::elsewhere_sql`), shown on its row. None elsewhere, or when it's only there.
+    pub elsewhere: Option<i64>,
 }
 
 /// What the actions need about the messages behind several picked rows.
@@ -303,6 +306,9 @@ pub struct ThreadSummary {
     pub send_failed: bool,
     /// The latest snooze time among its messages (see `MessageSummary::snoozed_until`).
     pub snoozed_until: Option<i64>,
+    /// Listed in All Mail, Important or Starred: the folder its messages are otherwise in, as
+    /// `MessageSummary::elsewhere`.
+    pub elsewhere: Option<i64>,
 }
 
 /// A conversation as shown in the reader, plus how many of its messages the scope hid.

@@ -187,6 +187,9 @@ function ToLine(props: { to: Addr[]; re?: RegExp | null }) {
 }
 
 /** The account a folder belongs to. */
+/** In All Mail, Important or Starred, a row says which folder its mail is otherwise in, as a
+ *  search's results do (`elsewhere`, from the core). */
+const elsewhereName = (id: number | null | undefined): string | undefined => (id != null ? folderById(id)?.displayName : undefined);
 const accountOf = (folderId: number | null | undefined): Account | undefined => {
   const f = folderById(folderId ?? null);
   return f ? (accounts() ?? []).find((a) => a.id === f.accountId) : undefined;
@@ -285,7 +288,7 @@ export interface SearchSpec {
   sort: ListSort;
 }
 
-function ThreadRowContent(props: { t: ThreadSummary; me: { name: string; email: string } | undefined; spam?: boolean }) {
+function ThreadRowContent(props: { t: ThreadSummary; me: { name: string; email: string } | undefined; spam?: boolean; folderTag?: string }) {
   const people = () =>
     props.t.participants
       .map((p) => (props.me && (p === props.me.name || p.toLowerCase() === props.me.email.toLowerCase()) ? 'me' : p))
@@ -316,6 +319,9 @@ function ThreadRowContent(props: { t: ThreadSummary; me: { name: string; email: 
         </span>
         <Show when={props.t.messageCount > 1}>
           <span class="thread-count">{props.t.messageCount}</span>
+        </Show>
+        <Show when={props.folderTag}>
+          <span class="folder-tag">{props.folderTag}</span>
         </Show>
         <TagDots tags={props.t.tags ?? []} />
         <span class="row-icons">
@@ -1578,7 +1584,12 @@ export function MessageList(props: {
                   <Show when={m()} fallback={<SkeletonRow />}>
                     {(it) =>
                       threaded ? (
-                        <ThreadRowContent t={it() as ThreadSummary} me={me()} spam={props.folder.role === 'junk'} />
+                        <ThreadRowContent
+                          t={it() as ThreadSummary}
+                          me={me()}
+                          spam={props.folder.role === 'junk'}
+                          folderTag={elsewhereName((it() as ThreadSummary).elsewhere)}
+                        />
                       ) : (
                         <RowContent
                           m={it() as MessageSummary}
@@ -1587,7 +1598,7 @@ export function MessageList(props: {
                           folderTag={
                             search && applied()?.folderId == null
                               ? folderById((it() as MessageSummary).folderId)?.displayName
-                              : undefined
+                              : elsewhereName((it() as MessageSummary).elsewhere)
                           }
                           account={search && applied()?.accountId == null ? accountOf((it() as MessageSummary).folderId) : undefined}
                           showSize={sortNow() === 'size'}
