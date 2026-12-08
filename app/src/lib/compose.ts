@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js';
 import { accounts, folderById, selectedFolderId } from '../state';
 import { api, errorMessage, events, type Addr, type Attachment, type FileInfo, type ReplyMode, type SendRequest } from '../api';
 import { hideToast, showToast } from '../components/Toast';
-import { broadcast, closeThisWindow, composeDraftId, isComposeWindow, onBroadcast, openComposeWindow } from './windows';
+import { broadcast, closeThisWindow, composeDraftId, isComposeWindow, isSettingsWindow, onBroadcast, openComposeWindow } from './windows';
 import { parseMailto } from './mailto';
 import { defaultSignature, loadSignatures, withSignature } from './signatures';
 import { defaultIdentity, identityById, loadIdentities } from './identities';
@@ -391,7 +391,8 @@ if (isComposeWindow) {
   });
 }
 
-if (!isComposeWindow) {
+// The main window only: Settings' window has these events too, and would show each toast again.
+if (!isComposeWindow && !isSettingsWindow) {
   // A compose window sent a message (and closed): the undo window plays out here.
   onBroadcast('compose-sent', ({ id, sendAt }) => {
     const toast = showToast({

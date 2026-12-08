@@ -2757,6 +2757,27 @@ describe('settings in every window', () => {
     }
   });
 
+  test('a message that failed to send is reported once: in the main window, not again in Settings’ window', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const win = await context.newPage();
+      const winErrors = [];
+      win.on('pageerror', (e) => winErrors.push(e.message));
+      await win.goto(base + '?demo&settings');
+      await win.locator('.settings-window .st-nav').waitFor();
+      // Every window hears of it, as the desktop app's windows do.
+      await win.evaluate(() => window.__sendFailed('535 refused'));
+      await page.evaluate(() => window.__sendFailed('535 refused'));
+      await page.locator('.toast', { hasText: "Couldn't send: 535 refused" }).waitFor({ timeout: 3000 });
+      await win.waitForTimeout(300);
+      assert.equal(await win.locator('.toast').count(), 0, 'no toast in Settings’ window');
+      assert.deepEqual(errors, []);
+      assert.deepEqual(winErrors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Settings in a window of its own closes with Ctrl/⌘+W, as a compose window does', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {

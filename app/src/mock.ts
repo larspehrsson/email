@@ -1329,7 +1329,10 @@ export function createMockBackend(): Backend {
       __askClose: (quit: boolean) => boolean;
       __mcpAsk: (c: EventMap['mcp-confirm']) => Promise<boolean>;
       __pendingActions: (list: { accountId: number; commands: number }[]) => void;
+      __sendFailed: (message: string) => void;
     };
+    // Just the event, as every window gets it.
+    w.__sendFailed = (message) => emit('send-failed', { accountId: accounts[0]?.id ?? 0, id: 0, message });
     // Changes waiting to be sent, as the core would count them (the demo sends at once).
     w.__pendingActions = (list) => {
       pendingActions = list;
