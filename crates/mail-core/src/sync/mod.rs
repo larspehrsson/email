@@ -67,7 +67,7 @@ pub struct FolderCtx<'a> {
 pub enum Progress {
     Changed(Vec<i64>),
     /// New mail arrived in `folder_id` (incremental, not backfill): download these now.
-    NewMail { folder_id: i64, uids: Vec<u32> },
+    NewMail { folder_id: i64, at: Vec<Address> },
     Headers { folder_id: i64, done: u64, total: u64 },
 }
 
@@ -228,8 +228,17 @@ impl Shared {
     }
 
     /// New mail arrived: download it now, and announce the unread messages.
-    fn new_mail(&self, folder_id: i64, uids: &[u32]) {
-        let Ok(ids) = self.store.message_ids_for_uids(folder_id, uids) else { return };
+    fn new_mail(&self, folder_id: i64, at: &[Address]) {
+        let uids: Vec<u32> = at.iter().filter_map(|a| if let Address::Uid(u) = a { Some(*u) } else { None }).collect();
+        let remote: Vec<&str> = at.iter().filter_map(|a| if let Address::Remote(id) = a { Some(id.as_str()) } else { None }).collect();
+        let found = (|| -> Result<Vec<i64>> {
+            let mut ids = self.store.message_ids_for_uids(folder_id, &uids)?;
+            if !remote.is_empty() {
+                ids.extend(self.store.message_ids_for_remote_ids(folder_id, &remote)?);
+            }
+            Ok(ids)
+        })();
+        let Ok(ids) = found else { return };
         for &id in &ids {
             let _ = self.urgent.send(Job::Body(id));
         }
@@ -810,7 +819,7 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
                 Progress::Headers { folder_id, done, total } => {
                     shared.set_status(SyncPhase::Headers, Some(folder_id), done, total, None);
                 }
-                Progress::NewMail { folder_id, uids } => shared.new_mail(folder_id, &uids),
+                Progress::NewMail { folder_id, at } => shared.new_mail(folder_id, &at),
             };
             let ctx = FolderCtx {
                 store: &shared.store,
@@ -1205,7 +1214,7 @@ async fn sync_pushed_folder(shared: &Shared, conn: &mut dyn MailSession, folder_
             shared.counts_dirty.lock().unwrap().extend(ids.iter().copied().filter(|&id| id != folder_id));
             shared.emit(CoreEvent::MessagesChanged { folder_ids: ids });
         }
-        Progress::NewMail { folder_id, uids } => shared.new_mail(folder_id, &uids),
+        Progress::NewMail { folder_id, at } => shared.new_mail(folder_id, &at),
         Progress::Headers { .. } => {}
     };
     let ctx = FolderCtx {

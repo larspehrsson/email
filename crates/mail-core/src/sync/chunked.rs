@@ -106,7 +106,7 @@ impl ChunkedNewestFirst {
                     state.top_uid = recs.iter().map(|r| r.uid).max().unwrap_or(state.top_uid);
                     let changed = store.upsert_headers_since(Some(ctx.epoch), ctx.account.id, folder.id, &recs, ctx.label_folders)?;
                     (ctx.report)(Progress::Changed(changed));
-                    (ctx.report)(Progress::NewMail { folder_id: folder.id, uids: recs.iter().map(|r| r.uid).collect() });
+                    (ctx.report)(Progress::NewMail { folder_id: folder.id, at: recs.iter().map(|r| super::service::Address::Uid(r.uid)).collect() });
                 }
             }
 
