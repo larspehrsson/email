@@ -189,9 +189,10 @@ round: the sender by name only, or every recipient with their address.
 
 **Sender pictures** beside each message (off until you choose a level in Settings › General;
 View options turns them on and off): the person's own photo when they're one of your Google
-contacts with one, else their company's logo or website icon, or initials. You choose how far
-they go: your contacts' photos only, also companies you write to, or all senders (never for
-mail in Spam).
+contacts with one, else their company's logo or website icon, or initials. A company's picture
+shows only on mail its domain vouches for, so a forged message gets initials, not the logo. You
+choose how far they go: your contacts' photos only, also companies you write to, or all senders
+(never for mail in Spam).
 
 **Several at once:** Ctrl/⌘-click or Shift-click messages in the list (or Ctrl/⌘+A for all of
 them) to delete, move, mark or tag them together, or forward them as attachments.

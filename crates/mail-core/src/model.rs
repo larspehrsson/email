@@ -219,6 +219,8 @@ pub struct MessageSummary {
     /// Listed in All Mail, Important or Starred: the folder it's otherwise in (see
     /// `Store::elsewhere_sql`), shown on its row. None elsewhere, or when it's only there.
     pub elsewhere: Option<i64>,
+    /// Its From domain is vouched for (`Store::from_vouched`): its domain's picture may show.
+    pub from_vouched: bool,
 }
 
 /// What the actions need about the messages behind several picked rows.
@@ -285,6 +287,8 @@ pub struct ThreadSummary {
     /// The address of the newest one from someone else (ours when all are ours): the
     /// conversation's picture.
     pub from_addr: String,
+    /// That message's From domain is vouched for: its domain's picture may show.
+    pub from_vouched: bool,
     /// The newest message's recipients (To, then Cc): shown when all of it is ours.
     pub to: Vec<Addr>,
     pub message_count: u32,
@@ -383,6 +387,8 @@ pub struct MessageDetail {
     /// In the account's own Sent or Drafts: the user's, so not "unverified", and no sender's or
     /// domain's rule loads its images (a forwarded message there is anyone's).
     pub sender_own: bool,
+    /// Its From domain is vouched for (`Store::from_vouched`): its domain's picture may show.
+    pub from_vouched: bool,
     pub tags: Vec<String>,
 }
 

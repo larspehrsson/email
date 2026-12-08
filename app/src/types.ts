@@ -126,6 +126,8 @@ export interface MessageSummary {
   snoozedUntil?: number | null;
   /** Listed in All Mail, Important or Starred: the folder it's otherwise in (shown on its row) */
   elsewhere?: number | null;
+  /** its From domain is vouched for (the shown sender's, in a conversation): its domain's picture may show */
+  fromVouched?: boolean;
   /** bytes (the whole message, as the server counts it) */
   size?: number;
   /** its recipients (To, then Cc): shown instead of the sender for mail of ours (Sent, Drafts) */
@@ -185,6 +187,8 @@ export interface MessageDetail {
   senderUnverified?: boolean;
   /** in the account's own Sent or Drafts: not "unverified", and no sender's or domain's rule loads its images */
   senderOwn?: boolean;
+  /** its From domain is vouched for: its domain's picture may show */
+  fromVouched?: boolean;
   tags: string[];
 }
 
@@ -434,6 +438,8 @@ export interface ThreadSummary {
   snoozedUntil?: number | null;
   /** Listed in All Mail, Important or Starred: the folder it's otherwise in (shown on its row) */
   elsewhere?: number | null;
+  /** its From domain is vouched for (the shown sender's, in a conversation): its domain's picture may show */
+  fromVouched?: boolean;
 }
 
 /** get_thread result: the selected messages plus how many the scope hid. */
@@ -853,7 +859,7 @@ export interface CommandMap {
   };
   selection_info: { args: { folderId: number; items: number[]; threaded: boolean }; ret: SelectionInfo };
   sender_folders: { args: { messageIds: number[] }; ret: { folderId: number; count: number }[] };
-  sender_icon: { args: { addr: string; scope?: 'contacts' | 'known' | 'all' }; ret: string | null };
+  sender_icon: { args: { addr: string; scope?: 'contacts' | 'known' | 'all'; vouched?: boolean }; ret: string | null };
   account_logos: { args: undefined; ret: { accountId: number; dataUrl: string }[] };
   google_status: { args: undefined; ret: GoogleStatus };
   contact_details: { args: { cardId: number }; ret: ContactDetails | null };

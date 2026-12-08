@@ -432,12 +432,13 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
     const d = detail();
     const s = selectedSummary();
     if (d && d.id === readerMessageId()) {
-      return { subject: d.subject, from: d.from, to: d.to, cc: d.cc, bcc: d.bcc ?? [], full: true, date: d.date, attachments: d.attachments };
+      return { subject: d.subject, from: d.from, vouched: !!d.fromVouched, to: d.to, cc: d.cc, bcc: d.bcc ?? [], full: true, date: d.date, attachments: d.attachments };
     }
     if (s && s.id === readerMessageId()) {
       return {
         subject: s.subject,
         from: { name: s.fromName || null, addr: s.fromAddr },
+        vouched: !!s.fromVouched,
         to: [] as Addr[],
         cc: [] as Addr[],
         bcc: [] as Addr[],
@@ -535,13 +536,13 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
                 message together, each as tall as it is (an expanded list just makes it longer). */}
             {/* Just under the band and outside the scroller, so it spans the pane, scrollbar too. */}
             <div class="who-dock">
-              <WhoStrip from={h().from} to={h().to} cc={h().cc} bcc={h().bcc} known={h().full} head={() => fromEl} scroller={() => scrollEl} />
+              <WhoStrip from={h().from} vouched={h().vouched} to={h().to} cc={h().cc} bcc={h().bcc} known={h().full} head={() => fromEl} scroller={() => scrollEl} />
             </div>
             <div class="reader-scroll" tabIndex={-1} ref={scrollEl}>
             <div class="reader-page">
             <div class="reader-head">
               <div class="reader-from" ref={fromEl}>
-                <Avatar name={h().from.name} addr={h().from.addr} size={40} />
+                <Avatar name={h().from.name} addr={h().from.addr} vouched={h().vouched} size={40} />
                 <div class="reader-from-text">
                   <div class="reader-from-line">
                     <span class="reader-from-name" onContextMenu={(e) => addressMenu(e, h().from)}>

@@ -219,6 +219,7 @@ function RowContent(props: {
         <Avatar
           name={to() ? to()![0]!.name : props.m.fromName}
           addr={to() ? to()![0]!.addr : props.m.fromAddr}
+          vouched={!!to() || !!props.m.fromVouched}
           size={36}
           class="row-avatar"
           noPicture={props.spam}
@@ -306,6 +307,7 @@ function ThreadRowContent(props: { t: ThreadSummary; me: { name: string; email: 
         <Avatar
           name={to() ? to()![0]!.name : (props.t.participants[0] ?? null)}
           addr={to() ? to()![0]!.addr : (props.t.fromAddr ?? '')}
+          vouched={!!to() || !!props.t.fromVouched}
           size={36}
           class="row-avatar"
           noPicture={props.spam}

@@ -410,6 +410,7 @@ pub fn render(id: i64, raw: &[u8], date: i64) -> Option<MessageDetail> {
         auth_server,
         sender_unverified: false,
         sender_own: false,
+        from_vouched: false,
         tags: Vec::new(),
     })
 }

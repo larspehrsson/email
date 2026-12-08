@@ -34,6 +34,8 @@ function recipients(to: Addr[], cc: Addr[], bcc: Addr[], all: boolean): string {
 
 export function WhoStrip(props: {
   from: Addr;
+  /** the message's From domain is vouched for: its picture may show (see `Avatar`) */
+  vouched?: boolean;
   to: Addr[];
   cc: Addr[];
   bcc?: Addr[];
@@ -86,7 +88,7 @@ export function WhoStrip(props: {
         props.head()?.scrollIntoView({ block: 'start', behavior: 'smooth' });
       }}
     >
-      <Avatar name={props.from.name} addr={props.from.addr} size={20} />
+      <Avatar name={props.from.name} addr={props.from.addr} vouched={props.vouched} size={20} />
       <span class="who-name" onContextMenu={(e) => addressMenu(e, props.from)}>
         {props.from.name || props.from.addr}
       </span>

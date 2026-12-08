@@ -71,7 +71,7 @@ function CollapsedCard(props: { m: MessageSummary; me: Me; folderTag?: string; o
   return (
     <button class="card-msg collapsed cm-toggle conv-nav" classList={{ unread: props.m.unread }} aria-expanded="false" onClick={() => props.onToggle()}>
       <span class="unread-dot" />
-      <Avatar name={props.m.fromName} addr={props.m.fromAddr} size={28} />
+      <Avatar name={props.m.fromName} addr={props.m.fromAddr} vouched={props.m.fromVouched} size={28} />
       <span class="cm-from">{senderLabel(props.m, props.me)}</span>
       <span class="cm-snippet">{props.m.snippet ?? ''}</span>
       <Marks m={props.m} />
@@ -108,6 +108,7 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
     <article class="card-msg expanded" classList={{ unread: props.m.unread }}>
       <WhoStrip
         from={{ name: props.m.fromName || null, addr: props.m.fromAddr }}
+        vouched={props.m.fromVouched}
         to={detail()?.to ?? []}
         cc={detail()?.cc ?? []}
         bcc={detail()?.bcc}
@@ -133,7 +134,7 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
         }}
         title="Collapse"
       >
-        <Avatar name={props.m.fromName} addr={props.m.fromAddr} size={36} />
+        <Avatar name={props.m.fromName} addr={props.m.fromAddr} vouched={props.m.fromVouched} size={36} />
         <div class="cm-head-text">
           <div class="reader-from-line">
             <span class="reader-from-name" onContextMenu={(e) => addressMenu(e, { name: props.m.fromName || null, addr: props.m.fromAddr })}>

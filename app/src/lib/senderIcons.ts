@@ -3,8 +3,9 @@ import { api } from '../api';
 import { loadPref, savePref } from './format';
 import { localSetting } from './settings';
 
-// Sender pictures (eM Client's): the sender's own photo when they're a Google contact with one,
-// else the logo or website icon of their domain, looked up and kept by the core (crate::icons).
+// Sender pictures: the sender's own photo when they're a Google contact with one, else the logo
+// or website icon of their domain, looked up and kept by the core (crate::icons), on mail its
+// domain vouches for only (a forged message gets initials, not the company's picture).
 // Asked for once per address per run; until it's known (or when there's none) the avatar shows
 // initials.
 
@@ -37,17 +38,19 @@ export function setSenderPictures(on: boolean): void {
 const byAddr = new Map<string, Accessor<string | null>>();
 
 /** The picture for an address (a data: URL), once known; null meanwhile or when there's none.
- *  Asked for again when the level changes (it's part of the key, and read here). */
-export function senderIcon(addr: string): string | null {
+ *  `vouched`: the message's From domain is vouched for, or it's no message (a contact); else
+ *  only a contact's own photo. Asked for again when the level changes (it's part of the key,
+ *  and read here). */
+export function senderIcon(addr: string, vouched: boolean): string | null {
   const level = pictureLevel();
   const a = addr.trim().toLowerCase().replace(/^<|>$/g, '');
   if (level === 'off' || !a.includes('@')) return null;
-  const key = `${level}|${a}`;
+  const key = `${level}|${vouched ? 'v' : '-'}|${a}`;
   let got = byAddr.get(key);
   if (!got) {
     const [value, set] = createSignal<string | null>(null);
     byAddr.set(key, value);
-    void api.senderIcon(a, level).then(set, () => {});
+    void api.senderIcon(a, level, vouched).then(set, () => {});
     got = value;
   }
   return got();

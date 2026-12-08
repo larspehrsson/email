@@ -31,8 +31,20 @@ fn thread_rows_from(filter: &ListFilter) -> String {
     }
 }
 
+/// The message `m` is the user's own: in one of its account's Sent or Drafts folders.
+const OWN: &str = "EXISTS (SELECT 1 FROM entries e JOIN folders f ON f.id = e.folder_id
+                           WHERE e.message_id = m.id AND f.role IN ('sent', 'drafts'))";
+
+/// Whether `account`'s server checked a message with headers `raw` (`Core::server_checks_senders`)
+/// and vouched for its From domain, `from_addr`'s (`mime::sender_vouched`). See `Store::from_vouched`.
+fn vouched_by(account: &Account, from_addr: &str, raw: &[u8]) -> bool {
+    let Some(msg) = mail_parser::MessageParser::default().parse_headers(raw) else { return false };
+    crate::Core::server_checks_senders(account, crate::mime::auth_server(&msg).as_deref()) && crate::mime::sender_vouched(&msg, from_addr)
+}
+
 /// A message as listed with its folder: id, folder, subject, from_name, from_addr, date, snippet,
-/// flags, has_attachments, has_body, keywords, (outgoing failed?), draft_id, size, to_addrs.
+/// flags, has_attachments, has_body, keywords, (outgoing failed?), draft_id, size, to_addrs,
+/// from_vouched.
 fn placed_summary(r: &rusqlite::Row) -> rusqlite::Result<MessageSummary> {
     let flags: i64 = r.get(7)?;
     let keywords: String = r.get(10)?;
@@ -58,6 +70,7 @@ fn placed_summary(r: &rusqlite::Row) -> rusqlite::Result<MessageSummary> {
         size: r.get(13)?,
         to: crate::contacts::parse_list(&r.get::<_, String>(14)?),
         elsewhere: None,
+        from_vouched: r.get(15)?,
     })
 }
 
@@ -130,7 +143,9 @@ CREATE TABLE IF NOT EXISTS messages (
     -- NULL not known yet
     attachments_stored INTEGER,
     body_indexed    INTEGER NOT NULL DEFAULT 0, -- its text is in body_fts (0: still to do, or a new body)
-    head_indexed    INTEGER NOT NULL DEFAULT 0 -- its header block is in head_fts (0: still to do, or a new body)
+    head_indexed    INTEGER NOT NULL DEFAULT 0, -- its header block is in head_fts (0: still to do, or a new body)
+    -- its From domain is vouched for (`Store::from_vouched`): 1 yes, 0 no, NULL no body yet
+    from_vouched    INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS messages_gm ON messages(account_id, gm_msgid) WHERE gm_msgid IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_nobody ON messages(account_id, has_body, date DESC);
@@ -544,6 +559,15 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
             "DROP INDEX IF EXISTS entries_waiting;
              CREATE INDEX entries_waiting ON entries(folder_id) WHERE uid IS NULL AND remote_id IS NULL;",
         )?)
+    },
+    // 21: whether a message's From domain is vouched for, so its domain's picture may show
+    // (filled in as bodies are stored, and for those stored before by `mark_vouched_senders`)
+    |db| {
+        let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='from_vouched'")?.exists([])?;
+        if !has {
+            db.execute_batch("ALTER TABLE messages ADD COLUMN from_vouched INTEGER;")?;
+        }
+        Ok(())
     },
 ];
 const SCHEMA_VERSION: i64 = BASE_VERSION + MIGRATIONS.len() as i64;
@@ -963,8 +987,9 @@ const SCOPE_FILTER: &str = "(
 /// Writers (sync) and readers (UI) use separate connections so that WAL lets the UI read
 /// while a large header batch is being written.
 /// A conversation member as `list_threads` reads it: id, subject, from name, from address,
-/// flags, has attachments, snippet, Message-ID, keywords, send state (None / Some(failed)).
-type Member = (i64, String, String, String, i64, bool, Option<String>, Option<String>, String, Option<bool>, String);
+/// flags, has attachments, snippet, Message-ID, keywords, send state (None / Some(failed)), To,
+/// From domain vouched for.
+type Member = (i64, String, String, String, i64, bool, Option<String>, Option<String>, String, Option<bool>, String, bool);
 
 /// A message to queue for sending (see `Store::enqueue_outgoing`).
 pub struct NewOutgoing {
@@ -2029,7 +2054,7 @@ impl Store {
             "SELECT m.id, m.subject, m.from_name, m.from_addr, m.date, m.snippet, m.flags,
                     m.has_attachments, m.has_body, m.keywords,
                     (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs,
-                    {elsewhere}
+                    {elsewhere}, m.from_vouched IS 1
              FROM entries e JOIN messages m ON m.id = e.message_id
              WHERE e.folder_id=?1{f} ORDER BY {order} LIMIT ?2 OFFSET ?3"
         ))?;
@@ -2057,6 +2082,7 @@ impl Store {
                 size: r.get(12)?,
                 to: crate::contacts::parse_list(&r.get::<_, String>(13)?),
                 elsewhere: r.get(14)?,
+                from_vouched: r.get(15)?,
             })
         })?;
         Ok(MessagePage { total, messages: rows.collect::<rusqlite::Result<_>>()?, hidden_trash: 0 })
@@ -2102,14 +2128,15 @@ impl Store {
             .unwrap_or_default();
         let mut members = db.prepare_cached(&format!(
             "SELECT m.id, m.subject, m.from_name, m.from_addr, m.flags, m.has_attachments, m.snippet, m.message_id,
-                    m.keywords, (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.to_addrs
+                    m.keywords, (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.to_addrs,
+                    m.from_vouched IS 1
              FROM messages m WHERE m.thread_id=?1 AND {SCOPE_FILTER} ORDER BY m.date, m.id"
         ))?;
         let mut threads = Vec::with_capacity(page.len());
         for (thread_id, date) in page {
             let rows: Vec<Member> = members
                 .query_map(params![thread_id, folder_id, scope.all_folders, scope.include_trash], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?))
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?))
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             let Some(first) = rows.first() else { continue };
@@ -2135,6 +2162,7 @@ impl Store {
                 subject: first.1.clone(),
                 participants,
                 from_addr: incoming.map(|i| rows[i].3.clone()).unwrap_or_else(|| latest.3.clone()),
+                from_vouched: incoming.map_or(latest.11, |i| rows[i].11),
                 to: crate::contacts::parse_list(&latest.10),
                 message_count: count as u32,
                 unread: rows.iter().any(|r| r.4 & flags::SEEN == 0),
@@ -2188,7 +2216,8 @@ impl Store {
                     EXISTS (SELECT 1 FROM entries e JOIN folders f ON f.id = e.folder_id
                             WHERE e.message_id = m.id AND f.role IN ('trash', 'junk')),
                     m.keywords,
-                    (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs
+                    (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs,
+                    m.from_vouched IS 1
              FROM messages m WHERE m.thread_id = ?1
              ORDER BY m.date, m.has_body DESC, m.id",
         )?;
@@ -2219,6 +2248,7 @@ impl Store {
                     size: r.get(17)?,
                     to: crate::contacts::parse_list(&r.get::<_, String>(18)?),
                     elsewhere: None,
+                    from_vouched: r.get(19)?,
                 },
             ))
         })?;
@@ -2528,7 +2558,8 @@ impl Store {
             "SELECT m.id, coalesce(?2, {RESULT_FOLDER}, 0),
                     m.subject, m.from_name, m.from_addr, m.date, m.snippet, m.flags,
                     m.has_attachments, m.has_body, m.keywords,
-                    (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs
+                    (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs,
+                    m.from_vouched IS 1
              FROM {from} WHERE {scope} ORDER BY {order} LIMIT ?3 OFFSET ?4"
         ))?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args.iter().map(|b| b.as_ref())), placed_summary)?;
@@ -2592,7 +2623,8 @@ impl Store {
                                  WHEN 'trash' THEN 4 WHEN 'junk' THEN 4 ELSE 1 END LIMIT 1), 0),
                     m.subject, m.from_name, m.from_addr, m.date, m.snippet, m.flags,
                     m.has_attachments, m.has_body, m.keywords,
-                    (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs
+                    (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs,
+                    m.from_vouched IS 1
              FROM messages m WHERE {scope} ORDER BY m.date DESC, m.id DESC LIMIT ?3 OFFSET ?4"
         ))?;
         let messages = stmt
@@ -3590,10 +3622,12 @@ impl Store {
         // Whether Remove would have something to take (true attachments, not text parts or
         // inline pictures): parsed only for whole bodies the parser says have attachments.
         let stored = omitted.is_none() && has_attachments && crate::partial::has_omittable(raw);
+        let vouched = self.from_vouched(id, raw)?;
         self.db().execute(
-            "UPDATE messages SET has_body=1, snippet=?2, has_attachments=?3, omitted=?4, attachments_stored=?5, body_indexed=0, head_indexed=0
+            "UPDATE messages SET has_body=1, snippet=?2, has_attachments=?3, omitted=?4, attachments_stored=?5, body_indexed=0, head_indexed=0,
+                                 from_vouched=?6
              WHERE id=?1",
-            params![id, snippet, has_attachments, omitted, stored],
+            params![id, snippet, has_attachments, omitted, stored, vouched],
         )?;
         Ok(())
     }
@@ -4837,6 +4871,68 @@ impl Store {
             .optional()?)
     }
 
+    /// Whether message `id`'s From domain is vouched for, from its stored headers `raw`: the
+    /// account's server checks senders (`Core::server_checks_senders`) and its topmost
+    /// Authentication-Results passes for that domain (`mime::sender_vouched`); or it's the
+    /// user's own, in Sent or Drafts. Only then is the domain's picture shown (#103): a forged
+    /// message doesn't get the company's logo.
+    fn from_vouched(&self, id: i64, raw: &[u8]) -> Result<bool> {
+        let row: Option<(i64, String, bool)> = self
+            .rdb()
+            .query_row(&format!("SELECT account_id, from_addr, {OWN} FROM messages m WHERE id=?1"), [id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
+        let Some((account_id, from_addr, own)) = row else { return Ok(false) };
+        let account = self.accounts()?.into_iter().find(|a| a.id == account_id);
+        Ok(own || account.is_some_and(|a| vouched_by(&a, &from_addr, raw)))
+    }
+
+    /// Whether message `id`'s From domain is vouched for, as recorded (false: not, or not known).
+    pub fn is_from_vouched(&self, id: i64) -> Result<bool> {
+        Ok(self.rdb().query_row("SELECT from_vouched IS 1 FROM messages WHERE id=?1", [id], |r| r.get(0)).optional()?.unwrap_or(false))
+    }
+
+    /// Fill in `from_vouched` for up to `batch` bodies stored before it was recorded, from the
+    /// message after `after` on: the last one done, None once there are none left. Run in the
+    /// background after an upgrade (`Core::mark_vouched_senders`), so it reads only the start of
+    /// each body (the headers are there), and writes a batch at a time.
+    pub fn mark_vouched_senders(&self, after: i64, batch: u32) -> Result<Option<i64>> {
+        let rows: Vec<(i64, i64, String, bool)> = self
+            .rdb()
+            .prepare(&format!(
+                "SELECT id, account_id, from_addr, {OWN} FROM messages m
+                 WHERE id > ?1 AND has_body=1 AND from_vouched IS NULL ORDER BY id LIMIT ?2"
+            ))?
+            .query_map(params![after, batch], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let Some(last) = rows.last().map(|r| r.0) else { return Ok(None) };
+        let accounts = self.accounts()?;
+        let mut found = Vec::with_capacity(rows.len());
+        {
+            let bodies = self.bodies_read.lock().unwrap_or_else(|e| e.into_inner());
+            let mut head = bodies.prepare_cached("SELECT substr(raw, 1, 65536) FROM bodies WHERE message_id=?1")?;
+            for (id, account_id, from_addr, own) in rows {
+                let vouched = own || {
+                    let raw: Option<Vec<u8>> = head.query_row([id], |r| r.get(0)).optional()?;
+                    let account = accounts.iter().find(|a| a.id == account_id);
+                    matches!((raw, account), (Some(raw), Some(a)) if vouched_by(a, &from_addr, &raw))
+                };
+                found.push((id, vouched));
+            }
+        }
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        {
+            let mut set = tx.prepare_cached("UPDATE messages SET from_vouched=?2 WHERE id=?1 AND from_vouched IS NULL")?;
+            for (id, vouched) in found {
+                set.execute(params![id, vouched])?;
+            }
+        }
+        tx.commit()?;
+        Ok(Some(last))
+    }
+
     /// Whether message `id` is in a Sent or Drafts folder: the user's own, sent or being written.
     pub fn in_sent_or_drafts(&self, id: i64) -> Result<bool> {
         Ok(self.rdb().query_row(
@@ -5393,6 +5489,62 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A domain's picture is for mail its domain vouches for (#103): the account's server checked
+    /// the message and its topmost Authentication-Results passes for the From domain, or it's
+    /// the user's own. Recorded as the body is stored, and for bodies stored before, after.
+    #[test]
+    fn a_message_is_vouched_for_by_its_domain_only_where_a_server_checked() {
+        let dir = std::env::temp_dir().join(format!("mail-core-vouched-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let lf = |raw: &str, role| ListedFolder { raw_name: raw.into(), path: vec![raw.into()], role: Some(role), selectable: true };
+        // Gmail checks every message; John's own server here writes no checks.
+        let gmail = store.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "imap.gmail.com", 993).unwrap();
+        let own = store.insert_account("jd@example.org", "J. Doe", Provider::Imap, "mail.example.org", 993).unwrap();
+        for a in [gmail.id, own.id] {
+            store.sync_folder_list(a, &[lf("INBOX", FolderRole::Inbox), lf("Sent", FolderRole::Sent)]).unwrap();
+        }
+        let folder = |a: i64, role| store.folders(a).unwrap().into_iter().find(|f| f.role == Some(role)).unwrap().id;
+        let put = |a: i64, role, uid: u32, from: &str, auth: &str| {
+            let f = folder(a, role);
+            let rec = HeaderRecord { uid, subject: "Hi".into(), from_addr: from.into(), date: 1_800_000_000 + uid as i64, ..Default::default() };
+            store.upsert_headers(a, f, &[rec], &HashMap::new()).unwrap();
+            let id = store.message_ids_for_uids(f, &[uid]).unwrap()[0];
+            let raw = format!("{auth}From: {from}\r\nTo: john.doe@example.com\r\nSubject: Hi\r\n\r\nHello\r\n");
+            store.store_body(id, raw.as_bytes(), None, false, None).unwrap();
+            id
+        };
+        let pass = "Authentication-Results: mx.google.com; dmarc=pass header.from=shop.example.net\r\n";
+        let fail = "Authentication-Results: mx.google.com; dmarc=fail header.from=shop.example.net\r\n";
+        let vouched = put(gmail.id, FolderRole::Inbox, 1, "billing@shop.example.net", pass);
+        let forged = put(gmail.id, FolderRole::Inbox, 2, "billing@shop.example.net", fail);
+        let unchecked = put(gmail.id, FolderRole::Inbox, 3, "billing@shop.example.net", "");
+        let sent = put(gmail.id, FolderRole::Sent, 4, "john.doe@example.com", "");
+        // A server that writes none: a header in the message proves nothing, as the sender could
+        // have written it; one carrying the name of the account's own server is its check.
+        let written_by_sender = put(own.id, FolderRole::Inbox, 1, "billing@shop.example.net", pass);
+        let own_server = put(own.id, FolderRole::Inbox, 2, "billing@shop.example.net", "Authentication-Results: mx.example.org; dkim=pass header.d=shop.example.net\r\n");
+        let got = |id| store.is_from_vouched(id).unwrap();
+        assert!(got(vouched), "DMARC passed, checked by Gmail");
+        assert!(!got(forged) && !got(unchecked), "failed, or no check");
+        assert!(got(sent), "the user's own");
+        assert!(!got(written_by_sender), "not the account's server's check");
+        assert!(got(own_server), "the account's own server's check");
+        // The rows carry it.
+        let page = store.list_messages(folder(gmail.id, FolderRole::Inbox), 0, 10).unwrap();
+        let row = |id| page.messages.iter().find(|m| m.id == id).unwrap().from_vouched;
+        assert!(row(vouched) && !row(forged));
+        // Bodies stored before it was recorded: filled in, a batch at a time.
+        store.db().execute("UPDATE messages SET from_vouched=NULL", []).unwrap();
+        assert!(!got(vouched), "not known: not vouched");
+        let first = store.mark_vouched_senders(0, 4).unwrap().expect("a batch");
+        let last = store.mark_vouched_senders(first, 4).unwrap().expect("the rest");
+        assert_eq!(store.mark_vouched_senders(last, 4).unwrap(), None);
+        assert_eq!(store.mark_vouched_senders(0, 4).unwrap(), None, "none left");
+        assert!(got(vouched) && !got(forged) && got(sent) && got(own_server) && !got(written_by_sender));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_shared_mailbox_knows_the_account_it_opens_through() {
@@ -6997,6 +7149,7 @@ mod tests {
                  ALTER TABLE messages DROP COLUMN attachments_stored;
                  DROP INDEX messages_unindexed; ALTER TABLE messages DROP COLUMN body_indexed;
                  DROP INDEX messages_head_unindexed; ALTER TABLE messages DROP COLUMN head_indexed;
+                 ALTER TABLE messages DROP COLUMN from_vouched;
                  DROP INDEX entries_remote; DROP INDEX entries_waiting; ALTER TABLE entries DROP COLUMN remote_id;
                  CREATE INDEX entries_waiting ON entries(folder_id) WHERE uid IS NULL;
                  DROP TABLE identities;
@@ -7170,14 +7323,16 @@ mod tests {
         db.execute_batch(&format!(
             "ALTER TABLE accounts DROP COLUMN nickname;
              DROP INDEX messages_head_unindexed; ALTER TABLE messages DROP COLUMN head_indexed;
+             ALTER TABLE messages DROP COLUMN from_vouched;
              DROP INDEX entries_remote; DROP INDEX entries_waiting; ALTER TABLE entries DROP COLUMN remote_id;
                  CREATE INDEX entries_waiting ON entries(folder_id) WHERE uid IS NULL;
              CREATE TABLE account_names (account_id INTEGER PRIMARY KEY, name TEXT NOT NULL);
              INSERT INTO account_names VALUES ({id}, 'Home mail');
              PRAGMA user_version={};",
             // before the nickname step, which is followed by the ones for shared mailboxes, for
-            // search in headers, for remote ids and for the waiting copies' index
-            SCHEMA_VERSION - 5
+            // search in headers, for remote ids, for the waiting copies' index and for vouched
+            // senders
+            SCHEMA_VERSION - 6
         ))
         .unwrap();
         drop(db);

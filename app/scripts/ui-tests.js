@@ -5501,6 +5501,35 @@ describe('sender pictures', () => {
       await close();
     }
   });
+
+  test("a company's logo only on mail its domain vouches for: a forged one gets initials", async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => localStorage.setItem('ui.senderPictures', 'true'));
+      await page.reload();
+      const row = () => page.locator('.search-layer .row', { hasText: 'Lumen' }).first();
+      const find = async () => {
+        await page.fill('.search-field input', 'from:lumengoods');
+        await row().waitFor();
+      };
+      await find();
+      await row().locator('.row-avatar img').waitFor();
+      await row().click();
+      await page.locator('.reader .reader-from .avatar img').waitFor();
+      // The server couldn't vouch for that sender: initials in the list and the reader.
+      await page.evaluate(() => localStorage.setItem('mock.unverifiedSenders', JSON.stringify(['news@lumengoods.com'])));
+      await page.reload();
+      await find();
+      await row().click();
+      await page.locator('.reader .remote-banner .remote-unverified').waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(await row().locator('.row-avatar img').count(), 0, 'initials on the row');
+      assert.equal(await page.locator('.reader .reader-from .avatar img').count(), 0, 'initials in the reader');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe('notifications', () => {

@@ -258,7 +258,7 @@ export function ContactsView() {
                 onClick={() => void pick(c)}
               >
                 <Show when={senderPictures()}>
-                  <Avatar name={c.name || c.company || null} addr={c.emails[0] ?? ''} size={32} class="ct-avatar" lazy />
+                  <Avatar name={c.name || c.company || null} addr={c.emails[0] ?? ''} vouched size={32} class="ct-avatar" lazy />
                 </Show>
                 <span class="ct-row-text">
                   <span class="ct-name">

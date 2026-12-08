@@ -521,11 +521,13 @@ impl Core {
         if !store.accounts()?.is_empty() {
             secrets.note_existing();
         }
+        let store = Arc::new(store);
+        Self::mark_vouched_senders(store.clone(), events.clone());
         Ok(Core {
             google_locks: Mutex::new(HashMap::new()),
             icon_lookups: Mutex::new(HashMap::new()),
             icon_slots: tokio::sync::Semaphore::new(4),
-            store: Arc::new(store),
+            store,
             events,
             secrets: Arc::new(secrets),
             strategy,
@@ -1557,11 +1559,17 @@ impl Core {
     /// The picture for a sender's address (a data: URL): their own when they're a Google
     /// contact with a photo, else their domain's, from what's kept or looked up now (see
     /// `icons`). None: no picture (a shared mail service, or the domain has none).
-    pub async fn sender_icon(&self, addr: &str, scope: icons::PictureScope) -> Result<Option<String>> {
+    /// `vouched`: the message is vouched for by its domain (`MessageSummary.from_vouched`), or
+    /// it's not a message (a contact): a domain's logo or icon only then, so a forged message
+    /// doesn't wear the company's picture (#103).
+    pub async fn sender_icon(&self, addr: &str, scope: icons::PictureScope, vouched: bool) -> Result<Option<String>> {
         match self.contact_photo(addr).await {
             Ok(Some(photo)) => return Ok(Some(photo)),
             Ok(None) => {}
             Err(e) => tracing::warn!("contact photo for a sender: {e:#}"),
+        }
+        if !vouched {
+            return Ok(None);
         }
         let Some(domain) = icons::icon_domain(addr) else { return Ok(None) };
         match scope {
@@ -2492,6 +2500,33 @@ impl Core {
         });
     }
 
+    /// Bodies stored before `from_vouched` was recorded get it (`Store::mark_vouched_senders`),
+    /// in the background a batch at a time; the lists are told once it's done, so domain
+    /// pictures show where they may.
+    fn mark_vouched_senders(store: Arc<Store>, events: broadcast::Sender<CoreEvent>) {
+        std::thread::spawn(move || {
+            let t = std::time::Instant::now();
+            let (mut after, mut batches) = (0, 0);
+            loop {
+                match store.mark_vouched_senders(after, 500) {
+                    Ok(Some(last)) => (after, batches) = (last, batches + 1),
+                    Ok(None) => break,
+                    Err(e) => {
+                        tracing::warn!("checking stored mail's senders: {e:#}");
+                        return;
+                    }
+                }
+            }
+            if batches == 0 {
+                return;
+            }
+            tracing::info!(batches, ms = t.elapsed().as_millis() as u64, "stored mail's senders checked");
+            let accounts = store.accounts().unwrap_or_default();
+            let folder_ids = accounts.iter().flat_map(|a| store.folders(a.id).unwrap_or_default()).map(|f| f.id).collect();
+            let _ = events.send(CoreEvent::MessagesChanged { folder_ids });
+        });
+    }
+
     /// Mail just sent: its recipients go to the top of the suggestions now.
     fn note_sent_to(&self, recipients: &[Addr]) {
         let now = chrono::Utc::now().timestamp();
@@ -2712,6 +2747,7 @@ impl Core {
                         d.remote_allowed = self.incoming_images(id, d)?;
                     }
                     d.tags = self.store.message_tags(id)?;
+                    d.from_vouched = self.store.is_from_vouched(id)?;
                 }
                 // Attachments not downloaded yet are still listed, numbered after the stored ones.
                 if let (Some(d), Some(json)) = (detail.as_mut(), self.store.omitted(id)?) {
@@ -2799,7 +2835,7 @@ impl Core {
     }
 
     /// Whether `account`'s server checks who mail is from (`from_believed`).
-    fn server_checks_senders(account: &Account, auth_server: Option<&str>) -> bool {
+    pub(crate) fn server_checks_senders(account: &Account, auth_server: Option<&str>) -> bool {
         let own = |host: &str| icons::registrable_domain(&format!("x@{host}"));
         matches!(account.provider, Provider::Gmail | Provider::Outlook)
             || auth_server.is_some_and(|s| {
@@ -3312,14 +3348,21 @@ mod picture_tests {
         assert!(!core.known_domain("spam.example").unwrap());
         // Nothing is looked up for a stranger: no picture, and no network (the domain doesn't
         // exist, so a lookup would only fail; the cache shows none was tried).
-        assert_eq!(core.sender_icon("deals@news.example.net", icons::PictureScope::Known).await.unwrap(), None);
+        assert_eq!(core.sender_icon("deals@news.example.net", icons::PictureScope::Known, true).await.unwrap(), None);
         assert!(core.store.sender_icon("example.net").unwrap().is_none(), "not even tried");
         // Contacts' photos only: not even a domain the user writes to is looked up.
-        assert_eq!(core.sender_icon("jane@corp.example.org", icons::PictureScope::Contacts).await.unwrap(), None);
+        assert_eq!(core.sender_icon("jane@corp.example.org", icons::PictureScope::Contacts, true).await.unwrap(), None);
         assert!(core.store.sender_icon("example.org").unwrap().is_none(), "not tried");
         // Someone in the address book: their domain is known.
         core.store.save_card(addressbook::Card { name: "Sam".into(), emails: vec!["sam@shop.example.com".into()], ..Default::default() }).unwrap();
         assert!(core.known_domain("example.com").unwrap());
+        // A domain's picture only on mail its domain vouches for (or for no message, a
+        // contact): a forged message doesn't get the company's logo (#103).
+        let logo = icons::Icon { mime: "image/png".into(), data: vec![1, 2, 3] };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        core.store.save_sender_icon("example.org", Some(&logo), now).unwrap();
+        assert_eq!(core.sender_icon("jane@corp.example.org", icons::PictureScope::Known, true).await.unwrap(), Some(logo.data_url()));
+        assert_eq!(core.sender_icon("jane@corp.example.org", icons::PictureScope::Known, false).await.unwrap(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

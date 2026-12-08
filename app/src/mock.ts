@@ -1038,6 +1038,7 @@ export function createMockBackend(): Backend {
       subject: first?.subject ?? newestInFolder.subject,
       participants,
       fromAddr: all[all.length - 1]?.fromAddr ?? newestInFolder.fromAddr,
+      fromVouched: vouchedFor(all[all.length - 1] ?? newestInFolder),
       to: (all[all.length - 1] ?? newestInFolder).to ?? [],
       messageCount: all.length,
       tags: [...new Set(all.flatMap((m) => m.tags))],
@@ -1219,6 +1220,12 @@ export function createMockBackend(): Backend {
     emit('folders-changed', { accountId: acc.id });
   }
 
+  /** Its From domain is vouched for, as the core's `from_vouched`: the user's own (Sent,
+   *  Drafts), or a sender the (pretend) server vouched for (not in `mock.unverifiedSenders`). */
+  function vouchedFor(m: MessageSummary): boolean {
+    return isOwn(m) || !unverified(m.fromAddr);
+  }
+
   /** In the account's own Sent or Drafts. */
   function isOwn(m: MessageSummary): boolean {
     const role = folders.get(m.folderId)?.role;
@@ -1301,6 +1308,7 @@ export function createMockBackend(): Backend {
       senderDomain: own || fromUnverified ? null : senderDomainOf(m.fromAddr),
       senderUnverified: fromUnverified,
       senderOwn: own,
+      fromVouched: vouchedFor(m),
     };
   }
 
@@ -1986,7 +1994,7 @@ export function createMockBackend(): Backend {
       }
       return order.slice(offset, offset + limit);
     },
-    async sender_icon({ addr, scope }) {
+    async sender_icon({ addr, scope, vouched }) {
       await sleep(20);
       // A Google contact's own photo comes first.
       const a = addr.trim().toLowerCase();
@@ -1995,8 +2003,8 @@ export function createMockBackend(): Backend {
         if (photo) return photo;
       }
       // Contacts' photos only: no logos. (The demo has no "written to" bookkeeping: its
-      // companies count as known.)
-      if (scope === 'contacts') return null;
+      // companies count as known.) Nor on mail its domain didn't vouch for, as in the core.
+      if (scope === 'contacts' || !vouched) return null;
       // Companies in the demo have a logo (made up here); people and free mail don't.
       const LOGOS: Record<string, [string, string]> = {
         'github.com': ['#24292f', 'G'],
@@ -2163,7 +2171,7 @@ export function createMockBackend(): Backend {
       const list = sortedIn(folderId, sort ?? 'received', filter);
       return {
         total: list.length,
-        messages: list.slice(offset, offset + limit).map((m) => ({ ...m, elsewhere: elsewhereOf(folderId, m.id) })),
+        messages: list.slice(offset, offset + limit).map((m) => ({ ...m, elsewhere: elsewhereOf(folderId, m.id), fromVouched: vouchedFor(m) })),
       };
     },
     async search_messages({ accountId, folderId, query, offset, limit, fields, filter, sort }) {
@@ -2176,7 +2184,7 @@ export function createMockBackend(): Backend {
         filter?.hideTrash && folderId == null
           ? runSearch(accountId, folderId, query, fields, { ...filter, hideTrash: false }).length - results.length
           : 0;
-      return { total: results.length, messages: results.slice(offset, offset + limit).map((m) => ({ ...m })), hiddenTrash };
+      return { total: results.length, messages: results.slice(offset, offset + limit).map((m) => ({ ...m, fromVouched: vouchedFor(m) })), hiddenTrash };
     },
     async search_index_of({ accountId, folderId, query, fields, filter, sort, id }) {
       await latency();
@@ -2237,7 +2245,7 @@ export function createMockBackend(): Backend {
         if (role === 'trash' || role === 'junk') hiddenTrash++;
         else hiddenOther++;
       }
-      return { messages: shown.map((m) => ({ ...m })), hiddenOther, hiddenTrash };
+      return { messages: shown.map((m) => ({ ...m, fromVouched: vouchedFor(m) })), hiddenOther, hiddenTrash };
     },
     async get_message({ id, allowRemote }) {
       await sleep(6);
@@ -2715,7 +2723,7 @@ export function createMockBackend(): Backend {
         name: all.find((x) => x.fromName)?.fromName ?? name,
         addr: from,
         total: all.length,
-        messages: all.slice(offset, offset + limit).map((x) => ({ ...x })),
+        messages: all.slice(offset, offset + limit).map((x) => ({ ...x, fromVouched: vouchedFor(x) })),
       };
     },
     async list_cards() {
