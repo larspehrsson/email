@@ -9,7 +9,7 @@ import { messageLinkItems } from '../lib/messageLink';
 // The right-click menu over a message's body (the app's own, as elsewhere, instead of the
 // webview's Reload / Inspect, whose Save Image does nothing here): Copy what's selected, Copy
 // link address over a link, Save image as…, Copy image and Copy image address over a picture,
-// Copy message link while MCP is on, and Show source. An HTML body is a frame of its own, whose events don't reach the page: its menu is
+// Copy message ID while MCP is on, and Show source. An HTML body is a frame of its own, whose events don't reach the page: its menu is
 // opened from inside it, at the same spot in the window.
 
 function copy(text: string, doc: Document) {
@@ -65,7 +65,7 @@ function copyImage(img: HTMLImageElement) {
   );
 }
 
-/** What's on any message's menu (its row in the list too): Copy message link, while MCP is on,
+/** What's on any message's menu (its row in the list too): Copy message ID, while MCP is on,
  *  and Show source. */
 export function messageItems(id: number): MenuItem[] {
   return [...messageLinkItems(id), { label: t('messageMenu.showSource'), run: () => openSource(id) }];

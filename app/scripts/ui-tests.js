@@ -5677,7 +5677,7 @@ describe('message source', () => {
 });
 
 describe('ai apps', () => {
-  test('Copy message link, only while MCP is on: the id the MCP tools take', async () => {
+  test('Copy message ID, only while MCP is on: the id the MCP tools take', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
       await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
@@ -5691,9 +5691,9 @@ describe('ai apps', () => {
       await page.locator('.mcp-master input').check();
       await page.keyboard.press('Escape');
       await row.click({ button: 'right' });
-      assert.deepEqual(await labels(), ['Copy message link', 'Show source…']);
-      await page.locator('.ctx-menu .vm-item', { hasText: 'Copy message link' }).click();
-      await page.locator('.toast', { hasText: 'Message link copied' }).waitFor();
+      assert.deepEqual(await labels(), ['Copy message ID', 'Show source…']);
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Copy message ID' }).click();
+      await page.locator('.toast', { hasText: 'Message ID copied' }).waitFor();
       const copied = await page.evaluate(() => navigator.clipboard.readText());
       const m = /^Email message (\d+)$/.exec(copied);
       assert.ok(m, copied);
@@ -5704,7 +5704,7 @@ describe('ai apps', () => {
       await page.waitForTimeout(250);
       if ((await page.locator('.reader .card-frame').count()) > 0) await page.frameLocator('.reader .card-frame').locator('body').click({ button: 'right', position: { x: 40, y: 20 } });
       else await page.locator('.reader .plain').first().click({ button: 'right' });
-      assert.deepEqual(await labels(), ['Copy message link', 'Show source…']);
+      assert.deepEqual(await labels(), ['Copy message ID', 'Show source…']);
       await page.keyboard.press('Escape');
       // Turned off again: gone.
       await page.keyboard.press('ControlOrMeta+,');

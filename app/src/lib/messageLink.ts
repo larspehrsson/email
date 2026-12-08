@@ -5,7 +5,7 @@ import type { MenuItem } from '../components/ContextMenu';
 import { showToast } from '../components/Toast';
 import { broadcast, onBroadcast } from './windows';
 
-// Copy message link: a message's id, on the clipboard, for an AI app (the MCP tools take a
+// Copy message ID: a message's id, on the clipboard, for an AI app (the MCP tools take a
 // message by id: "draft a reply to Email message 50834"). Offered only while MCP is on
 // (Settings › AI apps): without it no AI app can open the message.
 
@@ -32,15 +32,15 @@ export function mcpChanged(on: boolean): void {
 /** What's copied: the message as the MCP tools know it. */
 export const messageLinkText = (id: number): string => t('messageMenu.link', { id: String(id) });
 
-/** The menu's Copy message link, while MCP is on (else nothing). */
+/** The menu's Copy message ID, while MCP is on (else nothing). */
 export function messageLinkItems(id: number): MenuItem[] {
   if (!mcpOn()) return [];
   return [
     {
-      label: t('messageMenu.copyLink'),
+      label: t('messageMenu.copyId'),
       run: () =>
         void navigator.clipboard.writeText(messageLinkText(id)).then(
-          () => showToast({ kind: 'ok', text: t('messageMenu.linkCopied'), ms: 2000 }),
+          () => showToast({ kind: 'ok', text: t('messageMenu.idCopied'), ms: 2000 }),
           (e) => showToast({ kind: 'error', text: errorMessage(e) }),
         ),
     },

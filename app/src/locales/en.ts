@@ -95,9 +95,9 @@ export const en = {
     imageNotCopied: "Couldn't copy the picture.",
     showSource: 'Show source…',
     /** Shown while MCP is on (Settings › AI apps). */
-    copyLink: 'Copy message link',
+    copyId: 'Copy message ID',
     /** What it copies: for an AI app, whose MCP tools take a message by this id. */
     link: 'Email message {id}',
-    linkCopied: 'Message link copied',
+    idCopied: 'Message ID copied',
   },
 } as const satisfies Catalog;
