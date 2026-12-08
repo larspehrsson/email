@@ -4636,6 +4636,20 @@ impl Store {
             .optional()?)
     }
 
+    /// The queued message behind this copy in Sent, when the server refused to send it: the
+    /// copy is only here (it never went out, so the server has none to move).
+    pub fn failed_send_of(&self, message_id: i64) -> Result<Option<i64>> {
+        Ok(self
+            .rdb()
+            .query_row(
+                "SELECT o.id FROM messages m JOIN outgoing o ON o.id = m.pending_send
+                 WHERE m.id=?1 AND m.local_copy=1 AND o.failed IS NOT NULL AND o.started=0",
+                [message_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Sent: the local copy stays (now a plain message) until the server's copy takes it over.
     pub fn local_copy_sent(&self, outgoing_id: i64) -> Result<()> {
         self.db().execute("UPDATE messages SET pending_send=NULL WHERE pending_send=?1", [outgoing_id])?;

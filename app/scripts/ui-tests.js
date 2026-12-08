@@ -6405,6 +6405,30 @@ describe('favorite folders', () => {
   });
 });
 
+describe('a message that failed to send', () => {
+  test('deleted from Sent, it is gone: the server never had it, so nothing comes back', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const subject = await page.evaluate(() => window.__failedSend('535 refused'));
+      await page.locator('.sidebar .account .folder', { hasText: 'Sent' }).first().click();
+      const row = page.locator('.folder-layer .row', { hasText: subject });
+      await row.locator('.send-state.failed').waitFor();
+      await row.click();
+      await page.locator('.reader [aria-label="Delete"]').first().click();
+      await row.waitFor({ state: 'detached', timeout: 3000 });
+      // Past the time the server's answer would take (a move it refused would put it back).
+      await page.waitForTimeout(5500);
+      assert.equal(await row.count(), 0, 'still gone from Sent');
+      await page.locator('.sidebar .account .folder', { hasText: 'Trash' }).first().click();
+      await page.locator('.folder-layer .row').first().waitFor();
+      assert.equal(await page.locator('.folder-layer .row', { hasText: subject }).count(), 0, 'not in Trash either');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('drafts', () => {
   test('a draft from the server opens in the composer; changed, the server copy goes to Trash', async () => {
     const { page, errors, context, close } = await open({ threaded: false });

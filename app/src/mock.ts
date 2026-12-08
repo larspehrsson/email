@@ -688,6 +688,8 @@ export function createMockBackend(): Backend {
   /** The message each one replies to, as the core reads In-Reply-To: a message sent here as a
    *  reply, and for tests `mock.repliesTo` in localStorage (a JSON object, id to id). */
   const repliesTo = new Map<number, number>();
+  /** Copies in Sent of messages the server refused to send: message id → its queued message. */
+  const failedSends = new Map<number, number>();
   const repliedTo = (id: number): number | undefined => {
     if (repliesTo.has(id)) return repliesTo.get(id);
     try {
@@ -1329,7 +1331,60 @@ export function createMockBackend(): Backend {
       __askClose: (quit: boolean) => boolean;
       __mcpAsk: (c: EventMap['mcp-confirm']) => Promise<boolean>;
       __pendingActions: (list: { accountId: number; commands: number }[]) => void;
+      __failedSend: (message: string) => string;
       __sendFailed: (message: string) => void;
+    };
+    // A message the first account's server refused to send, as the core leaves it: its copy in
+    // Sent marked not sent, and the send-failed event. Returns its subject.
+    w.__failedSend = (message) => {
+      const acc = accounts[0]!;
+      const sent = [...folders.values()].find((f) => f.accountId === acc.id && f.role === 'sent')!;
+      const id = Date.now() * 10 + (++sendSeq % 10);
+      const c: MessageSummary = {
+        id: nextMsgId++,
+        folderId: sent.id,
+        subject: 'Lunch on Friday',
+        fromName: acc.displayName,
+        fromAddr: acc.email,
+        date: Math.floor(Date.now() / 1000),
+        snippet: 'Are you free for lunch on Friday?',
+        unread: false,
+        flagged: false,
+        hasAttachments: false,
+        hasBody: true,
+        tags: [],
+        answered: false,
+        forwarded: false,
+        sending: false,
+        sendFailed: true,
+        draftId: null,
+        to: [{ name: 'Jane Doe', addr: 'jane.doe@example.org' }],
+      };
+      meta.set(c.id, { kind: 'person', seed: c.id, accountId: acc.id, attachments: [], cc: false, threadId: c.id });
+      downloaded.add(c.id);
+      byId.set(c.id, c);
+      folderMsgs.get(sent.id)?.unshift(c);
+      recount(sent);
+      failedSends.set(c.id, id);
+      const draft = { accountId: acc.id, to: c.to, cc: [], bcc: [], subject: c.subject, html: `<p>${c.snippet}</p>` };
+      outgoing.set(id, {
+        draft,
+        timer: setTimeout(() => {}, 0),
+        copy: () => {
+          const list = folderMsgs.get(sent.id) ?? [];
+          const i = list.indexOf(c);
+          if (i >= 0) list.splice(i, 1);
+          byId.delete(c.id);
+          failedSends.delete(c.id);
+          recount(sent);
+          emit('messages-changed', { folderIds: [sent.id] });
+          emit('folders-changed', { accountId: acc.id });
+        },
+      });
+      emit('messages-changed', { folderIds: [sent.id] });
+      emit('folders-changed', { accountId: acc.id });
+      emit('send-failed', { accountId: acc.id, id, message });
+      return c.subject;
     };
     // Just the event, as every window gets it.
     w.__sendFailed = (message) => emit('send-failed', { accountId: accounts[0]?.id ?? 0, id: 0, message });
@@ -1753,7 +1808,19 @@ export function createMockBackend(): Backend {
   }
 
   async function applyAction(action: Action, ids: number[], folderId: number): Promise<ActionResult> {
-    const ms = ids.map((id) => byId.get(id)).filter((m): m is MessageSummary => !!m);
+    let ms = ids.map((id) => byId.get(id)).filter((m): m is MessageSummary => !!m);
+    // The copy in Sent of a message the server refused is only here: deleting it drops the
+    // message (as the core's apply_action does).
+    if (action.kind === 'trash' || action.kind === 'deleteForever') {
+      for (const m of ms.filter((x) => failedSends.has(x.id))) {
+        const o = failedSends.get(m.id)!;
+        failedSends.delete(m.id);
+        outgoing.get(o)?.copy?.();
+        outgoing.delete(o);
+      }
+      ms = ms.filter((m) => byId.has(m.id));
+      if (ms.length === 0) return { opId: null, undoable: false };
+    }
     const ctx = folders.get(folderId) ?? (ms[0] ? folders.get(ms[0].folderId) : undefined);
     if (!ctx || ms.length === 0) return { opId: null, undoable: false };
     const acc = accounts.find((a) => a.id === ctx.accountId);
@@ -1824,7 +1891,8 @@ export function createMockBackend(): Backend {
     const opId = nextOpId++;
     const timer = setTimeout(() => {
       pendingOps.delete(opId);
-      if (actionFail) {
+      // The server has no copy of a message still being sent, or never sent: it can't move it.
+      if (actionFail || affected.some((m) => m.sending || m.sendFailed)) {
         rollback();
         emit('action-failed', { message: `The server rejected the change (${affected.length} message${affected.length === 1 ? '' : 's'}); it was rolled back` });
       }

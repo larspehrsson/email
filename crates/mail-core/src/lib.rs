@@ -1531,15 +1531,17 @@ impl Core {
         // A draft written here (in the composer or by an AI app) is only here, never on the
         // server: deleting its copy in Drafts deletes the draft. Not `discard_draft`: that's
         // the composer's "never mind", which puts back a server draft this one replaced; one
-        // deleted on purpose leaves that in Trash, or it would come back to Drafts.
+        // deleted on purpose leaves that in Trash, or it would come back to Drafts. So is the
+        // copy in Sent of a message the server refused to send: deleting it drops the message.
         let mut kept = Vec::with_capacity(message_ids.len());
         if matches!(action, actions::Action::Trash | actions::Action::DeleteForever) {
             for &id in message_ids {
-                match self.store.message_draft(id)? {
-                    Some(draft) => {
-                        self.delete_draft(draft)?;
-                    }
-                    None => kept.push(id),
+                if let Some(draft) = self.store.message_draft(id)? {
+                    self.delete_draft(draft)?;
+                } else if let Some(outgoing) = self.store.failed_send_of(id)? {
+                    self.cancel_send(outgoing)?;
+                } else {
+                    kept.push(id);
                 }
             }
             if kept.is_empty() {
@@ -3767,6 +3769,45 @@ mod local_draft_tests {
         }
         assert!(core.store.list_messages(drafts, 0, 10).unwrap().messages.is_empty());
         assert!(core.store.draft(a).unwrap().is_none() && core.store.draft(b).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A message the server refused to send is only here too: Delete on its copy in Sent drops
+    /// it, rather than asking the server to move a message it never had ("no longer in Sent").
+    #[test]
+    fn deleting_a_message_that_failed_to_send_drops_it() {
+        let dir = std::env::temp_dir().join(format!("mail-core-failed-send-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Core::open(&dir, Secrets::memory()).unwrap();
+        let acct = core.store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role: Some(role), selectable: true };
+        core.store.sync_folder_list(acct.id, &[lf("INBOX", FolderRole::Inbox), lf("Sent", FolderRole::Sent), lf("Trash", FolderRole::Trash)]).unwrap();
+        let sent = core.store.folders(acct.id).unwrap().into_iter().find(|f| f.raw_name == "Sent").unwrap().id;
+        let queue = |subject: &str| {
+            let raw = format!("From: john.doe@example.com\r\nTo: jane@example.org\r\nSubject: {subject}\r\nMessage-ID: <{subject}@example.com>\r\n\r\nHi\r\n");
+            let q = core
+                .store
+                .enqueue_outgoing(&crate::store::NewOutgoing {
+                    account_id: acct.id,
+                    raw: raw.clone().into_bytes(),
+                    envelope_from: "john.doe@example.com".into(),
+                    recipients: vec!["jane@example.org".into()],
+                    not_before_ms: 0,
+                    replied: None,
+                    forwarded: None,
+                    draft: None,
+                })
+                .unwrap();
+            (q, core.store.insert_local_copy(acct.id, sent, raw.as_bytes(), q).unwrap())
+        };
+        for action in [actions::Action::Trash, actions::Action::DeleteForever] {
+            let (q, copy) = queue(&format!("{action:?}"));
+            core.store.fail_outgoing(q, "535 5.7.139 Authentication unsuccessful").unwrap();
+            let r = core.apply_action(action, &[copy], sent).unwrap();
+            assert_eq!(r.op_id, None, "nothing for the server");
+            assert_eq!(core.store.cancel_outgoing(q).unwrap(), None, "no longer queued");
+        }
+        assert!(core.store.list_messages(sent, 0, 10).unwrap().messages.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
