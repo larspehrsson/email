@@ -15,8 +15,8 @@ use tauri_plugin_opener::OpenerExt;
 
 mod clock;
 mod default_mail;
-#[cfg(target_os = "macos")]
 mod log_files;
+#[cfg(target_os = "macos")]
 mod login_item;
 mod mcp;
 mod notify;
