@@ -186,10 +186,10 @@ function ToLine(props: { to: Addr[]; re?: RegExp | null }) {
   );
 }
 
-/** The account a folder belongs to. */
 /** In All Mail, Important or Starred, a row says which folder its mail is otherwise in, as a
  *  search's results do (`elsewhere`, from the core). */
 const elsewhereName = (id: number | null | undefined): string | undefined => (id != null ? folderById(id)?.displayName : undefined);
+/** The account a folder belongs to. */
 const accountOf = (folderId: number | null | undefined): Account | undefined => {
   const f = folderById(folderId ?? null);
   return f ? (accounts() ?? []).find((a) => a.id === f.accountId) : undefined;
