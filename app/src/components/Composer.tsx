@@ -9,7 +9,7 @@ import Heading from '@tiptap/extension-heading';
 import { Color, FontFamily, TextStyle } from '@tiptap/extension-text-style';
 import Highlight from '@tiptap/extension-highlight';
 import { mergeAttributes } from '@tiptap/core';
-import { TextSelection, type Transaction } from '@tiptap/pm/state';
+import { Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { DOMParser as PMDOMParser, Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import type { EditorView } from '@tiptap/pm/view';
 import { pastedPictures, scalePicture } from '../lib/pictures';
@@ -1049,7 +1049,12 @@ export function Composer() {
     // address book): the subject next. Reopened (undo, edit after a failure) or a reply with
     // recipients: straight to the text.
     if (c0.to.length > 0 && !c0.subject.trim()) subjectEl.focus();
-    else if (c0.to.length > 0) ed.commands.focus('end');
+    else if (c0.to.length > 0) {
+      // At once, not as `commands.focus` does (on the next frame): what's opened before then
+      // (Ctrl/⌘+J's writing help) keeps the focus it took.
+      ed.view.dispatch(ed.state.tr.setSelection(Selection.atEnd(ed.state.doc)).scrollIntoView());
+      ed.view.focus();
+    }
     onCleanup(() => ed.destroy());
   });
 
