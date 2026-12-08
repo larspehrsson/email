@@ -1724,7 +1724,14 @@ describe('search', () => {
       assert.equal(seen.size, 2, `both kinds among the results: ${[...seen]}`);
       // Cleared (the message stays open): no marks.
       await page.fill('.search-field input', '');
-      await page.waitForTimeout(600);
+      // Waited for, as the marks above: under load, taking them off can take longer than 600 ms.
+      await page
+        .waitForFunction(() => {
+          const frames = [...document.querySelectorAll('.reader iframe')];
+          const inFrames = frames.reduce((n, f) => n + (f.contentDocument?.querySelectorAll('mark.search-hit').length ?? 0), 0);
+          return inFrames + (CSS.highlights?.get('search-hit')?.size ?? 0) === 0;
+        }, null, { timeout: 5000 })
+        .catch(() => {});
       const off = await marked();
       assert.equal(off.inFrames + off.painted, 0, `unmarked: ${JSON.stringify(off)}`);
       assert.deepEqual(errors, []);
