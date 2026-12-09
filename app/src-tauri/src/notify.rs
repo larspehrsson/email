@@ -184,9 +184,11 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
         #[cfg(not(all(unix, not(target_os = "macos"))))]
         let _ = category;
         // Windows names a toast by its app's AppUserModelID: the installer gives the Start menu
-        // shortcut the bundle identifier, so this says "Email" (otherwise PowerShell's).
+        // shortcut the bundle identifier, so this says "Email" (otherwise PowerShell's). A toast
+        // without a sound named is silent, so it names Windows' new-mail sound; Windows' own
+        // settings for the app then decide, as macOS's and GNOME's do.
         #[cfg(target_os = "windows")]
-        n.app_id("dev.mailclient.desktop");
+        n.app_id("dev.mailclient.desktop").sound_name("Mail");
         if clickable {
             n.action("default", "Open");
         }
