@@ -5689,7 +5689,7 @@ describe('notifications of each account', () => {
       const height = (await card.locator('.st-tab-panel').boundingBox()).height;
       // No new mail, silent: snoozed mail still shows, so its details and sound stay to choose.
       await box('notify-new-mail').uncheck();
-      await note.getByText('Snoozed messages coming back still show').waitFor();
+      await note.getByText('Snoozed messages still show when they come back, as set above').waitFor();
       assert.equal(await box('notify-details').isEnabled(), true);
       await box('notify-sound').uncheck();
       assert.equal((await card.locator('.st-tab-panel').boundingBox()).height, height, 'nothing moves');

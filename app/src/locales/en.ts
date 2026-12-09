@@ -292,7 +292,7 @@ export const en = {
     note: {
       allOff: 'Settings › Notifications turns them off for every account.',
       detailsOff: 'Settings › Notifications hides who it’s from for every account.',
-      snoozed: 'Snoozed messages coming back still show: they’re reminders you asked for.',
+      snoozed: 'Snoozed messages still show when they come back, as set above.',
       usual: 'Settings › Notifications goes for every account; here this one can show less.',
     },
     /** In Settings › Notifications. */
