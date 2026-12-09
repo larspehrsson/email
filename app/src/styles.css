@@ -5532,6 +5532,13 @@ body.dragging-message * {
 .st-muted {
   color: var(--text-3);
 }
+/* An account's Notifications note: two lines kept, so another note (one line or two, as the
+   window's width and fonts have it) doesn't move what's below. */
+.an-note {
+  display: block;
+  line-height: 1.4;
+  min-height: 2.8em;
+}
 /* Said once it's known (a status still on its way: its place kept, nothing shown). */
 .st-unknown {
   visibility: hidden;

@@ -78,7 +78,7 @@ export function AccountNotificationsTab(props: { d: AccountDetails; onError: (te
         </label>
       ))}
       {row('', () => (
-        <span class="st-muted">{note()}</span>
+        <span class="st-muted an-note">{note()}</span>
       ))}
     </>
   );
