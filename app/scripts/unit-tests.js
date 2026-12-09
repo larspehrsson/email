@@ -17,6 +17,7 @@ import { devConfig, tauriArgs } from './tauri-args.js';
 import { translator } from '../src/lib/i18n.ts';
 import { parseQuery } from '../src/lib/query.ts';
 import { en } from '../src/locales/en.ts';
+import { zhCN } from '../src/locales/zh-CN.ts';
 import { uiTextProblems } from './ui-text-check.js';
 
 const a = (addr, name = null) => ({ name, addr });
@@ -466,6 +467,32 @@ test('parts keeps what isn\'t text where its hole is', () => {
   const { parts } = translator({ x: '{email} · new, {how}' }, 'en');
   const bold = { bold: 'john.doe@example.com' };
   assert.deepEqual(parts('x', { email: bold, how: 'Microsoft sign-in' }), [bold, ' · new, Microsoft sign-in']);
+});
+
+test('each translation has only keys English has, each with the same holes, counts where English counts', () => {
+  const holes = (leaf) => [...new Set((typeof leaf === 'string' ? [leaf] : Object.values(leaf)).flatMap((s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1])))].sort();
+  const isCount = (v) => typeof v === 'object' && 'other' in v;
+  for (const [name, catalog] of [['zh-CN', zhCN]]) {
+    const problems = [];
+    let leaves = 0;
+    const walk = (theirs, ours, path) => {
+      for (const [k, v] of Object.entries(theirs)) {
+        const key = path + k;
+        const o = ours?.[k];
+        if (o === undefined) problems.push(`${key}: not in English`);
+        else if (typeof v === 'string' || isCount(v)) {
+          leaves++;
+          if (typeof v !== typeof o || isCount(v) !== isCount(o)) problems.push(`${key}: ${isCount(o) ? 'a count' : typeof o === 'string' ? 'text' : 'a group'} in English`);
+          // A count's holes: those of any of its forms (English's "one" may leave {count} out).
+          else if (holes(v).join() !== holes(o).join()) problems.push(`${key}: holes ${holes(v).join(', ') || 'none'}, English ${holes(o).join(', ') || 'none'}`);
+          if (isCount(v) && isCount(o) && 'zero' in o && !('zero' in v)) problems.push(`${key}: no zero form, as English has`);
+        } else walk(v, o, `${key}.`);
+      }
+    };
+    walk(catalog, en, '');
+    assert.deepEqual(problems, [], name);
+    assert.ok(leaves > 100, `${name}: ${leaves} texts`);
+  }
 });
 
 test('the English text has no group named other (that marks a count)', () => {

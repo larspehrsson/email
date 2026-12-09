@@ -5633,6 +5633,47 @@ describe('notifications', () => {
   });
 });
 
+describe('language', () => {
+  test('Settings › General › Language: Simplified Chinese (a draft, English where it has no text yet), and back', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      const box = () => page.locator('.sel.st-language');
+      assert.equal((await box().textContent()).trim(), 'English');
+      assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
+      // Chosen: the window starts again in it.
+      let started = page.waitForEvent('load');
+      await choose(box(), '简体中文');
+      await started;
+      await page.waitForSelector('.folder-layer .row');
+      assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-CN', 'for its fonts');
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: '通用' }).click();
+      assert.deepEqual((await page.locator('.st-nav-item').allTextContents()).slice(0, 3), ['通用', '账户', '签名']);
+      await page.getByText('草稿：尚未翻译的内容以英文显示。').waitFor();
+      assert.equal((await box().textContent()).trim(), '简体中文');
+      // What isn't translated yet is in English: the sidebar's folders.
+      await page.keyboard.press('Escape');
+      await page.locator('.sidebar .folder', { hasText: 'Inbox' }).first().waitFor();
+      // Back to English.
+      await page.keyboard.press('ControlOrMeta+,');
+      // (Settings just opened: its focus settles first, or the menu closes on the scroll that brings.)
+      await page.waitForTimeout(300);
+      started = page.waitForEvent('load');
+      await choose(box(), 'English');
+      await started;
+      await page.waitForSelector('.folder-layer .row');
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).waitFor();
+      assert.equal(await page.getByText('A draft: what isn’t translated yet').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('notifications of each account', () => {
   test('an account can stop notifying of new mail, hide its details or be silent; Settings › Notifications still goes for all', async () => {
     const { page, errors, close } = await open({ threaded: false });

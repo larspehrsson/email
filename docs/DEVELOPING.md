@@ -175,7 +175,9 @@ t('settings.accounts', { count: n })         // { zero: 'No accounts', one: '{co
 parts('x.y', { email: <strong>{email}</strong> })   // a hole that holds markup: the pieces, to render
 ```
 
-TypeScript checks the key, and that each `{hole}` gets a value (`count` a number, shown as numbers are; its form chosen by `Intl.PluralRules`, `zero` for 0 in any language). A key that doesn't exist shows as itself. Another language is a catalog beside `en.ts` with the same keys, chosen in `locales/index.ts`; what it lacks comes from English.
+TypeScript checks the key, and that each `{hole}` gets a value (`count` a number, shown as numbers are; its form chosen by `Intl.PluralRules`, `zero` for 0 in any language). A key that doesn't exist shows as itself.
+
+Another language is a catalog beside `en.ts`, `satisfies Translation<typeof en>` (only keys English has, text where it has text and plural forms where it counts), listed in `LANGUAGES` in `locales/index.ts`; what it lacks shows in English. The first is Simplified Chinese (`zh-CN.ts`, #112), a draft for a native reader to check. Settings › General › Language chooses (`ui.language`, this computer's, carried by the settings file); English until chosen. The window reads it as it starts and says it on the page (`<html lang>`: the system's fonts for it), so a change starts the main window and Settings' again (`lib/language.ts`); a compose window keeps its language until the next one opens. The unit tests check that each translation's keys are English's, each with the same `{holes}`. New text in a converted file goes in each catalog when it can; a language without it shows the English.
 
 New text goes in the catalog, and a component is converted when it's worked on: the tag editor (`Tags.tsx`) was the first, and Settings (`Settings.tsx`, the `settings` group) is the largest so far. The names it shows from elsewhere (themes, shortcuts, marker colors) come with their own files; the providers' names (Gmail, Outlook, IMAP) stay as they are. `npm run test:unit` runs `app/scripts/ui-text-check.js` (also `node scripts/ui-text-check.js` on its own), which fails on:
 

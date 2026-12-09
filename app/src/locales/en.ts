@@ -189,6 +189,9 @@ export const en = {
       atLoginDock: 'It starts out of sight, in the Dock: mail comes in and notifications show as usual.',
       atLoginOpen: 'Mail comes in and notifications show from the start.',
       appearance: 'Appearance',
+      language: 'Language',
+      /** Under the language, while one still being translated is chosen. */
+      languageDraft: 'A draft: what isn’t translated yet shows in English.',
       theme: 'Theme',
       addresses: 'Addresses',
       senderAddress: 'Show the sender’s address after their name',

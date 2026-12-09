@@ -10,6 +10,7 @@ import { newMessageToSelf } from './compose';
 /** The options that travel. All JSON (`savePref`). */
 export const SETTINGS_KEYS: string[] = [
   'ui.theme',
+  'ui.language',
   'ui.showSenderAddress',
   'ui.showRecipientAddresses',
   'ui.pinFavorites',

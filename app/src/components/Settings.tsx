@@ -47,7 +47,9 @@ import { ToastHost } from './Toast';
 import { ConfirmHost } from './Actions';
 import { ContextMenuHost } from './ContextMenu';
 import { CompactHost } from './Compact';
-import { t } from '../locales';
+import { LANGUAGES, language, t } from '../locales';
+import { languageChoice, setLanguageChoice } from '../lib/language';
+import { Select } from './Select';
 
 // Settings: sections on the left, the chosen one on the right (each with its own heading,
 // scrolling and buttons). Fixed size, so switching sections never moves the dialog.
@@ -1241,6 +1243,21 @@ function GeneralSection() {
   };
   return (
     <div class="st-body">
+      <SettingsGroup title={t('settings.general.language')}>
+        <Field label="" class="st-field-top">
+          {/* Each named in itself; choosing one starts the windows again in it. */}
+          <Select
+            value={languageChoice()}
+            options={LANGUAGES.map((l) => ({ value: l.id, label: l.name }))}
+            onChange={setLanguageChoice}
+            label={t('settings.general.language')}
+            class="st-language"
+          />
+          <Show when={language !== 'en'}>
+            <span class="st-muted st-field-note">{t('settings.general.languageDraft')}</span>
+          </Show>
+        </Field>
+      </SettingsGroup>
       <SettingsGroup title={t('settings.general.startup')}>
         <Field label={t('settings.general.atLogin')} class="st-field-top">
           <Choice

@@ -16,6 +16,13 @@ export interface Catalog {
   readonly [key: string]: string | Plural | Catalog;
 }
 
+/** Another language's text for catalog `C` (`satisfies Translation<typeof en>`): only keys `C`
+ *  has, each a string where it has a string and plural forms where it has a count. Any may be
+ *  missing: the fallback's text shows there. (Their holes are checked by the unit tests.) */
+export type Translation<C> = {
+  readonly [K in keyof C]?: C[K] extends string ? string : C[K] extends { other: string } ? Plural : Translation<C[K]>;
+};
+
 /** Every key in catalog `C`, dotted: 'tags.manage.title'. */
 export type Key<C> = {
   [K in keyof C & string]: C[K] extends string | { other: string } ? K : `${K}.${Key<C[K]>}`;
