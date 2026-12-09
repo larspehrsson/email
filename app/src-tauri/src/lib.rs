@@ -1496,6 +1496,15 @@ async fn close_anyway(app: tauri::AppHandle, core: State<'_, Arc<Core>>, quit: b
 /// Quit (Linux and Windows: Ctrl+Q, or View options › Quit; macOS has its app menu's). With an
 /// export running it asks first, as closing does ("confirm-close"). Compose windows don't keep
 /// the app then, as closing the main window lets them: their drafts are saved first.
+/// Ctrl+M on Linux and Windows (`lib/windows.ts`): the window it's pressed in goes to the
+/// taskbar, as Window › Minimize (⌘M) does on macOS.
+#[tauri::command]
+fn minimize_window(window: tauri::WebviewWindow) {
+    if let Err(e) = window.minimize() {
+        tracing::warn!("minimizing {}: {e}", window.label());
+    }
+}
+
 #[tauri::command]
 async fn quit_app(app: tauri::AppHandle) -> Res<()> {
     tracing::info!("quit asked");
@@ -2111,6 +2120,7 @@ pub fn run() {
             take_mailto_links,
             close_anyway,
             quit_app,
+            minimize_window,
             draft_saved,
             start_at_login,
             set_start_at_login,

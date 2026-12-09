@@ -215,7 +215,8 @@ good, asked first; Undo takes it back for a few seconds.
 
 **Keyboard first.** Choose Gmail's or Thunderbird's shortcuts in Settings and change any of
 them; press `?` to see them all. In a conversation, Enter moves onto its messages, ↑/↓ go
-between them and Enter opens or closes one.
+between them and Enter opens or closes one. Ctrl+M minimizes a window on Linux and Windows,
+as ⌘M does on macOS.
 
 ![Settings › Keyboard](docs/screenshots/keyboard.png)
 ![The keyboard shortcuts sheet](docs/screenshots/shortcuts.png)

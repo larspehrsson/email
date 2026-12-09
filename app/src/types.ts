@@ -950,6 +950,7 @@ export interface CommandMap {
   remove_account: { args: { accountId: number }; ret: void };
   close_anyway: { args: { quit: boolean }; ret: void };
   quit_app: { args: Record<string, never>; ret: void };
+  minimize_window: { args: Record<string, never>; ret: void };
   draft_saved: { args: Record<string, never>; ret: void };
   default_mail_status: { args: Record<string, never>; ret: DefaultMail };
   make_default_mail: { args: Record<string, never>; ret: void };

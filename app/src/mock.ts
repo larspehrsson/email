@@ -3210,6 +3210,10 @@ export function createMockBackend(): Backend {
       if (exporting) exporting.cancel = true;
       if (quit) quitNow();
     },
+    async minimize_window() {
+      const w = window as unknown as { __minimized?: number };
+      w.__minimized = (w.__minimized ?? 0) + 1;
+    },
     async quit_app() {
       if (!(window as unknown as { __askClose: (quit: boolean) => boolean }).__askClose(true)) quitNow();
     },

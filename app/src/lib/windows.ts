@@ -26,12 +26,17 @@ export const isComposeWindow = composeDraftId != null;
 export const isSettingsWindow = windowLabel === 'settings';
 
 // Linux and Windows: Ctrl+Q quits, from any of the app's windows, a dialog open or not (macOS:
-// the app menu's ⌘Q). There's no menu bar there; View options has Quit too.
+// the app menu's ⌘Q). There's no menu bar there; View options has Quit too. Ctrl+M minimizes
+// the window it's pressed in (macOS: Window › Minimize, ⌘M), as the menu bar would.
 if (platform !== 'macos') {
   window.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.code === 'KeyQ') {
+    if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+    if (e.code === 'KeyQ') {
       e.preventDefault();
       void api.quitApp();
+    } else if (e.code === 'KeyM') {
+      e.preventDefault();
+      void api.minimizeWindow();
     }
   });
 }

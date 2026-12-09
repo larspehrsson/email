@@ -454,6 +454,8 @@ export const api = {
   closeAnyway: (quit: boolean): Promise<void> => call('close_anyway', { quit }),
   /** Quit (Linux, Windows): drafts being written are saved first; an export asks first. */
   quitApp: (): Promise<void> => call('quit_app', {}),
+  /** The window it's called from goes to the taskbar (Ctrl+M on Linux and Windows). */
+  minimizeWindow: (): Promise<void> => call('minimize_window', {}),
   /** This compose window has saved its draft, as quitting asked (save-drafts). */
   draftSaved: (): Promise<void> => call('draft_saved', {}),
   /** Remove an account from this computer (nothing changes on the server). */

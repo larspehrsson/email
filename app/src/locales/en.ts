@@ -53,6 +53,10 @@ export const en = {
       },
     },
   },
+  /** Keyboard shortcuts (the sheet, Settings › Keyboard). */
+  shortcuts: {
+    minimize: 'Minimize the window',
+  },
   /** An account's Notifications tab (Settings › Accounts › its page). */
   accountNotifications: {
     tab: 'Notifications',

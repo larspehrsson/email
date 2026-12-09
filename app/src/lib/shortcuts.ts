@@ -1,6 +1,7 @@
 import { createMemo, createRoot } from 'solid-js';
 import { platform } from './platform';
 import { localSetting } from './settings';
+import { t } from '../locales';
 
 // One source of truth for keyboard shortcuts: the handlers look keys up here (commandFor), the
 // sheet and Settings render the sections, tooltips use hint(). The remappable keys come from a
@@ -98,6 +99,7 @@ export const COMMANDS: CommandSection[] = [
       c('check-mail', 'Check for new mail'),
       c('shortcuts', 'Keyboard shortcuts', ['?']),
       c('settings', 'Settings', ['Mod+,']),
+      c('minimize', t('shortcuts.minimize'), ['Mod+M']),
       c('quit', 'Quit', ['Mod+Q']),
     ],
   },
@@ -238,7 +240,7 @@ const RESERVED_COMBOS = new Set<Key>([
   ...[...byId.values()].flatMap((cmd) => cmd.fixed ?? []).filter((k) => k.startsWith('Mod+')),
 ]);
 /** Fixed combos the macOS menu bar handles itself (as accelerators of its items). */
-const MENU_COMBOS = new Set<Key>(platform === 'macos' ? ['Mod+T', 'Mod+Shift+A'] : []);
+const MENU_COMBOS = new Set<Key>(platform === 'macos' ? ['Mod+T', 'Mod+Shift+A', 'Mod+M'] : []);
 
 /** A keydown as a stored key: a plain key, a "Mod+…" combo, or null (Alt, or Control on macOS). */
 function keyOf(e: KeyboardEvent): Key | null {

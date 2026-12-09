@@ -2970,6 +2970,36 @@ describe('accounts', () => {
     }
   });
 
+  test('Minimize: Ctrl+M (Linux, Windows), ⌘M from the menu bar on macOS; in the shortcuts sheet', async () => {
+    for (const platform of ['linux', 'macos']) {
+      const { page, errors, close } = await open({ threaded: false, platform });
+      try {
+        const minimized = () => page.evaluate(() => window.__minimized ?? 0);
+        await page.keyboard.press('?');
+        const row = page.locator('.sc-row', { hasText: 'Minimize the window' });
+        assert.equal((await row.locator('.sc-keys').textContent()).replace(/\s/g, ''), platform === 'macos' ? '⌘M' : 'CtrlM', platform);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('.sc-grid', { state: 'detached' });
+        if (platform === 'linux') {
+          await page.keyboard.press('Control+m');
+          await page.waitForFunction(() => window.__minimized === 1);
+          // From a text field too, as a menu bar's item would.
+          await page.locator('.search-field input').click();
+          await page.keyboard.press('Control+m');
+          await page.waitForFunction(() => window.__minimized === 2);
+        } else {
+          // The menu bar's Window › Minimize takes ⌘M: the page leaves it alone.
+          await page.keyboard.press('Meta+m');
+          await page.waitForTimeout(200);
+          assert.equal(await minimized(), 0);
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
   test('Quit (Linux, Windows): in View options and Ctrl+Q, from a dialog too; with an export running it asks first', async () => {
     // As on Linux on any computer: macOS quits from the app menu instead.
     const { page, errors, close } = await open({ threaded: false, platform: 'linux' });
