@@ -9,7 +9,7 @@ to the code that does it.*
 | What | In short |
 |---|---|
 | **Sent to the developers** | Nothing. No analytics, no crash reports, no usage statistics, no account with us. |
-| **Who Email talks to** | Your own mail servers. Beyond that, only services you turn on (Google Contacts, Microsoft tags and snooze, writing help, sender pictures), the senders' servers for pictures you choose to load, and GitHub to look for updates. |
+| **Who Email talks to** | Your own mail servers. Beyond that, only services you turn on (Google Contacts, Microsoft tags and snooze, writing help, sender pictures), the senders' servers for pictures you choose to load or a list you unsubscribe from, and GitHub to look for updates. |
 | **Started by** | You, or a schedule you can see and turn off. A message arriving contacts nothing but your own mail server, unless you turned on sender pictures. |
 | **Where your mail is kept** | On this computer, in Email's data folder. Passwords and sign-in tokens are in the system's keychain, not in files. |
 | **Encryption** | Every connection uses verified TLS, except one case you choose (a picture from a plain `http://` address). Mail on disk isn't encrypted by Email: use your system's disk encryption. |
@@ -35,6 +35,7 @@ default* means nothing is sent until you turn it on.
 | **Google's photo servers**, for a Google contact's own photo | Once per photo | You, by connecting Google Contacts | A request for the photo | Only with Google Contacts connected |
 | **Servers of pictures in a message** | When a message you allowed is shown | You, per message, sender or domain | A request for the picture, which tells its sender the message was opened, and from which address | Blocked by default |
 | The same, **over plain `http://`** | When such a picture fails over https (Email fetches it itself) | You, as above | As above, but the address isn't encrypted on the network | Only for messages you allowed. Settings › General › Privacy › Insecure pictures |
+| **A newsletter's unsubscribe address** (the `https:` address in its `List-Unsubscribe` header) | Only when you click Unsubscribe and confirm, for a message whose signature covers that address | You, each time | A request that says only `List-Unsubscribe=One-Click`, from your IP address, which tells the sender this address reads its mail. No cookies, no referrer, and never to this computer or your local network | Don't click Unsubscribe |
 | **GitHub** (`github.com`), for updates | 20 seconds after Email starts and every 6 hours | The schedule | A request for the newest version's description, and the download when there is one | Settings › General › Privacy, or Troubleshooting › Updates |
 
 **Never on the network:**
