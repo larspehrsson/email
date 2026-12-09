@@ -40,6 +40,11 @@
         "files": {
           "/usr/share/metainfo/dev.mailclient.desktop.metainfo.xml": "linux/dev.mailclient.desktop.metainfo.xml"
         }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/metainfo/dev.mailclient.desktop.metainfo.xml": "linux/dev.mailclient.desktop.metainfo.xml"
+        }
       }
     },
     "shortDescription": "A fast, local-first email app",

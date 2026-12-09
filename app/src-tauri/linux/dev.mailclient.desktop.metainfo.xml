@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- AppStream metadata: what GNOME Software, KDE Discover and the like show for the app
-     (installed as /usr/share/metainfo/dev.mailclient.desktop.metainfo.xml by the deb and rpm). -->
+     (installed as /usr/share/metainfo/dev.mailclient.desktop.metainfo.xml by the deb, rpm and AppImage). -->
 <component type="desktop-application">
   <id>dev.mailclient.desktop</id>
   <metadata_license>CC0-1.0</metadata_license>
@@ -22,6 +22,21 @@
     </ul>
   </description>
   <launchable type="desktop-id">Email.desktop</launchable>
+  <!-- The README's (npm run screenshots), from main: the AppImage catalog and software centers show them. -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>Accounts and folders, the message list, and a conversation</caption>
+      <image>https://raw.githubusercontent.com/rickhall/email/main/docs/screenshots/inbox.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A compose window with address suggestions</caption>
+      <image>https://raw.githubusercontent.com/rickhall/email/main/docs/screenshots/compose.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Search as you type</caption>
+      <image>https://raw.githubusercontent.com/rickhall/email/main/docs/screenshots/search.png</image>
+    </screenshot>
+  </screenshots>
   <url type="homepage">https://github.com/rickhall/email</url>
   <url type="bugtracker">https://github.com/rickhall/email/issues</url>
   <developer id="io.github.rickhall">
