@@ -2876,8 +2876,10 @@ describe('compose', () => {
       let w = await popup;
       w.on('pageerror', (e) => errors.push(e.message));
       await w.locator('.cmp-editor .ProseMirror').click({ position: { x: 12, y: 8 } });
+      // (Waited for from before the key: it can close before the press returns.)
+      let closed = w.waitForEvent('close', { timeout: 8000 });
       await w.keyboard.press('Escape');
-      await w.waitForEvent('close', { timeout: 8000 });
+      await closed;
       // A reply, which starts in the text: asked whether to keep it, then closed.
       await page.locator('.folder-layer .row').first().click();
       await page.locator('.reader h1').waitFor();
@@ -2891,8 +2893,9 @@ describe('compose', () => {
       await w.keyboard.press('Escape');
       const ask = w.locator('.modal-backdrop');
       await ask.waitFor({ timeout: 8000 });
+      closed = w.waitForEvent('close', { timeout: 8000 });
       await ask.getByRole('button', { name: /^Discard/ }).click();
-      await w.waitForEvent('close', { timeout: 8000 });
+      await closed;
       assert.deepEqual(errors, []);
     } finally {
       await close();
