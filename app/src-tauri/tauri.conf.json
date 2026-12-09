@@ -43,7 +43,7 @@
       },
       "appimage": {
         "files": {
-          "/usr/share/metainfo/dev.mailclient.desktop.metainfo.xml": "linux/dev.mailclient.desktop.metainfo.xml"
+          "/usr/share/metainfo/dev.mailclient.desktop.appdata.xml": "linux/dev.mailclient.desktop.metainfo.xml"
         }
       }
     },
