@@ -53,6 +53,23 @@ export const en = {
       },
     },
   },
+  /** An account's Notifications tab (Settings › Accounts › its page). */
+  accountNotifications: {
+    tab: 'Notifications',
+    newMail: 'New mail',
+    notify: 'Show a notification when mail arrives in its Inbox',
+    details: 'Show who it’s from and the subject',
+    sound: 'Play a sound',
+    /** One line under them, what applies now. */
+    note: {
+      allOff: 'Settings › Notifications turns them off for every account.',
+      detailsOff: 'Settings › Notifications hides who it’s from for every account.',
+      snoozed: 'Snoozed messages coming back still show: they’re reminders you asked for.',
+      usual: 'Settings › Notifications goes for every account; here this one can show less.',
+    },
+    /** In Settings › Notifications. */
+    eachAccount: 'An account can show less, or be silent, on its page in Accounts.',
+  },
   tags: {
     dotsLabel: 'Tags: {names}',
     notDefinedHere: '{keyword} (not defined here)',

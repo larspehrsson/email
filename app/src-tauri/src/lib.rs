@@ -359,6 +359,11 @@ async fn set_keep_attachments(core: State<'_, Arc<Core>>, account_id: i64, keep:
     core.set_keep_attachments(account_id, keep).map_err(err)
 }
 
+#[tauri::command]
+async fn set_account_notifications(core: State<'_, Arc<Core>>, account_id: i64, notifications: AccountNotifications) -> Res<()> {
+    core.set_account_notifications(account_id, notifications).map_err(err)
+}
+
 /// Whose mail service an address is on (`gmail`, `outlook`, `imap`), or null if unknown.
 #[tauri::command]
 async fn detect_provider(core: State<'_, Arc<Core>>, email: String) -> Res<Option<Provider>> {
@@ -2188,6 +2193,7 @@ pub fn run() {
             update_password,
             change_smtp_server,
             set_keep_attachments,
+            set_account_notifications,
             set_display_name,
             set_account_order,
             set_account_mark,

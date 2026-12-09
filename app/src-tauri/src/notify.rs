@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use mail_core::Core;
-use mail_core::model::{FolderRole, NewMessage};
+use mail_core::model::{AccountNotifications, FolderRole, NewMessage};
 use serde::Serialize;
 use tauri::{Emitter, Manager};
 
@@ -86,6 +86,11 @@ pub fn new_mail(app: &tauri::AppHandle, core: &Core, account_id: i64, folder_id:
     if !is_inbox {
         return;
     }
+    let own = core.account_notifications(account_id).unwrap_or_default();
+    let Some((details, sound)) = shown(DETAILS.load(Ordering::Relaxed), own, false) else {
+        tracing::info!(account_id, count = messages.len(), "new mail in an account that doesn't notify of it");
+        return;
+    };
     if !WHILE_IN_USE.load(Ordering::Relaxed) && in_use(app) {
         tracing::info!(folder_id, count = messages.len(), "new mail while the window is in use: no notification");
         return;
@@ -97,7 +102,6 @@ pub fn new_mail(app: &tauri::AppHandle, core: &Core, account_id: i64, folder_id:
         messages.into_iter().filter(|m| !m.from_addr.eq_ignore_ascii_case(&account.email)).collect();
     let Some(first) = messages.first() else { return };
 
-    let details = DETAILS.load(Ordering::Relaxed);
     let (summary, mut body, target) = match (messages.len(), details) {
         (1, true) => (sender(first).to_string(), subject(first).to_string(), Some(first.id)),
         (1, false) => ("New mail".to_string(), String::new(), Some(first.id)),
@@ -111,7 +115,15 @@ pub fn new_mail(app: &tauri::AppHandle, core: &Core, account_id: i64, folder_id:
     if let Some(t) = target {
         remember_header(core, t);
     }
-    show(app, summary, body, folder_id, target, "email.arrived");
+    show(app, summary, body, folder_id, target, "email.arrived", sound);
+}
+
+/// How an account's notification shows, Settings › Notifications' `details` and the account's
+/// own (its Notifications tab) together: (with who it's from and the subject, with a sound).
+/// None: not at all, for new mail in an account that doesn't notify of it. A snoozed message
+/// coming back shows either way: a reminder the user asked for.
+fn shown(details: bool, own: AccountNotifications, snoozed: bool) -> Option<(bool, bool)> {
+    (own.new_mail || snoozed).then_some((details && own.details, own.sound))
 }
 
 /// Settings › Notifications › Send a test notification: one now, whatever the window. A click
@@ -119,11 +131,11 @@ pub fn new_mail(app: &tauri::AppHandle, core: &Core, account_id: i64, folder_id:
 #[tauri::command]
 pub fn test_notification(app: tauri::AppHandle) {
     tracing::info!("test notification");
-    show(&app, "Email".into(), "Notifications work: new mail shows like this while you're in another app.".into(), 0, None, "email");
+    show(&app, "Email".into(), "Notifications work: new mail shows like this while you're in another app.".into(), 0, None, "email", true);
 }
 
 /// Snoozed mail whose time came: a reminder you asked for, so shown even while the window is in
-/// use.
+/// use, and in an account that doesn't notify of new mail (its details and sound as it says).
 pub fn snooze_due(app: &tauri::AppHandle, core: &Core, account_id: i64, folder_id: i64, messages: Vec<NewMessage>) {
     if !ENABLED.load(Ordering::Relaxed) {
         return;
@@ -131,7 +143,8 @@ pub fn snooze_due(app: &tauri::AppHandle, core: &Core, account_id: i64, folder_i
     let Some(first) = messages.first() else { return };
     let accounts = core.accounts().unwrap_or_default();
     let Some(account) = accounts.iter().find(|a| a.id == account_id) else { return };
-    let details = DETAILS.load(Ordering::Relaxed);
+    let own = core.account_notifications(account_id).unwrap_or_default();
+    let Some((details, sound)) = shown(DETAILS.load(Ordering::Relaxed), own, true) else { return };
     let (summary, mut body, target) = match (messages.len(), details) {
         (1, true) => ("Snoozed message is back".to_string(), format!("{}\n{}", subject(first), sender(first)), Some(first.id)),
         (1, false) => ("Snoozed message is back".to_string(), String::new(), Some(first.id)),
@@ -145,13 +158,14 @@ pub fn snooze_due(app: &tauri::AppHandle, core: &Core, account_id: i64, folder_i
     if let Some(t) = target {
         remember_header(core, t);
     }
-    show(app, summary, body, folder_id, target, "email");
+    show(app, summary, body, folder_id, target, "email", sound);
 }
 
-/// Show a notification on a thread of its own; a click opens `target` (or the folder).
-fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, target: Option<i64>, category: &'static str) {
+/// Show a notification on a thread of its own; a click opens `target` (or the folder). `sound`:
+/// it asks for one (the system's settings decide); false, silent (an account's Notifications tab).
+fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, target: Option<i64>, category: &'static str, sound: bool) {
     #[cfg(target_os = "macos")]
-    if mac::show(&summary, &body, folder_id, target) {
+    if mac::show(&summary, &body, folder_id, target, sound) {
         return;
     }
     let app = app.clone();
@@ -159,7 +173,7 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
         let clickable = WAITING.fetch_add(1, Ordering::SeqCst) < MAX_WAITING;
         // Linux: sent and waited on here, to have the click's activation token (`activation`).
         #[cfg(all(unix, not(target_os = "macos")))]
-        match activation::notify(&summary, &body, category, clickable) {
+        match activation::notify(&summary, &body, category, clickable, sound) {
             Ok(click) => {
                 if let Some(token) = click {
                     activation::present(&app, token);
@@ -177,9 +191,13 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
             // A sound only when asked for (GNOME plays none otherwise), from the sound theme:
             // the system's per-app Sound setting then decides, as macOS's does there.
             n.icon("mail-app")
-                .sound_name("message-new-email")
                 .hint(notify_rust::Hint::DesktopEntry("Email".into()))
                 .hint(notify_rust::Hint::Category(category.into()));
+            if sound {
+                n.sound_name("message-new-email");
+            } else {
+                n.hint(notify_rust::Hint::SuppressSound(true));
+            }
         }
         #[cfg(not(all(unix, not(target_os = "macos"))))]
         let _ = category;
@@ -188,7 +206,14 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
         // without a sound named is silent, so it names Windows' new-mail sound; Windows' own
         // settings for the app then decide, as macOS's and GNOME's do.
         #[cfg(target_os = "windows")]
-        n.app_id("dev.mailclient.desktop").sound_name("Mail");
+        {
+            n.app_id("dev.mailclient.desktop");
+            if sound {
+                n.sound_name("Mail");
+            }
+        }
+        #[cfg(not(any(target_os = "windows", all(unix, not(target_os = "macos")))))]
+        let _ = sound;
         if clickable {
             n.action("default", "Open");
         }
@@ -296,7 +321,7 @@ mod activation {
 
     /// Show it and wait until it's clicked (`Some`, with the token if one came) or closed.
     /// Not clickable: shown, not waited on.
-    pub fn notify(summary: &str, body: &str, category: &str, clickable: bool) -> zbus::Result<Option<Option<String>>> {
+    pub fn notify(summary: &str, body: &str, category: &str, clickable: bool, sound: bool) -> zbus::Result<Option<Option<String>>> {
         zbus::block_on(async {
             let c = zbus::Connection::session().await?;
             // (Most servers send these to the notification's sender alone; some broadcast.)
@@ -313,12 +338,17 @@ mod activation {
             let mut stream = zbus::MessageStream::from(&c);
             let actions: &[&str] = if clickable { &["default", "Open"] } else { &[] };
             // A sound only when asked for (GNOME plays none otherwise), from the sound theme:
-            // the system's per-app Sound setting then decides, as macOS's does there.
-            let hints: HashMap<&str, Variant<'_>> = HashMap::from([
+            // the system's per-app Sound setting then decides, as macOS's does there. Silent:
+            // none named, and servers that play one anyway are asked not to.
+            let mut hints: HashMap<&str, Variant<'_>> = HashMap::from([
                 ("desktop-entry", Variant::from("Email")),
                 ("category", Variant::from(category)),
-                ("sound-name", Variant::from("message-new-email")),
             ]);
+            if sound {
+                hints.insert("sound-name", Variant::from("message-new-email"));
+            } else {
+                hints.insert("suppress-sound", Variant::from(true));
+            }
             let reply = c
                 .call_method(
                     Some(IFACE),
@@ -503,7 +533,7 @@ mod mac {
     }
 
     /// Post one; false when the center isn't in use (then notify-rust shows it).
-    pub fn show(summary: &str, body: &str, folder_id: i64, target: Option<i64>) -> bool {
+    pub fn show(summary: &str, body: &str, folder_id: i64, target: Option<i64>, sound: bool) -> bool {
         if APP.get().is_none() {
             return false;
         }
@@ -511,7 +541,9 @@ mod mac {
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(summary));
         content.setBody(&NSString::from_str(body));
-        content.setSound(Some(&UNNotificationSound::defaultSound()));
+        if sound {
+            content.setSound(Some(&UNNotificationSound::defaultSound()));
+        }
         let id = make_id(folder_id, target, SEQ.fetch_add(1, Ordering::Relaxed));
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None);
         let done = RcBlock::new(|error: *mut NSError| {
@@ -554,6 +586,22 @@ mod tests {
         assert_eq!(senders(&[msg("Ann"), msg("Bob"), msg("Cy")]), "From Ann, Bob and Cy");
         assert_eq!(senders(&[msg("Ann"), msg("Bob"), msg("Cy"), msg("Di")]), "From Ann, Bob and 2 others");
         assert_eq!(sender(&msg("")), "@example.com");
+    }
+
+    #[test]
+    fn an_account_shows_less_than_settings_never_more() {
+        let usual = AccountNotifications::default();
+        assert_eq!(shown(true, usual, false), Some((true, true)));
+        // Settings › Notifications hides the details: for every account.
+        assert_eq!(shown(false, usual, false), Some((false, true)));
+        let hidden = AccountNotifications { details: false, ..usual };
+        assert_eq!(shown(true, hidden, false), Some((false, true)));
+        let silent = AccountNotifications { sound: false, ..usual };
+        assert_eq!(shown(true, silent, true), Some((true, false)), "snoozed mail too");
+        // No new mail: none of it, but snoozed mail still comes back, as the account says.
+        let watched = AccountNotifications { new_mail: false, details: true, sound: false };
+        assert_eq!(shown(true, watched, false), None);
+        assert_eq!(shown(true, watched, true), Some((true, false)));
     }
 
     #[cfg(target_os = "macos")]

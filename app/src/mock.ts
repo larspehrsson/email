@@ -8,6 +8,7 @@ import type {
   Identity,
   Account,
   AddAccountArgs,
+  AccountNotifications,
   Attachment,
   Backend,
   CommandMap,
@@ -725,6 +726,8 @@ export function createMockBackend(): Backend {
   let signInCancel: (() => void) | null = null;
   /** accounts downloading whole messages (Settings › Accounts › Offline) */
   const keepAttachments = new Set<number>();
+  /** Each account's Notifications tab, for those changed. */
+  const accountNotifications = new Map<number, AccountNotifications>();
   /** per account, messages still stored without their attachments (unset: all of them) */
   const attachmentsMissing = new Map<number, number>();
   const attachmentTimers = new Map<number, ReturnType<typeof setInterval>>();
@@ -3110,6 +3113,7 @@ export function createMockBackend(): Backend {
           smtpDefault: !smtpOf.has(a.id),
           smtpUsual: usual ? usual.join(':') : null,
           keepAttachments: keepAttachments.has(a.id),
+          notifications: { ...(accountNotifications.get(a.id) ?? { newMail: true, details: true, sound: true }) },
         };
       });
     },
@@ -3271,6 +3275,10 @@ export function createMockBackend(): Backend {
       await sleep(3);
       const acc = accounts.find((x) => x.id === accountId);
       if (acc) Object.assign(acc, { markLetter: letter?.trim().toUpperCase() || null, markColor: color || null });
+    },
+    async set_account_notifications({ accountId, notifications }) {
+      await sleep(3);
+      accountNotifications.set(accountId, { ...notifications });
     },
     async set_keep_attachments({ accountId, keep }) {
       await sleep(3);

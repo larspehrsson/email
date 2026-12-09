@@ -92,7 +92,10 @@ CREATE TABLE IF NOT EXISTS accounts (
     mark_color   TEXT,                  -- its marker's colour (a name from the app's palette); NULL: automatic
     graph        INTEGER,               -- Microsoft: tags and snooze through Graph (1), allowed by the user
     nickname     TEXT,                  -- how the app names it (sidebar, favorites…), set by the user; NULL: its address
-    shared_of    INTEGER                -- a shared mailbox opened with this account's sign-in; NULL: its own
+    shared_of    INTEGER,               -- a shared mailbox opened with this account's sign-in; NULL: its own
+    notify_mail    INTEGER NOT NULL DEFAULT 1, -- notifications of new mail in its Inbox (its Notifications tab)
+    notify_details INTEGER NOT NULL DEFAULT 1, -- its notifications say who from and the subject
+    notify_sound   INTEGER NOT NULL DEFAULT 1  -- its notifications ask for a sound (0: silent)
 );
 
 CREATE TABLE IF NOT EXISTS folders (
@@ -566,6 +569,16 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
         let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='from_vouched'")?.exists([])?;
         if !has {
             db.execute_batch("ALTER TABLE messages ADD COLUMN from_vouched INTEGER;")?;
+        }
+        Ok(())
+    },
+    // 22: each account's notifications (its Notifications tab): new mail, details, sound
+    |db| {
+        for column in ["notify_mail", "notify_details", "notify_sound"] {
+            let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name=?1")?.exists([column])?;
+            if !has {
+                db.execute_batch(&format!("ALTER TABLE accounts ADD COLUMN {column} INTEGER NOT NULL DEFAULT 1;"))?;
+            }
         }
         Ok(())
     },
@@ -3456,6 +3469,28 @@ impl Store {
         Ok(())
     }
 
+    /// How `account_id`'s notifications show (its Notifications tab); the defaults for an
+    /// account that's gone.
+    pub fn account_notifications(&self, account_id: i64) -> Result<AccountNotifications> {
+        Ok(self
+            .rdb()
+            .query_row(
+                "SELECT notify_mail, notify_details, notify_sound FROM accounts WHERE id=?1",
+                [account_id],
+                |r| Ok(AccountNotifications { new_mail: r.get(0)?, details: r.get(1)?, sound: r.get(2)? }),
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    pub fn set_account_notifications(&self, account_id: i64, n: AccountNotifications) -> Result<()> {
+        self.db().execute(
+            "UPDATE accounts SET notify_mail=?2, notify_details=?3, notify_sound=?4 WHERE id=?1",
+            params![account_id, n.new_mail, n.details, n.sound],
+        )?;
+        Ok(())
+    }
+
     /// Messages stored without their attachments, and their size on the server (bytes).
     pub fn attachments_missing(&self, account_id: i64) -> Result<(u64, u64)> {
         Ok(self.rdb().query_row(
@@ -5693,6 +5728,30 @@ mod tests {
     }
 
     #[test]
+    fn each_account_keeps_its_own_notifications() {
+        let dir = std::env::temp_dir().join(format!("mail-core-notify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let a = store.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "imap.gmail.com", 993).unwrap();
+        let b = store.insert_account("team@example.net", "Team", Provider::Imap, "mail.example.net", 993).unwrap();
+        // New accounts notify as Settings › Notifications says.
+        assert_eq!(store.account_notifications(a.id).unwrap(), AccountNotifications::default());
+        let quiet = AccountNotifications { new_mail: false, details: false, sound: false };
+        store.set_account_notifications(b.id, quiet).unwrap();
+        assert_eq!(store.account_notifications(b.id).unwrap(), quiet);
+        assert_eq!(store.account_notifications(a.id).unwrap(), AccountNotifications::default(), "only that account");
+        let silent = AccountNotifications { sound: false, ..AccountNotifications::default() };
+        store.set_account_notifications(b.id, silent).unwrap();
+        assert_eq!(store.account_notifications(b.id).unwrap(), silent);
+        // Kept across a restart; an account that's gone has the defaults.
+        drop(store);
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.account_notifications(b.id).unwrap(), silent);
+        assert_eq!(store.account_notifications(b.id + 10).unwrap(), AccountNotifications::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn removing_attachments_keeps_the_text() {
         let dir = std::env::temp_dir().join(format!("mail-core-remove-att-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -7160,6 +7219,8 @@ mod tests {
                  ALTER TABLE accounts DROP COLUMN mark_letter; ALTER TABLE accounts DROP COLUMN mark_color;
                  ALTER TABLE accounts DROP COLUMN graph; ALTER TABLE accounts DROP COLUMN nickname;
                  ALTER TABLE accounts DROP COLUMN shared_of;
+                 ALTER TABLE accounts DROP COLUMN notify_mail; ALTER TABLE accounts DROP COLUMN notify_details;
+                 ALTER TABLE accounts DROP COLUMN notify_sound;
                  ALTER TABLE messages DROP COLUMN attachments_stored;
                  DROP INDEX messages_unindexed; ALTER TABLE messages DROP COLUMN body_indexed;
                  DROP INDEX messages_head_unindexed; ALTER TABLE messages DROP COLUMN head_indexed;
@@ -7178,6 +7239,7 @@ mod tests {
         let store = Store::open(&dir).unwrap();
         assert_eq!(store.accounts().unwrap().len(), 1);
         assert!(!store.keeps_attachments(store.accounts().unwrap()[0].id).unwrap());
+        assert_eq!(store.account_notifications(store.accounts().unwrap()[0].id).unwrap(), AccountNotifications::default());
         assert!(store.signatures().unwrap().signatures.is_empty());
         assert!(store.identities().unwrap().is_empty(), "other addresses: None can be chosen");
         assert!(!store.domain_rules().unwrap(), "no rule for a domain: domain rules stay off");
@@ -7344,9 +7406,9 @@ mod tests {
              INSERT INTO account_names VALUES ({id}, 'Home mail');
              PRAGMA user_version={};",
             // before the nickname step, which is followed by the ones for shared mailboxes, for
-            // search in headers, for remote ids, for the waiting copies' index and for vouched
-            // senders
-            SCHEMA_VERSION - 6
+            // search in headers, for remote ids, for the waiting copies' index, for vouched
+            // senders and for each account's notifications
+            SCHEMA_VERSION - 7
         ))
         .unwrap();
         drop(db);

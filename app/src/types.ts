@@ -590,6 +590,18 @@ export interface AccountDetails {
   smtpUsual: string | null;
   /** whole messages are downloaded, attachments included (offline use) */
   keepAttachments: boolean;
+  notifications: AccountNotifications;
+}
+
+/** How an account's notifications show (its Notifications tab), within Settings ›
+ *  Notifications: an account can only hold back more. */
+export interface AccountNotifications {
+  /** new mail in its Inbox notifies (snoozed mail coming back does either way) */
+  newMail: boolean;
+  /** they say who it's from and the subject */
+  details: boolean;
+  /** they ask for a sound; off: silent */
+  sound: boolean;
 }
 
 /** An account's messages with attachments (Settings › Accounts › Offline); sizes on the server. */
@@ -923,6 +935,7 @@ export interface CommandMap {
   update_password: { args: { accountId: number; password: string }; ret: void };
   change_smtp_server: { args: { accountId: number; host: string | null; port: number | null }; ret: void };
   set_keep_attachments: { args: { accountId: number; keep: boolean }; ret: void };
+  set_account_notifications: { args: { accountId: number; notifications: AccountNotifications }; ret: void };
   set_display_name: { args: { accountId: number; name: string }; ret: void };
   set_account_order: { args: { ids: number[] }; ret: void };
   take_mailto_links: { args: Record<string, never>; ret: string[] };

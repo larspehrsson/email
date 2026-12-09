@@ -441,6 +441,27 @@ pub struct AccountDetails {
     pub smtp_usual: Option<String>,
     /// Whole messages are downloaded, attachments included, for offline use.
     pub keep_attachments: bool,
+    pub notifications: AccountNotifications,
+}
+
+/// How an account's notifications show (its page's Notifications tab). Within Settings ›
+/// Notifications, which go for every account: an account can only hold back more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AccountNotifications {
+    /// New mail in its Inbox notifies. Snoozed mail coming back does either way: a reminder
+    /// the user asked for.
+    pub new_mail: bool,
+    /// They say who it's from and the subject (off: only that there's mail).
+    pub details: bool,
+    /// They ask for a sound (the system's settings decide whether one plays); off: silent.
+    pub sound: bool,
+}
+
+impl Default for AccountNotifications {
+    fn default() -> Self {
+        AccountNotifications { new_mail: true, details: true, sound: true }
+    }
 }
 
 /// An account's messages with attachments (Settings › Accounts › Offline); sizes are the

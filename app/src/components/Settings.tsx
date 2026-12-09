@@ -31,6 +31,7 @@ import { api, errorMessage, events, type Account, type AccountDetails, type Acco
 import { loadAccountsOnly, accountMark, accounts, notifyDetails, notifyInUse, notifyNewMail, reloadAccounts, setAddingAccount, setNotifyDetails, setNotifyInUse, setNotifyNewMail, folderById, selectedFolderId, accountName } from '../state';
 import { MARK_COLORS } from '../lib/accountMarks';
 import { AccountTools, StopSharedDialog } from './AccountTools';
+import { AccountNotificationsTab, EachAccountNote, notificationsTabTitle } from './AccountNotifications';
 import { askCompact, compacted, offerCompact, WORTH_COMPACTING } from './Compact';
 import { fmtNum, fmtSize, loadPref, savePref, smartDate } from '../lib/format';
 import { AccountDot } from './FolderSwitcher';
@@ -821,7 +822,7 @@ function recountSoon() {
 }
 
 /** An account's page in Settings › Accounts: who you are (marker, addresses), how it connects,
- *  what's kept on this computer, what it's connected to; Export and Remove at the foot. */
+ *  what's kept on this computer, what it's connected to, how it notifies; Export and Remove at the foot. */
 function AccountPage(props: { d: AccountDetails }) {
   const stored = () => storage()?.find((s) => s.accountId === props.d.id);
   const [keep, setKeep] = createSignal(props.d.keepAttachments);
@@ -1047,6 +1048,9 @@ function AccountPage(props: { d: AccountDetails }) {
               {(a) => <GraphField account={a()} onMessage={setMsg} />}
             </Show>
           </Match>
+          <Match when={tab() === 'notifications'}>
+            <AccountNotificationsTab d={props.d} onError={(text) => setMsg({ text, error: true })} />
+          </Match>
         </Switch>
       </div>
       <Show when={msg()}>{(m) => <p class="st-acct-msg" classList={{ error: !!m().error }}>{m().text}</p>}</Show>
@@ -1063,13 +1067,14 @@ function parentOf(a: Account): Account | undefined {
 }
 
 /** An account page's tabs. */
-type AccountTab = 'identity' | 'connection' | 'storage' | 'services';
+type AccountTab = 'identity' | 'connection' | 'storage' | 'services' | 'notifications';
 const ACCOUNT_TABS: { id: AccountTab; title: string }[] = [
   { id: 'identity', title: 'Identity' },
   { id: 'connection', title: 'Connection' },
   { id: 'storage', title: 'Storage' },
   // Gmail's and Microsoft's accounts only
   { id: 'services', title: 'Services' },
+  { id: 'notifications', title: notificationsTabTitle },
 ];
 /** The tab shown: the same one as you go from account to account. */
 const [accountTab, setAccountTab] = createSignal<AccountTab>('identity');
@@ -1467,6 +1472,9 @@ function NotificationsSection() {
       </Field>
       <Field label="">
         <span class="st-muted">Sound, banners and the lock screen are set in your system’s notification settings.</span>
+      </Field>
+      <Field label="">
+        <EachAccountNote />
       </Field>
       <Field label="">
         <span class="st-muted">{testSent() ? 'Sent. Nothing showed? Look for Email in your system’s notification settings.' : 'See that they come through.'}</span>

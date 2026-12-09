@@ -220,7 +220,8 @@ between them and Enter opens or closes one.
 ![Settings › Keyboard](docs/screenshots/keyboard.png)
 ![The keyboard shortcuts sheet](docs/screenshots/shortcuts.png)
 
-**And also:** notifications for new mail; email links from your browser opening a new message
+**And also:** notifications for new mail, which each account can show with less detail, play
+silently or not show at all; email links from your browser opening a new message
 (Settings › General › Make Email the default); your own order and markers for accounts;
 attachments as chips with their names under the sender (click to open, right-click to save or
 Save As…; a long list shows three rows and "+N more"); right-click a name in a message to write

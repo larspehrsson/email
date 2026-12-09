@@ -12,7 +12,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::model::{Account, AuthKind, Provider};
+use crate::model::{Account, AccountNotifications, AuthKind, Provider};
 use crate::store::Store;
 
 pub const FORMAT: &str = "email-settings";
@@ -81,6 +81,9 @@ pub struct AccountSettings {
     /// Offline: whole messages, attachments too.
     #[serde(default)]
     pub offline: bool,
+    /// How its notifications show (its Notifications tab); a file from before has the defaults.
+    #[serde(default)]
+    pub notifications: AccountNotifications,
     /// Its default signatures (by name); None: none.
     #[serde(default)]
     pub new_signature: Option<String>,
@@ -233,6 +236,7 @@ pub fn export(store: &Store, ui: Map<String, Value>, own_google_client: bool, no
             mark_letter: a.mark_letter.clone(),
             mark_color: a.mark_color.clone(),
             offline: store.keeps_attachments(a.id)?,
+            notifications: store.account_notifications(a.id)?,
             new_signature: name_of(defaults.and_then(|d| d.new_id)),
             reply_signature: name_of(defaults.and_then(|d| d.reply_id)),
             send_as: identities
@@ -554,6 +558,7 @@ pub fn apply(store: &Store, file: &SettingsFile, ticked: &[String], settings: bo
         store.set_account_nickname(id, a.nickname.as_deref())?;
         store.set_account_mark(id, a.mark_letter.as_deref(), a.mark_color.as_deref())?;
         store.set_keep_attachments(id, a.offline)?;
+        store.set_account_notifications(id, a.notifications)?;
         store.set_signature_defaults(id, sig_id(&a.new_signature), sig_id(&a.reply_signature))?;
         // Its send-as addresses: the file's, and only those.
         for i in identities.iter().filter(|i| i.account_id == id && !a.send_as.iter().any(|s| s.email.eq_ignore_ascii_case(&i.email))) {
@@ -626,6 +631,8 @@ mod tests {
         // A shared mailbox, opened through the Microsoft account.
         let team = s.insert_shared_account("team@example.net", m.id, "outlook.office365.com", 993).unwrap().unwrap();
         s.set_account_nickname(team, Some("Team")).unwrap();
+        // Watched, not worked in: no new-mail notifications, and silent.
+        s.set_account_notifications(team, AccountNotifications { new_mail: false, details: true, sound: false }).unwrap();
         (s, dir)
     }
 
@@ -683,12 +690,25 @@ mod tests {
         assert!(fresh.keeps_attachments(o.id).unwrap());
         let team = accounts.iter().find(|a| a.email == "team@example.net").unwrap();
         assert_eq!((team.shared_of, team.nickname.as_deref()), (Some(m.id), Some("Team")), "under its account");
+        assert_eq!(fresh.account_notifications(team.id).unwrap(), AccountNotifications { new_mail: false, details: true, sound: false });
+        assert_eq!(fresh.account_notifications(g.id).unwrap(), AccountNotifications::default());
         // Set up the same: the file it makes is the one it took in.
         let again = export(&fresh, ui(), false, 1).unwrap();
         assert_eq!(again, file);
         // And the preview there: every account to overwrite, no servers shown.
         let p = preview(&fresh, &again).unwrap();
         assert!(p.accounts.iter().all(|a| !a.new && a.servers.is_none()), "{p:?}");
+    }
+
+    #[test]
+    fn a_file_from_before_per_account_notifications_notifies_as_usual() {
+        let (s, _d) = johns();
+        let mut json = serde_json::to_value(export(&s, ui(), false, 1).unwrap()).unwrap();
+        for a in json["accounts"].as_array_mut().unwrap() {
+            a.as_object_mut().unwrap().remove("notifications").unwrap();
+        }
+        let file = parse(&serde_json::to_vec(&json).unwrap()).unwrap();
+        assert!(file.accounts.iter().all(|a| a.notifications == AccountNotifications::default()));
     }
 
     #[test]

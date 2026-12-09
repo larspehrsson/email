@@ -2,6 +2,7 @@ import type {
   Account,
   Action,
   AccountDetails,
+  AccountNotifications,
   AccountStorage,
   DiskUsage,
   AttachmentCounts,
@@ -435,6 +436,9 @@ export const api = {
   /** Download whole messages for the account (attachments for offline use), or stop. */
   setKeepAttachments: (accountId: number, keep: boolean): Promise<void> =>
     call('set_keep_attachments', { accountId, keep }),
+  /** How the account's notifications show (its Notifications tab). */
+  setAccountNotifications: (accountId: number, notifications: AccountNotifications): Promise<void> =>
+    call('set_account_notifications', { accountId, notifications }),
   /** The name mail from the account is sent under (empty: the address alone). */
   setDisplayName: (accountId: number, name: string): Promise<void> => call('set_display_name', { accountId, name }),
   defaultMailStatus: (): Promise<DefaultMail> => call('default_mail_status', {}),

@@ -2073,6 +2073,7 @@ impl Core {
                 let smtp = a.smtp();
                 Ok(AccountDetails {
                     keep_attachments: self.store.keeps_attachments(a.id)?,
+                    notifications: self.store.account_notifications(a.id)?,
                     id: a.id,
                     smtp_default: a.smtp_host.as_deref().is_none_or(|h| h.trim().is_empty()),
                     smtp_usual: smtp::default_for(&a.imap_host).map(|(h, p)| format!("{h}:{p}")),
@@ -2189,6 +2190,15 @@ impl Core {
             bail!("not a marker color");
         }
         self.store.set_account_mark(account_id, letter.as_deref(), color)
+    }
+
+    /// How `account_id`'s notifications show (the app's notifier asks for each one).
+    pub fn account_notifications(&self, account_id: i64) -> Result<AccountNotifications> {
+        self.store.account_notifications(account_id)
+    }
+
+    pub fn set_account_notifications(&self, account_id: i64, n: AccountNotifications) -> Result<()> {
+        self.store.set_account_notifications(account_id, n)
     }
 
     /// Download whole messages for `account_id` (attachments for offline use), or stop doing so.

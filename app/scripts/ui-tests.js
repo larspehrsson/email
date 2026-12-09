@@ -2682,7 +2682,7 @@ describe('shared mailboxes', () => {
       await page.locator('.st-acct-title .st-acct-type', { hasText: 'Shared mailbox' }).waitFor({ timeout: 3000 });
       // Its servers and sign-in are its account's: no Connection tab, the Identity tab says whose.
       await page.locator('.st-field', { hasText: 'Through john@example.net' }).waitFor();
-      assert.deepEqual(await page.locator('.st-tab').allTextContents(), ['Identity', 'Storage']);
+      assert.deepEqual(await page.locator('.st-tab').allTextContents(), ['Identity', 'Storage', 'Notifications']);
       // Its account's outgoing server is Microsoft's, not changed (only it takes the sign-in).
       await nav('john@example.net').click();
       await page.locator('.st-tab', { hasText: 'Connection' }).click();
@@ -5564,6 +5564,53 @@ describe('notifications', () => {
       await page.getByRole('button', { name: 'Send a test notification' }).click();
       await page.waitForFunction(() => window.__testNotifications === 1);
       await page.getByText(/^Sent\. Nothing showed\?/).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('notifications of each account', () => {
+  test('an account can stop notifying of new mail, hide its details or be silent; Settings › Notifications still goes for all', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      const card = await accountCard(page, 0, 'Notifications');
+      const box = (name) => card.locator(`input[name="${name}"]`);
+      const note = card.locator('.st-tab-panel .st-muted');
+      const states = async () => Promise.all(['notify-new-mail', 'notify-details', 'notify-sound'].map((n) => box(n).isChecked()));
+      // As Settings › Notifications says, to start with.
+      assert.deepEqual(await states(), [true, true, true]);
+      await note.getByText('here this one can show less').waitFor();
+      const height = (await card.locator('.st-tab-panel').boundingBox()).height;
+      // No new mail, silent: snoozed mail still shows, so its details and sound stay to choose.
+      await box('notify-new-mail').uncheck();
+      await note.getByText('Snoozed messages coming back still show').waitFor();
+      assert.equal(await box('notify-details').isEnabled(), true);
+      await box('notify-sound').uncheck();
+      assert.equal((await card.locator('.st-tab-panel').boundingBox()).height, height, 'nothing moves');
+      // Kept: Settings closed and opened again; the other account as it was.
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('ControlOrMeta+,');
+      await accountCard(page, 0, 'Notifications');
+      assert.deepEqual(await states(), [false, true, false]);
+      await accountCard(page, 1, 'Notifications');
+      assert.deepEqual(await states(), [true, true, true], 'only that account');
+      // Off for every account in Settings › Notifications (which says each can show less): off
+      // here too, and the account's own choices are back when it's on again.
+      await page.locator('.st-nav-item', { hasText: 'Notifications' }).click();
+      await page.getByText('An account can show less, or be silent').waitFor();
+      const all = page.locator('.st-check', { hasText: 'Show a notification when mail arrives in an Inbox' }).locator('input');
+      await all.uncheck();
+      await accountCard(page, 0, 'Notifications');
+      await note.getByText('turns them off for every account').waitFor();
+      assert.deepEqual(await states(), [false, false, false]);
+      assert.equal(await box('notify-sound').isEnabled(), false);
+      await page.locator('.st-nav-item', { hasText: 'Notifications' }).click();
+      await all.check();
+      await accountCard(page, 0, 'Notifications');
+      assert.deepEqual(await states(), [false, true, false]);
       assert.deepEqual(errors, []);
     } finally {
       await close();
