@@ -22,7 +22,7 @@ import { platform } from '../lib/platform';
 import { placeNear, useDismiss } from './Actions';
 import type { SearchField } from '../api';
 import { CheckIcon, FunnelIcon } from './Icons';
-import { t } from '../locales';
+import { inSentence, t } from '../locales';
 
 // The search options, in one menu behind an icon after the search field: where to look (All
 // accounts, All folders, the current folder; with Trash and Spam or not), what plain words are matched in (Match in: any
@@ -64,7 +64,7 @@ export const fieldsLabel = (): string => {
 };
 /** The search field's placeholder: what a search will look through, before typing. */
 export const searchPlaceholder = () =>
-  t('searchOptions.placeholder', { where: scope() === 'folder' ? folderName() : scopeLabel().toLowerCase(), fields: fieldsLabel().toLowerCase() });
+  t('searchOptions.placeholder', { where: scope() === 'folder' ? folderName() : inSentence(scopeLabel()), fields: inSentence(fieldsLabel()) });
 /** Match in isn't the usual (Everything, no headers): the funnel is accent-colored (the line
  *  over the results and the placeholder say how). */
 const narrowed = () => !allFields() || headersShown();
@@ -182,7 +182,7 @@ function OptionsMenu(props: { anchor: HTMLElement; onClose: (refocus: boolean) =
             check(
               () => fieldsShown().includes(f.field),
               fieldName(f.field),
-              t('searchOptions.fieldTitle', { field: fieldName(f.field).toLowerCase(), alt: ALT }),
+              t('searchOptions.fieldTitle', { field: inSentence(fieldName(f.field)), alt: ALT }),
               (e) => {
                 if (e.altKey) setSearchHeaders(false);
                 toggleSearchField(f.field, e.altKey);

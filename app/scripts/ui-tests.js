@@ -5896,6 +5896,37 @@ describe('language', () => {
       await close();
     }
   });
+
+  test('German: Settings, the list’s groups and View options are in it, and names in a sentence keep their capitals', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      const started = page.waitForEvent('load');
+      await choose(page.locator('.sel.st-language'), 'Deutsch');
+      await started;
+      await page.waitForSelector('.folder-layer .row');
+      assert.equal(await page.evaluate(() => document.documentElement.lang), 'de');
+      // The search field's placeholder: German nouns aren't lowercased ("· Alles", not "· alles").
+      const placeholder = await page.locator('.search-field input').getAttribute('placeholder');
+      assert.match(placeholder, / durchsuchen · Alles$/);
+      // The list's groups by date.
+      const dated = await page.locator('.folder-layer .group-head .group-label').allTextContents();
+      assert.ok(dated.some((h) => ['Heute', 'Gestern', 'Letzte Woche'].includes(h)), `German periods among ${dated}`);
+      // View options.
+      await page.click('.view-menu-btn');
+      assert.equal(await page.locator('.view-menu .vm-section').first().textContent(), 'Sortieren nach');
+      await page.keyboard.press('Escape');
+      // Settings.
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'Allgemein' }).click();
+      assert.deepEqual((await page.locator('.st-nav-item').allTextContents()).slice(0, 3), ['Allgemein', 'Konten', 'Signaturen']);
+      await page.getByText('Ein Entwurf: Was noch nicht übersetzt ist, erscheint auf Englisch.').waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe('notifications of each account', () => {

@@ -18,6 +18,7 @@ import { translator } from '../src/lib/i18n.ts';
 import { parseQuery } from '../src/lib/query.ts';
 import { en } from '../src/locales/en.ts';
 import { da } from '../src/locales/da.ts';
+import { de } from '../src/locales/de.ts';
 import { zhCN } from '../src/locales/zh-CN.ts';
 import { uiTextProblems } from './ui-text-check.js';
 import { catalogProblems, i18nProblems } from './i18n-check.js';
@@ -474,7 +475,7 @@ test('parts keeps what isn\'t text where its hole is', () => {
 test('each translation has only keys English has, each with the same holes, counts where English counts', () => {
   const holes = (leaf) => [...new Set((typeof leaf === 'string' ? [leaf] : Object.values(leaf)).flatMap((s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1])))].sort();
   const isCount = (v) => typeof v === 'object' && 'other' in v;
-  for (const [name, catalog] of [['da', da], ['zh-CN', zhCN]]) {
+  for (const [name, catalog] of [['da', da], ['de', de], ['zh-CN', zhCN]]) {
     const problems = [];
     let leaves = 0;
     const walk = (theirs, ours, path) => {

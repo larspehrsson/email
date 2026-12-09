@@ -3,7 +3,8 @@
 //   cd app && node scripts/ui-text-check.js
 //
 // 1. US spelling in the text users read: the app's strings and JSX text, and the strings in
-//    the Rust crates (the core's messages reach the user). Comments and names aren't checked.
+//    the Rust crates (the core's messages reach the user). Comments and names aren't checked, nor other
+//    languages' catalogs (`locales/da.ts`…).
 // 2. A file that shows its text with t() (it imports `locales`) keeps all of it there: no text
 //    written inline in JSX, in attributes people read (title, aria-label, placeholder…), or in
 //    toasts and dialogs. Files not converted yet are left alone until they are.
@@ -162,7 +163,9 @@ function* rustStrings(src) {
 /** Every problem found, as "path:line: what". */
 export function uiTextProblems() {
   const problems = [];
-  for (const f of files(join(ROOT, 'app/src'), ['.ts', '.tsx'])) checkTs(f, problems);
+  // (Another language's catalog isn't English: "Programme" is German.)
+  const translation = (f) => /[\\/]locales[\\/](?!en\.ts$|index\.ts$)[^\\/]+$/.test(f);
+  for (const f of files(join(ROOT, 'app/src'), ['.ts', '.tsx'])) if (!translation(f)) checkTs(f, problems);
   for (const dir of ['crates', 'app/src-tauri/src']) {
     for (const f of files(join(ROOT, dir), ['.rs'])) {
       // (SQL comments in the schema aren't read by anyone using the app.)

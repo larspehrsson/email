@@ -1,5 +1,6 @@
 import { translator, type Catalog, type Translator } from '../lib/i18n';
 import { da } from './da';
+import { de } from './de';
 import { en } from './en';
 import { zhCN } from './zh-CN';
 
@@ -9,6 +10,7 @@ export const LANGUAGES = [
   { id: 'en', name: 'English' },
   // Drafts (#112): what isn’t translated yet shows in English.
   { id: 'da', name: 'Dansk' },
+  { id: 'de', name: 'Deutsch' },
   { id: 'zh-CN', name: '简体中文' },
 ] as const;
 export type Language = (typeof LANGUAGES)[number]['id'];
@@ -33,7 +35,11 @@ if (typeof document !== 'undefined') document.documentElement.lang = language;
  *  "oktober"; in English (the default) the system's own, as before a language could be chosen. */
 export const intlLocale: string | undefined = language === 'en' ? undefined : language;
 
-const catalogs: Record<Language, Catalog> = { en, da, 'zh-CN': zhCN };
+/** A name put inside a sentence ("search all folders · everything"): lower case, but as it is in
+ *  German, whose nouns keep their capital ("Alle Ordner durchsuchen · Alles"). */
+export const inSentence = (s: string): string => (language === 'de' ? s : s.toLowerCase());
+
+const catalogs: Record<Language, Catalog> = { en, da, de, 'zh-CN': zhCN };
 
 /** The UI's text (#92): `t('tags.menu.manage')`, `t('tags.removeNamed', { name })`, in the
  *  window's language, with English where it has no text yet. */

@@ -65,7 +65,7 @@ import { confirmDialog } from './Actions';
 import { openContextMenu } from './ContextMenu';
 import { messageItems } from './BodyMenu';
 import { fieldsLabel, scopeLabel } from './SearchOptions';
-import { intlLocale, t, parts } from '../locales';
+import { inSentence, intlLocale, t, parts } from '../locales';
 
 /** A clock among the row's markers while a snooze is waiting to go off (its time on hover). */
 function SnoozeMark(props: { until?: number | null }) {
@@ -1416,7 +1416,7 @@ export function MessageList(props: {
                 <div class="list-empty">
                   <div class="list-empty-title">{t('messageList.nothingHere')}</div>
                   <div class="list-empty-sub">
-                    {t('messageList.noneFiltered', { filter: filterLabel(quick).toLowerCase() })}{' '}
+                    {t('messageList.noneFiltered', { filter: inSentence(filterLabel(quick)) })}{' '}
                     <button class="link-btn" onClick={() => setListFilter(NO_FILTER)}>
                       {t('messageList.showAll')}
                     </button>
@@ -1441,11 +1441,11 @@ export function MessageList(props: {
                     <div class="search-hint-fields">
                       {ALL_SEARCH_FIELDS.every((f) => applied()!.fields!.includes(f))
                         ? t('messageList.searchingAll')
-                        : t('messageList.onlySearching', { fields: applied()!.fields!.map((f) => FIELD_LABEL(f).toLowerCase()).join(t('messageList.and')) })}
+                        : t('messageList.onlySearching', { fields: applied()!.fields!.map((f) => inSentence(FIELD_LABEL(f))).join(t('messageList.and')) })}
                     </div>
                   </Show>
                   <Show when={filterOn(applied()?.filter ?? NO_FILTER)}>
-                    <div class="search-hint-fields">{t('messageList.showingOnly', { filter: filterLabel(applied()!.filter).toLowerCase() })}</div>
+                    <div class="search-hint-fields">{t('messageList.showingOnly', { filter: inSentence(filterLabel(applied()!.filter)) })}</div>
                   </Show>
                   {parts('messageList.try', {
                     from: <code>{'from:'}</code>,
