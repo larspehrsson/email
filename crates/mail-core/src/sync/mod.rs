@@ -204,7 +204,8 @@ struct Shared {
     counts_dirty: Mutex<HashSet<i64>>,
     /// Per folder, the last (server counts, stored counts) that differed and got a sync: counts
     /// that keep disagreeing the same way aren't synced again and again.
-    count_mismatch: Mutex<HashMap<i64, ((u32, u32), (u32, u32))>>,
+    /// Per folder: the server's counts when a disagreement last had it synced, and when.
+    count_mismatch: Mutex<HashMap<i64, ((u32, u32), std::time::Instant)>>,
     urgent: mpsc::UnboundedSender<Job>,
     options: SyncOptions,
 }
@@ -900,17 +901,18 @@ async fn sweep_counts(shared: &Shared, conn: &mut dyn MailSession, only: Option<
                     let stored = shared.store.local_counts(f.id)?;
                     shared.store.set_folder_counts(f.id, stored.0, stored.1)?;
                     // Where they disagree, mail we haven't seen (or still show, or show read when
-                    // it's unread) is waiting: sync it now, once per distinct disagreement. Once
-                    // it's stored, the recount after the sync updates the badge with the list.
+                    // it's unread) is waiting: sync it now, once per change of the server's counts
+                    // (`count_sync_due`). Once it's stored, the recount after the sync updates the
+                    // badge with the list.
                     // Gmail's STATUS of All Mail counts more than SELECTing it lists (113,400 vs
                     // 113,388 on a real account, every message accounted for): only its unread
                     // count can be compared.
                     let total = if conn.gmail() && f.role == Some(FolderRole::All) { stored.0 } else { total };
                     let server = (total, unread);
                     let mut seen = shared.count_mismatch.lock().unwrap();
-                    if stored == server {
-                        seen.remove(&f.id);
-                    } else if seen.insert(f.id, (server, stored)) != Some((server, stored)) {
+                    let now = std::time::Instant::now();
+                    if count_sync_due(seen.get(&f.id).copied(), server, stored, now) {
+                        seen.insert(f.id, (server, now));
                         tracing::info!(folder = f.raw_name, ?server, ?stored, "counts differ; syncing the folder");
                         behind.push(f.id);
                     }
@@ -1898,6 +1900,20 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// How long a disagreement the server's counts keep, after it had the folder synced, waits before
+/// it has it synced again.
+const COUNT_RESYNC: Duration = Duration::from_secs(60 * 60);
+
+/// Whether a folder whose counts (`stored`) differ from the server's should be synced, given the
+/// server's counts at the last such sync and when (`last`). Once per change of the server's: new
+/// mail, or mail read or deleted elsewhere, changes them. Some servers' counts stay wrong (QQ
+/// Mail's STATUS unread count disagrees with its messages' flags, #113), and some flags read back
+/// differently from one sync to the next, so the stored side isn't what's remembered: a
+/// disagreement that stays is synced again only after `COUNT_RESYNC`.
+fn count_sync_due(last: Option<((u32, u32), std::time::Instant)>, server: (u32, u32), stored: (u32, u32), now: std::time::Instant) -> bool {
+    stored != server && last.is_none_or(|(at, when)| at != server || now.duration_since(when) >= COUNT_RESYNC)
+}
+
 /// A refusal's known cause, for the app to say in the user's language (`CoreEvent::ActionFailed`).
 fn failure_code(e: &anyhow::Error) -> Option<&'static str> {
     e.chain().any(|c| c.is::<imap::KeywordsNotKept>()).then_some("keywordsNotKept")
@@ -2277,6 +2293,23 @@ pub const STRATEGIES: &[&str] = &["chunked"];
 #[cfg(test)]
 mod retry_tests {
     use super::*;
+
+    #[test]
+    fn counts_that_stay_wrong_have_a_folder_synced_once_an_hour_and_a_change_at_once() {
+        let t0 = std::time::Instant::now();
+        let (server, stored) = ((296, 0), (296, 20));
+        assert!(count_sync_due(None, server, stored, t0), "a first disagreement");
+        assert!(!count_sync_due(None, server, server, t0), "agreeing");
+        let last = Some((server, t0));
+        // The same server counts, five minutes on: not again, whether ours changed meanwhile or not.
+        assert!(!count_sync_due(last, server, stored, t0 + Duration::from_secs(300)));
+        assert!(!count_sync_due(last, server, (296, 19), t0 + Duration::from_secs(300)));
+        // An hour on: once more.
+        assert!(count_sync_due(last, server, stored, t0 + COUNT_RESYNC));
+        // The server's counts change (new mail, read elsewhere): at once.
+        assert!(count_sync_due(last, (297, 0), stored, t0 + Duration::from_secs(60)));
+        assert!(count_sync_due(last, (296, 1), stored, t0 + Duration::from_secs(60)));
+    }
 
     #[test]
     fn a_bodystructure_the_parser_cant_read_names_its_message() {
