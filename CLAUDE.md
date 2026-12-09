@@ -21,9 +21,10 @@ These rules apply to every change, by people and by agents.
 ## Docs come with the change
 
 - `docs/DEVELOPING.md`: update the section for the part you changed.
-- `README.md`: update the feature list when a feature is added or changed. A visible feature gets
-  a screenshot scene in `app/scripts/screenshots.js` (`npm run screenshots <name>`), shown in the
-  README and on the website's Features page (`site/features.html`).
+- The website's Features page (`site/features.html`) describes each feature: add to it or update it
+  when a feature is added or changed. A visible feature gets a screenshot scene in
+  `app/scripts/screenshots.js` (`npm run screenshots <name>`), shown there. The README's Features
+  list names only the highlights: change it for a headline feature.
 - The README's "Privacy and trust" bullets are also on the website's main page (`site/index.html`):
   change both together.
 

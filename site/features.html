@@ -44,8 +44,13 @@
     </figure>
     <p>On Microsoft 365, a <strong>shared mailbox</strong> you have access to is added by its
     address and opens as an account of its own. An account can also <strong>send as</strong>
-    other addresses, such as an alias, each with its own name and signatures. Replies go out from
-    the address the mail came to.</p>
+    other addresses, such as an alias or a catch-all domain's, each with its own name and
+    signatures, one of them the default. Replies go out from the address the mail came to.</p>
+    <p>Give each account a <strong>nickname and a marker</strong> (a letter and a color, or a
+    picture) to tell them apart, and drag the accounts into your own order. Tags and snooze on
+    Outlook and Microsoft 365 go through Microsoft Graph, which asks your permission once
+    (Settings › Accounts › Tags &amp; snooze); a work or school account may need its administrator
+    to allow it first.</p>
     <figure>
       <a href="screenshots/account.png"><img src="screenshots/account.png" width="1376" height="896" loading="lazy"
         alt="Settings for a Microsoft account, listing its Send as addresses and a shared mailbox"></a>
@@ -61,29 +66,52 @@
       <a href="screenshots/conversation.png"><img src="screenshots/conversation.png" width="1376" height="896" loading="lazy"
         alt="A conversation with a folded line between two messages: 1 message in Sent, Show"></a>
     </figure>
-    <p><strong>Find in a message</strong> with Ctrl+F (⌘F on a Mac), with each match marked.</p>
+    <p>The sender's address shows after their name and the recipients' don't (hover over a name
+    for it); Settings › General › Appearance turns either way round. Right-click a name to write to
+    that person or copy their address. <strong>Attachments</strong> are chips under the sender:
+    click one to open it, right-click to save it or Save As…, and a long list shows three rows and
+    “+N more”. Pictures too wide for the reader shrink to fit; click one to see it at its actual
+    size.</p>
+    <p><strong>Find in a message</strong> with Ctrl+F (⌘F on a Mac), with each match marked;
+    Enter goes to the next one.</p>
     <figure>
       <a href="screenshots/find.png"><img src="screenshots/find.png" width="1376" height="896" loading="lazy"
         alt="The find bar over a message, showing match 1 of 7"></a>
     </figure>
     <p>Pictures in messages are blocked until you choose to load them, so senders can't tell
-    you've opened their mail. If you like, <strong>sender pictures</strong> show beside each
-    message: a contact's own photo, or their company's logo, shown only on mail the company's
-    domain vouches for. They're off until you turn them on, and you choose how far they go.</p>
+    you've opened their mail: load them for one message, always from a sender, or, once you turn
+    it on, from everyone at their company. If you like, <strong>sender pictures</strong> show
+    beside each message: a contact's own photo from Google Contacts, or their company's logo or
+    website icon, shown only on mail the company's domain vouches for, so a forged message gets
+    initials. They're off until you choose how far they go: your contacts' photos only, also
+    companies you write to, or all senders (never for mail in Spam). View options turns them on
+    and off.</p>
+    <p><strong>Check a link before you click it:</strong> point at it and the address it really
+    opens shows at the bottom of the message, with the site in bold. If the link's text is an
+    address for one site but the link goes to another, or the site's name uses look-alike
+    international letters, it says so in red.</p>
+    <p>A message's <strong>source</strong> opens with Ctrl+U (⌘U or ⌥⌘U on a Mac) or a
+    right-click, with Ctrl/⌘+F to find in it.</p>
   </section>
 
   <section id="writing">
     <h2>Writing</h2>
-    <p>Mail is written in its own window, with formatting (or Markdown as you type), pictures
-    pasted into the text and attachments dropped in. Addresses are suggested from the people you
-    write to most. <strong>Signatures</strong> can have pictures, with a default for each address
-    for new mail and for replies. Sending waits 10 seconds, so you can undo it.</p>
+    <p>Mail is written in its own window, with formatting (colors, highlights, headings, code and
+    code blocks, or Markdown as you type), pictures pasted into the text and attachments dropped
+    in. Replies are quoted below your text, with a switch between Reply and Reply all. Addresses
+    are suggested from the people you write to most. <strong>Signatures</strong> can have
+    pictures, with a default for each address for new mail and for replies, switchable in the
+    message. Sending waits 10 seconds, so you can undo it. Drafts open again with a double-click,
+    including ones written on your phone or in another app.</p>
+    <p>Make Email the default in Settings › General, and email links in your browser open a new
+    message in it.</p>
     <figure class="narrow">
       <a href="screenshots/compose.png"><img src="screenshots/compose.png" width="856" height="585" loading="lazy"
         alt="A compose window with address suggestions open"></a>
     </figure>
-    <p><strong>Writing help</strong>, with no subscription: add your own Anthropic API key, then
-    describe a reply in a few words and Email writes it. It can also make what you wrote shorter,
+    <p><strong>Writing help</strong>, with no subscription: add your own Anthropic API key in
+    Settings › AI, then ✨ AI in a message (Ctrl/⌘+J): describe a reply or a new message in a few
+    words and Email writes it. It can also make what you wrote shorter,
     more formal or friendlier, fix the spelling or translate it. You see the result first and
     choose whether to use it.</p>
     <figure class="narrow">
@@ -94,14 +122,21 @@
 
   <section id="organizing">
     <h2>Organizing</h2>
-    <p><strong>Sort and group</strong> the list by date, by sender, or by size to find what takes
-    the space. Filter it to unread, starred or mail with attachments.</p>
+    <p><strong>Sort and group</strong> the list from View options: by date received (Today,
+    Yesterday, this week's days, the last weeks and months), by sender or recipient, A to Z, with
+    each person's messages under their name, or by size, largest first, to find what takes the
+    space. Click a group's arrow to fold it to its header; Alt-click (⌥-click on a Mac) folds them
+    all. <strong>Filter</strong> it to unread or read mail, starred, or mail with attachments.
+    Clicking the unread count above the list shows only unread mail, and the message count shows
+    everything again. In Sent and Drafts each message shows who it went to.</p>
     <figure>
       <a href="screenshots/sorted.png"><img src="screenshots/sorted.png" width="1376" height="896" loading="lazy"
         alt="A folder sorted by sender, each sender's messages grouped under their name"></a>
     </figure>
-    <p><strong>Tags</strong> are colored labels you add with a key from 1 to 9. They're shared with
-    Thunderbird, and on Microsoft accounts they're Outlook categories, so other apps show them too.</p>
+    <p><strong>Tags</strong> are colored labels you add with a key from 1 to 9, shown as dots in
+    the list. Click a tag on a message for all the mail with it, in every account. They're shared
+    with Thunderbird, and on Microsoft accounts they're Outlook categories, so other apps show them
+    too.</p>
     <figure>
       <a href="screenshots/tags.png"><img src="screenshots/tags.png" width="1376" height="896" loading="lazy"
         alt="The Tag menu open on a tagged message"></a>
@@ -113,20 +148,36 @@
       <a href="screenshots/snooze.png"><img src="screenshots/snooze.png" width="1376" height="896" loading="lazy"
         alt="The snooze menu: times offered, and a calendar with a day and time chosen"></a>
     </figure>
-    <p><strong>Folders</strong> can be made, renamed and deleted from the sidebar, and messages
-    dragged onto them. Keep the folders you use most at the top as favorites. Empty Trash or Spam
-    with a right-click. Select several
-    messages, or all of them, to move, delete, mark or tag them together.</p>
+    <p><strong>Folders</strong> are made, renamed and deleted with a right-click in the sidebar
+    (New folder…, New subfolder…). A deleted folder goes into Trash with its mail and its
+    subfolders, and Undo puts it back; deleting it from Trash removes it for good, asked first. On
+    Gmail it's the label that goes: its mail keeps its other labels and stays in All Mail. Empty
+    Trash or Spam with a right-click; Undo takes it back for a few seconds. Drag messages onto a
+    folder to move them, with Undo after.</p>
+    <p>Right-click a folder › Add to favorites to keep it at the top, above the accounts, where it
+    stays while the folders scroll; drag favorites, or Alt+↑/↓, to change their order. Select
+    several messages (Ctrl/⌘-click, Shift-click, or Ctrl/⌘+A for all) to move, delete, mark or
+    tag them together, or forward them as attachments. Marking mail as spam or not spam also
+    teaches your provider's spam filter.</p>
   </section>
 
   <section id="search">
     <h2>Search</h2>
     <p>Results appear as you type, from senders, recipients, subjects, the text of your mail and
-    the names of attachments, in every account at once or just one folder. Narrow it down with
-    <code>from:</code>, <code>to:</code>, <code>subject:</code>, <code>"exact phrases"</code> and
-    <code>-exclusions</code>. The words you searched for are marked in the message you open.
-    Mail that's only in Trash or Spam stays out unless you ask for it: the count says how many
-    more are there, a click away.</p>
+    the names of attachments (and, if you turn it on, the text in PDFs and plain-text files on your
+    computer), in every account at once, every folder of one, or just one folder. Narrow it down
+    with <code>from:</code>, <code>to:</code>, <code>subject:</code>, <code>body:</code>,
+    <code>attachment:</code>, <code>header:</code>, <code>"exact phrases"</code> and
+    <code>-exclusions</code>, and by state: <code>is:starred</code>, <code>is:unread</code>,
+    <code>is:read</code> and <code>has:attachment</code>. The words you searched for are marked in
+    the message you open.</p>
+    <p>The options beside the search field set where it looks and what plain words match in
+    (“Match in”): any of subject, sender, recipients, text and attachments, and the headers if you
+    tick them, to find calendar invitations or mail sent with a certain program. Mail that's only
+    in Trash or Spam stays out unless you ask for it: the count says how many more are there, a
+    click away, or tick Trash and Spam to always include them. Results sort and filter with View
+    options, as a folder does. Select several, or all of them, to archive, delete, tag or move them
+    at once, each from the folder it's in.</p>
     <figure>
       <a href="screenshots/search.png"><img src="screenshots/search.png" width="1376" height="896" loading="lazy"
         alt="Search results for from:sarah roadmap, with the first one open"></a>
@@ -135,7 +186,9 @@
     over the results and give it a name. Each looks where it looked when you saved it, in every
     account or just one folder, and shows how many of its messages are unread. Save a tag's search
     and it shows with the tag's color; a search for one sender, recipient or attachment shows a
-    person, an arrow or a paperclip.</p>
+    person, an arrow or a paperclip. A saved search keeps matching in the fields it had, whatever
+    the search is set to now; <code>is:starred</code> shows with a star. Right-click one to
+    rename, move or remove it.</p>
     <figure>
       <a href="screenshots/saved-searches.png"><img src="screenshots/saved-searches.png" width="1376" height="896" loading="lazy"
         alt="Saved searches in Favorites, beside a favorite folder, one open with its results"></a>
@@ -144,9 +197,10 @@
 
   <section id="people">
     <h2>People</h2>
-    <p><strong>Everything from a sender</strong> is a keypress away: a panel beside the message
-    lists all their mail, in every folder. Select it all to archive, delete or move it at once,
-    the quickest way to clear out a newsletter.</p>
+    <p><strong>Everything from a sender</strong> is a keypress away (Ctrl/⌘+2): a panel beside the
+    message lists all their mail, in every folder. Select it all to archive, delete or move it at
+    once, the quickest way to clear out a newsletter or file all of someone's mail; the next
+    message opens in its place. The list's keys work there too, on what you've picked.</p>
     <figure>
       <a href="screenshots/sender.png"><img src="screenshots/sender.png" width="1376" height="896" loading="lazy"
         alt="The sender panel beside a message, with three of the sender's messages selected"></a>
@@ -154,14 +208,18 @@
     <p><strong>Unsubscribe</strong> from a newsletter with the button beside its sender. It uses
     the unsubscribe address in the message's headers: one click where the list allows it and its
     signature checks out, otherwise the email the list asks for, or its page in your browser.
-    Hover over it to see how many of the list's messages you have, and how many you've read.</p>
+    Nothing is sent until you confirm. Hover over it to see how many of the list's messages you
+    have, and how many you've read. Afterward you can move them all to Trash or archive them, and
+    the button says “Unsubscribed” on later mail from the list.</p>
     <figure>
       <a href="screenshots/unsubscribe.png"><img src="screenshots/unsubscribe.png" width="1376" height="896" loading="lazy"
         alt="A newsletter's Unsubscribe button, its tooltip counting the list's messages"></a>
     </figure>
-    <p>The <strong>address book</strong> keeps the people you know, with their addresses, phone
-    numbers, company and notes. It can sync both ways with Google Contacts, and anyone in it comes
-    first when you type an address.</p>
+    <p>The <strong>address book</strong> (Ctrl/⌘+Shift+B) keeps the people you know, with their
+    addresses, phone numbers, company and notes. It can sync both ways with Google Contacts, whose
+    groups (Starred, Family…) then show in the sidebar, switched between Mail and Contacts at its
+    top. Add someone from the sender panel in one click; anyone in it comes first when you type an
+    address.</p>
     <figure>
       <a href="screenshots/contacts.png"><img src="screenshots/contacts.png" width="1376" height="896" loading="lazy"
         alt="The address book, with a contact open"></a>
@@ -171,13 +229,15 @@
   <section id="keyboard">
     <h2>Keyboard and getting around</h2>
     <p>There's a keyboard shortcut for everything. Choose Gmail-style or Thunderbird-style keys and
-    change any of them, and press <kbd>?</kbd> to see them all.</p>
+    change any of them, and press <kbd>?</kbd> to see them all. In a conversation, Enter moves onto
+    its messages, ↑/↓ go between them and Enter opens or closes one. Ctrl+M minimizes a window on
+    Linux and Windows, as ⌘M does on a Mac.</p>
     <figure>
       <a href="screenshots/shortcuts.png"><img src="screenshots/shortcuts.png" width="1376" height="896" loading="lazy"
         alt="The sheet of keyboard shortcuts"></a>
     </figure>
-    <p>Jump to any folder in any account by typing a few letters of its name, or fold the sidebar
-    into a slim rail to give the mail more room.</p>
+    <p>Jump to any folder in any account by typing a few letters of its name (Ctrl/⌘+G), or fold
+    the sidebar into a slim rail to give the mail more room (Ctrl/⌘+1).</p>
     <figure>
       <a href="screenshots/goto.png"><img src="screenshots/goto.png" width="1376" height="896" loading="lazy"
         alt="The folder switcher, filtered as you type"></a>
@@ -190,8 +250,8 @@
 
   <section id="themes">
     <h2>Themes</h2>
-    <p>Light, dark, or following your system, plus Paper (warm paper with a terracotta accent)
-    and Solarized light and dark. Messages themselves stay on white, as they were written.</p>
+    <p>Light, dark, or following your system, plus Paper (warm paper with a terracotta accent,
+    light or dark with the system) and Solarized light and dark. Messages themselves stay on white, as they were written.</p>
     <figure>
       <a href="screenshots/paper.png"><img src="screenshots/paper.png" width="1376" height="896" loading="lazy"
         alt="Email in the Paper theme"></a>
@@ -205,9 +265,10 @@
   <section id="ai-apps">
     <h2>AI apps</h2>
     <p>If you use Claude Desktop, Claude Code or another app that speaks MCP, you can let it read,
-    search, draft and tidy your mail. It's off until you turn it on, and deleting or sending always
-    asks you first. You can also ask Claude about a message's source: is it genuine, who really
-    sent it, why wasn't it marked as spam.</p>
+    search, draft and tidy your mail (Settings › AI apps). It's off until you turn it on, and
+    deleting or sending always asks you first. While it's on, right-click a message › Copy message
+    ID to point the AI app at it: “draft a reply to Email message 50834”. You can also ask Claude
+    about a message's source: is it genuine, who really sent it, why wasn't it marked as spam.</p>
   </section>
 
   <section id="settings">
@@ -216,7 +277,8 @@
     and the keyboard. Anything that contacts a service, such as sender pictures, Google Contacts
     or writing help, is off until you turn it on, and says what it contacts. Notifications can be
     set for each account too: a mailbox you only keep an eye on can show less, be silent, or not
-    notify of new mail at all.</p>
+    notify of new mail at all. The app is in English, Danish, German or Simplified Chinese
+    (Settings › General › Language; the translations are drafts).</p>
     <figure>
       <a href="screenshots/keyboard.png"><img src="screenshots/keyboard.png" width="1376" height="896" loading="lazy"
         alt="Settings, open at Keyboard, with each shortcut's keys"></a>
@@ -224,11 +286,19 @@
     <p>To set up <strong>another computer the same way</strong>, send your settings to yourself:
     your accounts (without their passwords), signatures, tags, picture rules and options go in a
     message. Open it on the other computer and import them: each account is added or overwritten,
-    and anything you untick stays as it is. Keep the message for the next one.</p>
+    and anything you untick stays as it is. Each new account asks for its sign-in, and its shared
+    mailboxes come with it. Keep the message for the next one. Account pictures and AI apps aren't
+    carried yet.</p>
     <figure>
       <a href="screenshots/settings-import.png"><img src="screenshots/settings-import.png" width="1376" height="896" loading="lazy"
         alt="Importing settings from a message: each account new or to overwrite, and the settings"></a>
     </figure>
+    <p><strong>Export and remove:</strong> Settings › Accounts › Export… saves an account's mail as
+    mbox files, one per folder, that other mail apps import, downloading any attachments first.
+    Remove account… deletes what's on this computer; the mail on the server stays. Afterward Email
+    offers to compact its data, giving the space back to the disk (also under Settings ›
+    Accounts); it says how much first. Something not working? Settings › Troubleshooting shows the
+    app's log.</p>
   </section>
 
   <p><a class="button" href="https://github.com/rickhall/email/releases/tag/latest">Download</a></p>

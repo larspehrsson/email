@@ -1,7 +1,7 @@
 name: pages
 
 # The website (site/): the app's home page, its features and the privacy policy, which Google's
-# sign-in screen links to. The pictures are the README's, docs/screenshots/, copied in here.
+# sign-in screen links to. The pictures are docs/screenshots/, copied in here.
 # The custom domain is set in the repository's Settings › Pages, not here.
 # Actions are pinned to a commit (its tag in a comment), as in build.yml.
 

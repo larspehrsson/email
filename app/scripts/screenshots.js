@@ -1,4 +1,4 @@
-// The README's screenshots (docs/screenshots/*.png), taken from the browser preview and its mock
+// The screenshots for the website and the README (docs/screenshots/*.png), taken from the browser preview and its mock
 // backend (src/mock.ts: John Doe, invented mail). Run after UI changes:
 //
 //   cd app && npm run screenshots              # every scene
