@@ -903,11 +903,13 @@ async fn a_renamed_folder_keeps_its_mail_and_takes_its_subfolders_along() {
 }
 
 /// A relay to the test IMAP server that ends TLS itself (with the test server's certificate)
-/// and can take a keyword out of the STORE commands passing through: the server answers OK and
-/// doesn't keep it, as some do (QQ Mail) while listing `\*` among their permanent flags.
+/// and can play QQ Mail: take a keyword out of the STORE commands passing through (the server
+/// answers OK and doesn't keep it, though it lists `\*` among its permanent flags), and change
+/// what the server says (`rewrite`: a BODYSTRUCTURE without a media type).
 struct DroppingRelay {
     port: u16,
     drop: Arc<std::sync::Mutex<Option<String>>>,
+    rewrite: Arc<std::sync::Mutex<Option<(Vec<u8>, Vec<u8>)>>>,
 }
 
 impl DroppingRelay {
@@ -927,10 +929,12 @@ impl DroppingRelay {
         let listener = tokio::net::TcpListener::bind((to.0.as_str(), 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let drop: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
-        let dropping = drop.clone();
+        let rewrite: Arc<std::sync::Mutex<Option<(Vec<u8>, Vec<u8>)>>> = Arc::default();
+        let (dropping, rewriting) = (drop.clone(), rewrite.clone());
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
-                let (server_tls, client_tls, to, dropping) = (server_tls.clone(), client_tls.clone(), to.clone(), dropping.clone());
+                let (server_tls, client_tls, to, dropping, rewriting) =
+                    (server_tls.clone(), client_tls.clone(), to.clone(), dropping.clone(), rewriting.clone());
                 tokio::spawn(async move {
                     let Ok(client) = tokio_rustls::TlsAcceptor::from(server_tls).accept(client).await else { return };
                     let Ok(tcp) = tokio::net::TcpStream::connect((to.0.as_str(), to.1)).await else { return };
@@ -962,11 +966,34 @@ impl DroppingRelay {
                             }
                         }
                     });
-                    let _ = tokio::io::copy(&mut sr, &mut cw).await;
+                    // Server to client, a line at a time too, `rewrite` applied.
+                    let mut buf = vec![0u8; 16 * 1024];
+                    let mut pending = Vec::new();
+                    while let Ok(n) = sr.read(&mut buf).await {
+                        if n == 0 {
+                            break;
+                        }
+                        pending.extend_from_slice(&buf[..n]);
+                        while let Some(end) = pending.windows(2).position(|w| w == b"\r\n") {
+                            let mut line: Vec<u8> = pending.drain(..end + 2).collect();
+                            if let Some((from, to)) = rewriting.lock().unwrap().as_ref() {
+                                if let Some(i) = line.windows(from.len()).position(|w| w == from.as_slice()) {
+                                    line.splice(i..i + from.len(), to.iter().copied());
+                                }
+                            }
+                            if cw.write_all(&line).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
                 });
             }
         });
-        DroppingRelay { port, drop }
+        DroppingRelay { port, drop, rewrite }
+    }
+
+    fn rewrite(&self, from: &str, to: &str) {
+        *self.rewrite.lock().unwrap() = Some((from.as_bytes().to_vec(), to.as_bytes().to_vec()));
     }
 
     fn drop_keyword(&self, k: &str) {
@@ -1011,4 +1038,24 @@ async fn a_tag_the_server_takes_but_drops_is_undone_and_tags_go_off_for_the_acco
     assert!(!flags_on_server(&mut other, "INBOX", uid).await.iter().any(|f| f.contains("$label2")));
     // A new tag is refused before it's tried.
     assert!(a.core.apply_action(Action::Tag { keyword: "$label3".into(), on: true }, &[id], inbox.id).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_the_server_describes_without_a_type_comes_down_whole_and_the_others_as_usual() {
+    let Some(mut s) = servers() else { return };
+    let user = new_user("nil-type");
+    let mut other = other_client(&s, &user).await;
+    for n in 1..=5 {
+        append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, &format!("Body {n}"), n), None).await;
+    }
+    let odd = on_server(&mut other, "INBOX", "Body 3").await[0];
+    // QQ Mail's way: `(NIL NIL ("CHARSET" …` where the type and subtype go.
+    let relay = DroppingRelay::start(s.imap.clone()).await;
+    relay.rewrite(&format!("UID {odd} BODYSTRUCTURE (\"text\" \"plain\""), &format!("UID {odd} BODYSTRUCTURE (NIL NIL"));
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    until("the messages", 30, || a.messages(FolderRole::Inbox).len() == 5).await;
+    let ids: Vec<i64> = a.messages(FolderRole::Inbox).iter().map(|m| m.id).collect();
+    until("every body, the odd one's too", 60, || ids.iter().all(|&id| a.core.get_message(id).unwrap().is_some())).await;
 }

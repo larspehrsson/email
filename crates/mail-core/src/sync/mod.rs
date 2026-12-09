@@ -2156,6 +2156,11 @@ async fn body_task(shared: Arc<Shared>) -> Result<()> {
                 if !batch.is_empty() && bytes + cost > BODY_BATCH_BYTES {
                     break;
                 }
+                // One that failed before goes alone (whole), not as the last of a batch it would
+                // make whole too.
+                if failures.contains_key(&id) && !batch.is_empty() {
+                    continue;
+                }
                 bytes += cost;
                 batch.push(id);
                 // After a failure, go one message at a time to isolate the culprit.
@@ -2204,9 +2209,24 @@ async fn body_task(shared: Arc<Shared>) -> Result<()> {
                 inflight.remove(id);
             }
         }
-        // Count a failure against every message that didn't make it.
+        // Count a failure against every message that didn't make it; or, when the server's
+        // description of one couldn't be read (QQ Mail's `NIL NIL` type), just that one: the
+        // others come down as usual, it comes down whole.
         let stored = result.as_ref().map(|s| s.clone()).unwrap_or_default();
-        let failed: Vec<i64> = batch.iter().copied().filter(|id| !stored.contains(id)).collect();
+        let culprit = result.as_ref().err().and_then(unreadable_bodystructure).and_then(|uid| {
+            batch.iter().copied().find(|&id| {
+                shared.store.body_location(id, preferred, shared.service.addressing()).ok().flatten().is_some_and(|loc| {
+                    matches!(Address::of(&loc, shared.service.addressing()), Some(Address::Uid(u)) if u == uid)
+                })
+            })
+        });
+        let failed: Vec<i64> = match culprit {
+            Some(id) => {
+                tracing::info!(id, "the server's description of a message can't be read: it comes down whole, the others as usual");
+                vec![id]
+            }
+            None => batch.iter().copied().filter(|id| !stored.contains(id)).collect(),
+        };
         if !failed.is_empty() {
             let mut failures = shared.body_failures.lock().unwrap();
             for id in &failed {
@@ -2232,6 +2252,18 @@ async fn body_task(shared: Arc<Shared>) -> Result<()> {
     }
 }
 
+/// The UID of the message whose BODYSTRUCTURE the parser couldn't read, from its error: the
+/// response it stopped at starts with that message's (`* 112 FETCH (UID 34886 BODYSTRUCTURE
+/// (NIL NIL …`).
+fn unreadable_bodystructure(e: &anyhow::Error) -> Option<u32> {
+    let text = crate::imap::readable(e);
+    let at = text.find("input: ")?;
+    let rest = &text[at..];
+    let uid = rest.find("UID ")? + 4;
+    let digits: String = rest[uid..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    rest[uid + digits.len()..].starts_with(" BODYSTRUCTURE").then(|| digits.parse().ok()).flatten()
+}
+
 /// Look up a header strategy by name (for the benchmark CLI and settings).
 pub fn strategy_by_name(name: &str, chunk: u32) -> Option<Arc<dyn HeaderSync>> {
     match name {
@@ -2245,6 +2277,21 @@ pub const STRATEGIES: &[&str] = &["chunked"];
 #[cfg(test)]
 mod retry_tests {
     use super::*;
+
+    #[test]
+    fn a_bodystructure_the_parser_cant_read_names_its_message() {
+        // As QQ Mail's came, in the log of #113.
+        let e = anyhow::anyhow!(
+            "io: Error(Error {{ input: \"* 112 FETCH (UID 34886 BODYSTRUCTURE (NIL NIL (\\\"CHARSET\\\" \\\"GB2312\\\") NIL NIL \\\"QUOTED-PRINTABLE\\\" 1912 NIL NIL NIL)) * 113 FETCH (UID 34887 BODYSTRUCTURE ((\\\"TEXT\\\"\", code: TakeWhile1 }}) during parsing of \"* 112 FETCH (UID 34886 BODYSTRUCTURE (NIL NIL\""
+        );
+        assert_eq!(unreadable_bodystructure(&e), Some(34886));
+        // The bytes as the parser gives them, before `readable` turns them into text.
+        let bytes: Vec<String> = b"* 9 FETCH (UID 41 BODYSTRUCTURE (NIL NIL".iter().map(|b| b.to_string()).collect();
+        let e = anyhow::anyhow!("io: Error(Error {{ input: [{}], code: TakeWhile1 }})", bytes.join(", "));
+        assert_eq!(unreadable_bodystructure(&e), Some(41));
+        assert_eq!(unreadable_bodystructure(&anyhow::anyhow!("connection reset")), None);
+        assert_eq!(unreadable_bodystructure(&anyhow::anyhow!("io: input: \"* 3 FETCH (UID 7 FLAGS (\\\\Seen))\"")), None);
+    }
 
     #[test]
     fn a_tag_the_server_dropped_is_a_refusal_with_a_code_the_app_says_in_its_language() {
