@@ -1,3 +1,4 @@
+import { t } from '../locales';
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { pastedPictures } from '../lib/pictures';
 import { Editor } from '@tiptap/core';
@@ -22,7 +23,7 @@ import { ImageIcon } from './Icons';
 /** An address that sends with a signature (its own choice or its account's): for new messages,
  *  replies or both. */
 type Use = { accountId: number; email: string; new: boolean; reply: boolean };
-const useText = (u: Use) => (u.new && u.reply ? 'new messages and replies' : u.new ? 'new messages' : 'replies');
+const useText = (u: Use) => t(u.new && u.reply ? 'signatures.use.both' : u.new ? 'signatures.use.new' : 'signatures.use.reply');
 
 export function SignaturesSection() {
   const [current, setCurrent] = createSignal<number | null>(null);
@@ -47,7 +48,7 @@ export function SignaturesSection() {
     }
     if (
       needsHtml(htmlDraft()) &&
-      !(await confirmDialog("The simple editor can't keep colors, fonts or tables: they'd be lost. Switch anyway?", 'Switch'))
+      !(await confirmDialog(t('signatures.switchConfirm'), t('signatures.switch')))
     )
       return;
     loading = true;
@@ -67,7 +68,7 @@ export function SignaturesSection() {
         const at = pos ?? editor.state.selection.to;
         editor.chain().focus().insertContentAt(at, { type: 'image', attrs: p }).run();
       } catch {
-        setMsg(`Couldn’t read the picture ${f.name || ''}`.trim());
+        setMsg(t('signatures.pictureUnreadable', { name: f.name || '' }).trim());
       }
     }
   }
@@ -86,7 +87,7 @@ export function SignaturesSection() {
           horizontalRule: false,
           link: { openOnClick: false, autolink: true, defaultProtocol: 'https' },
         }),
-        Placeholder.configure({ placeholder: 'Your name, title, phone… (paste or drop a logo too)' }),
+        Placeholder.configure({ placeholder: t('signatures.placeholder') }),
         // Pictures sit in the text (a logo beside a name), drag a corner to size them; kept as
         // data: URLs, sent as inline parts (the core's compose::inline_images).
         Image.configure({
@@ -156,7 +157,7 @@ export function SignaturesSection() {
     const id = current();
     if (id == null || !editor) return;
     if (!name().trim()) {
-      setMsg('A signature needs a name.');
+      setMsg(t('signatures.needsName'));
       return;
     }
     try {
@@ -175,7 +176,7 @@ export function SignaturesSection() {
     }
     const n = sigs().signatures.length + 1;
     try {
-      const id = await api.saveSignature(null, n === 1 ? 'Signature' : `Signature ${n}`, '');
+      const id = await api.saveSignature(null, n === 1 ? t('signatures.newName') : t('signatures.newNameNumbered', { n }), '');
       await reloadSignatures();
       setCurrent(id);
       queueMicrotask(() => {
@@ -190,8 +191,8 @@ export function SignaturesSection() {
   async function remove() {
     const s = sigs().signatures.find((x) => x.id === current());
     const n = s ? usedBy(s.id).length : 0;
-    const text = n === 0 ? '' : n === 1 ? ' The address using it will send without it.' : ` The ${n} addresses using it will send without it.`;
-    if (!s || !(await confirmDialog(`Delete the signature “${s.name}”?${text}`, 'Delete'))) return;
+    const text = !s ? '' : n === 0 ? t('signatures.deleteConfirm', { name: s.name }) : t('signatures.deleteConfirmUsed', { name: s.name, count: n });
+    if (!s || !(await confirmDialog(text, t('signatures.delete')))) return;
     clearTimeout(saveTimer);
     saveTimer = undefined;
     try {
@@ -242,14 +243,14 @@ export function SignaturesSection() {
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => editor && run(editor)}
     >
-      {label === 'Bold' ? 'B' : label === 'Italic' ? 'I' : label === 'Underline' ? 'U' : '•'}
+      {mark === 'bold' ? 'B' : mark === 'italic' ? 'I' : mark === 'underline' ? 'U' : '•'}
     </button>
   );
 
   return (
     <div class="st-body st-sigs">
       <div class="sig-cols">
-        <div class="sig-list" role="listbox" aria-label="Signatures">
+        <div class="sig-list" role="listbox" aria-label={t('signatures.list')}>
           <For each={sigs().signatures}>
             {(s) => (
               <button
@@ -264,7 +265,7 @@ export function SignaturesSection() {
             )}
           </For>
           <button class="link-btn sig-add" onClick={() => void add()}>
-            + New signature
+            {t('signatures.add')}
           </button>
         </div>
         <div class="sig-edit" classList={{ empty: current() == null }}>
@@ -272,8 +273,8 @@ export function SignaturesSection() {
             ref={nameInput}
             class="st-input sig-name"
             type="text"
-            placeholder="Name"
-            aria-label="Signature name"
+            placeholder={t('signatures.name')}
+            aria-label={t('signatures.nameLabel')}
             disabled={current() == null}
             value={name()}
             onInput={(e) => {
@@ -281,16 +282,16 @@ export function SignaturesSection() {
               changed();
             }}
           />
-          <div class="sig-toolbar" role="toolbar" aria-label="Formatting">
-            {fmt('Bold', 'bold', `${MOD}B`, (e) => e.chain().focus().toggleBold().run())}
-            {fmt('Italic', 'italic', `${MOD}I`, (e) => e.chain().focus().toggleItalic().run())}
-            {fmt('Underline', 'underline', `${MOD}U`, (e) => e.chain().focus().toggleUnderline().run())}
-            {fmt('Bulleted list', 'bulletList', '', (e) => e.chain().focus().toggleBulletList().run())}
+          <div class="sig-toolbar" role="toolbar" aria-label={t('signatures.formatting')}>
+            {fmt(t('signatures.bold'), 'bold', `${MOD}B`, (e) => e.chain().focus().toggleBold().run())}
+            {fmt(t('signatures.italic'), 'italic', `${MOD}I`, (e) => e.chain().focus().toggleItalic().run())}
+            {fmt(t('signatures.underline'), 'underline', `${MOD}U`, (e) => e.chain().focus().toggleUnderline().run())}
+            {fmt(t('signatures.bulletList'), 'bulletList', '', (e) => e.chain().focus().toggleBulletList().run())}
             <button
               class="fmt-btn sig-pic-btn"
               tabIndex={-1}
-              title="Insert a picture (or paste or drop one)"
-              aria-label="Insert picture"
+              title={t('signatures.pictureTitle')}
+              aria-label={t('signatures.picture')}
               disabled={current() == null || mode() === 'html'}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => pictureInput.click()}
@@ -312,12 +313,12 @@ export function SignaturesSection() {
               class="fmt-btn sig-html-btn"
               classList={{ on: mode() === 'html' }}
               aria-pressed={mode() === 'html'}
-              title={mode() === 'html' ? 'Back to the simple editor' : 'Edit as HTML (paste a signature made elsewhere, with colors and layout)'}
+              title={mode() === 'html' ? t('signatures.htmlOff') : t('signatures.htmlOn')}
               disabled={current() == null}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => void switchMode()}
             >
-              HTML
+              {t('signatures.html')}
             </button>
           </div>
           <div
@@ -329,16 +330,16 @@ export function SignaturesSection() {
           <Show when={mode() === 'html'}>
             <textarea
               class="st-input sig-html"
-              aria-label="Signature HTML"
+              aria-label={t('signatures.htmlLabel')}
               spellcheck={false}
-              placeholder="Paste the signature's HTML here"
+              placeholder={t('signatures.htmlPlaceholder')}
               value={htmlDraft()}
               onInput={(e) => {
                 setHtmlDraft(e.currentTarget.value);
                 changed();
               }}
             />
-            <div class="sig-preview-label st-muted">As it's sent (scripts and the like taken out):</div>
+            <div class="sig-preview-label st-muted">{t('signatures.preview')}</div>
             {/* The core's sanitized copy, never the raw text. */}
             <div class="sig-preview" innerHTML={savedHtml()} />
           </Show>
@@ -346,10 +347,10 @@ export function SignaturesSection() {
           <Show when={current()}>
             {(id) => (
               <div class="sig-used">
-                <div class="sig-used-title">Used by</div>
+                <div class="sig-used-title">{t('signatures.usedBy')}</div>
                 <Show
                   when={usedBy(id()).length}
-                  fallback={<p class="st-muted sig-used-none">Not used by any address yet. Choose it on an account’s page, under Accounts.</p>}
+                  fallback={<p class="st-muted sig-used-none">{t('signatures.unused')}</p>}
                 >
                   <div class="sig-used-list">
                     <For each={usedBy(id())}>
@@ -357,7 +358,7 @@ export function SignaturesSection() {
                         <>
                           <button
                             class="link-btn sig-used-addr"
-                            title={`Change it on ${u.email}’s account page`}
+                            title={t('signatures.changeOn', { email: u.email })}
                             onClick={() => showAccountPage(u.accountId)}
                           >
                             {u.email}
@@ -376,12 +377,12 @@ export function SignaturesSection() {
           <Show when={current() != null}>
             <div class="sig-foot">
               <button class="link-btn sig-delete" onClick={() => void remove()}>
-                Delete signature…
+                {t('signatures.deleteButton')}
               </button>
             </div>
           </Show>
           <Show when={current() == null}>
-            <p class="st-muted sig-none">No signatures yet. Add one, then choose where it’s used on each account’s page, under Accounts.</p>
+            <p class="st-muted sig-none">{t('signatures.none')}</p>
           </Show>
         </div>
       </div>

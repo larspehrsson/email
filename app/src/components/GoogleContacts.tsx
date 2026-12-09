@@ -1,3 +1,4 @@
+import { parts, t } from '../locales';
 import { createSignal, Show } from 'solid-js';
 import { api, errorMessage, type Account } from '../api';
 import { reloadCards } from '../lib/addressBook';
@@ -8,12 +9,12 @@ import { confirmDialog } from './Actions';
 // the address book. Needs an OAuth client of the user's own the first time (docs/GOOGLE.md), the
 // same one that signs in to Gmail (`GoogleClientForm`, also in the add-account form).
 
-const ago = (t: number) => {
-  const s = Math.max(0, Date.now() / 1000 - t);
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return new Date(t * 1000).toLocaleDateString();
+const ago = (when: number) => {
+  const s = Math.max(0, Date.now() / 1000 - when);
+  if (s < 60) return t('googleContacts.ago.justNow');
+  if (s < 3600) return t('googleContacts.ago.minutes', { n: Math.round(s / 60) });
+  if (s < 86400) return t('googleContacts.ago.hours', { n: Math.round(s / 3600) });
+  return new Date(when * 1000).toLocaleDateString();
 };
 
 /** The user's own Google OAuth client, asked for the first time it's needed. Not a <form>: it
@@ -36,21 +37,20 @@ export function GoogleClientForm(props: { onDone: () => void; onCancel?: () => v
   return (
     <div class="gc-client" onKeyDown={(e) => e.key === 'Enter' && e.target instanceof HTMLInputElement && void save(e)}>
       <p class="st-muted">
-        For now, Google lets this app sign in to your mail or contacts only through an OAuth client of your own (free,
-        made once in Google Cloud Console: a <b>Desktop app</b> client). One client serves all your Google accounts.{' '}
+        {parts('googleContacts.client.about', { kind: <b>{t('googleContacts.client.desktopApp')}</b> })}{' '}
         <a href="https://github.com/rickhall/email/blob/main/docs/GOOGLE.md" target="_blank" rel="noreferrer">
-          How to make one
+          {t('googleContacts.client.howTo')}
         </a>
       </p>
-      <input class="st-input" type="text" placeholder="Client ID (…apps.googleusercontent.com)" aria-label="Google client ID" spellcheck={false} value={id()} onInput={(e) => setId(e.currentTarget.value)} />
-      <input class="st-input" type="password" placeholder="Client secret" aria-label="Google client secret" autocomplete="off" value={secret()} onInput={(e) => setSecret(e.currentTarget.value)} />
+      <input class="st-input" type="text" placeholder={t('googleContacts.client.idPlaceholder')} aria-label={t('googleContacts.client.idLabel')} spellcheck={false} value={id()} onInput={(e) => setId(e.currentTarget.value)} />
+      <input class="st-input" type="password" placeholder={t('googleContacts.client.secretPlaceholder')} aria-label={t('googleContacts.client.secretLabel')} autocomplete="off" value={secret()} onInput={(e) => setSecret(e.currentTarget.value)} />
       <span class="gc-actions">
         <button class="btn primary" type="button" onClick={(e) => void save(e)} disabled={!id().trim()}>
-          Save client
+          {t('googleContacts.client.save')}
         </button>
         <Show when={props.onCancel}>
           <button class="btn secondary" type="button" onClick={() => props.onCancel?.()}>
-            Cancel
+            {t('common.cancel')}
           </button>
         </Show>
       </span>
@@ -74,13 +74,13 @@ export function GoogleContactsField(props: { account: Account }) {
       setAskClient(true);
       return;
     }
-    setBusy('Waiting for the sign-in in your browser…');
+    setBusy(t('googleContacts.waiting'));
     setMsg(null);
     try {
       const email = await api.googleConnect(props.account.id);
       await reloadCards();
       await reloadGoogleStatus();
-      if (email.toLowerCase() !== props.account.email.toLowerCase()) setMsg(`Connected as ${email}, not ${props.account.email}.`);
+      if (email.toLowerCase() !== props.account.email.toLowerCase()) setMsg(t('googleContacts.connectedAs', { email, account: props.account.email }));
     } catch (err) {
       setMsg(errorMessage(err));
     } finally {
@@ -91,8 +91,8 @@ export function GoogleContactsField(props: { account: Account }) {
     const l = link();
     if (!l) return;
     const ok = await confirmDialog(
-      `Stop syncing ${l.googleEmail}'s contacts? Its ${l.count} contacts leave this address book; nothing changes in Google.`,
-      'Disconnect',
+      t('googleContacts.disconnectConfirm', { email: l.googleEmail, count: l.count }),
+      t('googleContacts.disconnect'),
     );
     if (!ok) return;
     await api.googleDisconnect(props.account.id).catch((e) => setMsg(errorMessage(e)));
@@ -100,7 +100,7 @@ export function GoogleContactsField(props: { account: Account }) {
     await reloadGoogleStatus();
   }
   async function syncNow() {
-    setBusy('Syncing…');
+    setBusy(t('googleContacts.syncing'));
     setMsg(null);
     await syncGoogle(props.account.id);
     setBusy(null);
@@ -124,9 +124,9 @@ export function GoogleContactsField(props: { account: Account }) {
             }
           >
             <span class="gc-line">
-              <span class="st-muted">Not connected</span>
+              <span class="st-muted">{t('googleContacts.notConnected')}</span>
               <button class="link-btn st-field-action" disabled={!!busy()} onClick={() => void connect()}>
-                Connect…
+                {t('googleContacts.connect')}
               </button>
             </span>
           </Show>
@@ -136,10 +136,13 @@ export function GoogleContactsField(props: { account: Account }) {
           <span class="gc-linked">
             <span class="gc-line">
             <span class="st-oneline">
-              {l().count} {l().count === 1 ? 'contact' : 'contacts'}
-              <Show when={l().googleEmail.toLowerCase() !== props.account.email.toLowerCase()}> of {l().googleEmail}</Show>
+              {t('googleContacts.contacts', { count: l().count })}
+              <Show when={l().googleEmail.toLowerCase() !== props.account.email.toLowerCase()}>
+                {' '}
+                {t('googleContacts.ofEmail', { email: l().googleEmail })}
+              </Show>
               <Show when={l().synced && !l().error}>
-                <span class="st-muted"> · synced {ago(l().synced!)}</span>
+                <span class="st-muted"> {t('googleContacts.synced', { when: ago(l().synced!) })}</span>
               </Show>
             </span>
             <span class="gc-actions st-field-action">
@@ -147,16 +150,16 @@ export function GoogleContactsField(props: { account: Account }) {
                 when={/connect again/i.test(l().error ?? '')}
                 fallback={
                   <button class="link-btn" disabled={!!busy()} onClick={() => void syncNow()}>
-                    Sync now
+                    {t('googleContacts.syncNow')}
                   </button>
                 }
               >
                 <button class="link-btn" disabled={!!busy()} onClick={() => void connect()}>
-                  Connect again…
+                  {t('googleContacts.connectAgain')}
                 </button>
               </Show>
               <button class="link-btn" disabled={!!busy()} onClick={() => void disconnect()}>
-                Disconnect
+                {t('googleContacts.disconnect')}
               </button>
             </span>
             </span>
@@ -169,10 +172,10 @@ export function GoogleContactsField(props: { account: Account }) {
       <Show when={busy()}>
         <span class="st-muted gc-busy">
           {busy()}
-          <Show when={busy()!.startsWith('Waiting')}>
+          <Show when={busy() === t('googleContacts.waiting')}>
             {' '}
             <button class="link-btn" onClick={() => void api.cancelSignIn()}>
-              Cancel
+              {t('common.cancel')}
             </button>
           </Show>
         </span>
@@ -190,10 +193,8 @@ export function GoogleClientNote() {
   const forget = async () => {
     if (
       !(await confirmDialog(
-        `Forget your Google OAuth client? Accounts and contacts signed in with it keep working; new sign-ins use ${
-          googleStatus()?.builtIn ? "the app's own client" : 'a client you add again'
-        }.`,
-        'Forget',
+        googleStatus()?.builtIn ? t('googleContacts.forgetConfirm.builtIn') : t('googleContacts.forgetConfirm.own'),
+        t('googleContacts.forget'),
       ))
     )
       return;
@@ -204,9 +205,11 @@ export function GoogleClientNote() {
     <Show when={googleStatus()?.clientId}>
       {(id) => (
         <p class="st-muted gc-client-note">
-          Google sign-in uses your OAuth client {id().split('-')[0]}…{googleStatus()?.builtIn ? " instead of the app's" : ''}{' '}
+          {googleStatus()?.builtIn
+            ? t('googleContacts.note.usesInstead', { id: id().split('-')[0] ?? '' })
+            : t('googleContacts.note.uses', { id: id().split('-')[0] ?? '' })}{' '}
           <button class="link-btn" onClick={() => void forget()}>
-            Forget it
+            {t('googleContacts.note.forgetIt')}
           </button>
         </p>
       )}

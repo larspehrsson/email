@@ -1,3 +1,4 @@
+import { t } from '../locales';
 import { createSignal, For, onMount, type JSX } from 'solid-js';
 import { CloseIcon, PlusIcon } from './Icons';
 import { api, errorMessage, type Identity } from '../api';
@@ -73,17 +74,17 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
     }
   };
   const sigList = () => sigs().signatures.map((s) => ({ value: s.id, label: s.name }));
-  const ownOptions = () => [{ value: 0, label: 'None' }, ...sigList()];
+  const ownOptions = () => [{ value: 0, label: t('sendAs.none') }, ...sigList()];
   const ownSelect = (label: string, value: number | null, set: (id: number | null) => void) => (
     <Select variant="plain" class="sa-sig" label={label} value={value ?? 0} options={ownOptions()} onChange={(v) => set(v || null)} />
   );
   // Another address: the account's own address's signature (whatever that is then: shown greyed,
   // by name), None, or one of its own. Stored as null, 0 and the signature's id; -1 here.
   const aliasSelect = (label: string, value: number | null, which: 'newId' | 'replyId', set: (id: number | null) => void) => {
-    const inherited = () => sigs().signatures.find((x) => x.id === own()?.[which])?.name ?? 'None';
+    const inherited = () => sigs().signatures.find((x) => x.id === own()?.[which])?.name ?? t('sendAs.none');
     const options = (): SelectOption<number>[] => [
-      { value: -1, label: `Same as ${props.email}`, short: inherited(), title: `Same as ${props.email}`, muted: true },
-      { value: 0, label: 'None' },
+      { value: -1, label: t('sendAs.sameAs', { email: props.email }), short: inherited(), title: t('sendAs.sameAs', { email: props.email }), muted: true },
+      { value: 0, label: t('sendAs.none') },
       ...sigList(),
     ];
     return <Select variant="plain" class="sa-sig" label={label} value={value ?? -1} options={options()} onChange={(v) => set(v === -1 ? null : v)} />;
@@ -102,18 +103,18 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
   // moves or changes shape to add an address.
   return (
     <div class="sa-wrap">
-      <div class="sa-list" role="table" aria-label="Addresses to send as">
+      <div class="sa-list" role="table" aria-label={t('sendAs.table')}>
         <div class="sa-head" role="row">
-          <span role="columnheader" class="sa-def" title="The address mail is from unless you choose another">
-            Default
+          <span role="columnheader" class="sa-def" title={t('sendAs.defaultTitle')}>
+            {t('sendAs.default')}
           </span>
-          <span role="columnheader">Address</span>
-          <span role="columnheader">Name</span>
-          <span role="columnheader" title="Signature for new messages">
-            Signature
+          <span role="columnheader">{t('sendAs.address')}</span>
+          <span role="columnheader">{t('sendAs.name')}</span>
+          <span role="columnheader" title={t('sendAs.signatureTitle')}>
+            {t('sendAs.signature')}
           </span>
-          <span role="columnheader" title="Signature for replies and forwards">
-            Reply signature
+          <span role="columnheader" title={t('sendAs.replySignatureTitle')}>
+            {t('sendAs.replySignature')}
           </span>
           <span />
         </div>
@@ -125,8 +126,8 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
               name={`send-as-${props.accountId}`}
               checked={noDefault()}
               onChange={() => void makeDefault(null)}
-              title="Send from this address unless you choose another"
-              aria-label={`Send from ${props.email} by default`}
+              title={t('sendAs.makeDefaultTitle')}
+              aria-label={t('sendAs.makeDefault', { email: props.email })}
             />
           </span>
           <span class="sa-email" title={props.email}>
@@ -135,9 +136,9 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
           <input
             class="st-input sa-name"
             type="text"
-            placeholder="Your name"
+            placeholder={t('sendAs.yourName')}
             value={props.name}
-            aria-label={`Name for ${props.email}`}
+            aria-label={t('sendAs.nameFor', { email: props.email })}
             onChange={(e) => {
               const v = e.currentTarget.value.trim();
               setMsg(null);
@@ -147,8 +148,8 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
               );
             }}
           />
-          {ownSelect(`Signature for new messages from ${props.email}`, own()?.newId ?? null, (id) => void setOwn('newId', id))}
-          {ownSelect(`Signature for replies from ${props.email}`, own()?.replyId ?? null, (id) => void setOwn('replyId', id))}
+          {ownSelect(t('sendAs.newSignatureFor', { email: props.email }), own()?.newId ?? null, (id) => void setOwn('newId', id))}
+          {ownSelect(t('sendAs.replySignatureFor', { email: props.email }), own()?.replyId ?? null, (id) => void setOwn('replyId', id))}
           <span />
         </div>
         <For each={list()}>
@@ -160,8 +161,8 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
                   name={`send-as-${props.accountId}`}
                   checked={i.isDefault}
                   onChange={() => void makeDefault(i.id)}
-                  title="Send from this address unless you choose another"
-                  aria-label={`Send from ${i.email} by default`}
+                  title={t('sendAs.makeDefaultTitle')}
+                  aria-label={t('sendAs.makeDefault', { email: i.email })}
                 />
               </span>
               <span class="sa-email" title={i.email}>
@@ -170,14 +171,14 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
               <input
                 class="st-input sa-name"
                 type="text"
-                placeholder={props.name || 'Name'}
+                placeholder={props.name || t('sendAs.name')}
                 value={i.name}
-                aria-label={`Name for ${i.email}`}
+                aria-label={t('sendAs.nameFor', { email: i.email })}
                 onChange={(e) => void save(i, { name: e.currentTarget.value })}
               />
-              {aliasSelect(`Signature for new messages from ${i.email}`, i.newSignatureId, 'newId', (id) => void save(i, { newSignatureId: id }))}
-              {aliasSelect(`Signature for replies from ${i.email}`, i.replySignatureId, 'replyId', (id) => void save(i, { replySignatureId: id }))}
-              {iconBtn(`Remove ${i.email}`, () => void remove(i), <CloseIcon size={12} />)}
+              {aliasSelect(t('sendAs.newSignatureFor', { email: i.email }), i.newSignatureId, 'newId', (id) => void save(i, { newSignatureId: id }))}
+              {aliasSelect(t('sendAs.replySignatureFor', { email: i.email }), i.replySignatureId, 'replyId', (id) => void save(i, { replySignatureId: id }))}
+              {iconBtn(t('sendAs.remove', { email: i.email }), () => void remove(i), <CloseIcon size={12} />)}
             </div>
           )}
         </For>
@@ -186,8 +187,8 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
           <input
             class="st-input sa-addr"
             type="email"
-            placeholder="Add an address…"
-            aria-label="Another address to send as"
+            placeholder={t('sendAs.addPlaceholder')}
+            aria-label={t('sendAs.addLabel')}
             value={email()}
             onInput={(e) => (setEmail(e.currentTarget.value), setMsg(null))}
             onKeyDown={(e) => {
@@ -203,14 +204,14 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
           <input
             class="st-input sa-name"
             type="text"
-            placeholder={props.name || 'Name'}
-            aria-label="Name for the address to add"
+            placeholder={props.name || t('sendAs.name')}
+            aria-label={t('sendAs.addNameLabel')}
             value={name()}
             onInput={(e) => setName(e.currentTarget.value)}
           />
           <span />
           <span />
-          {iconBtn('Add address', undefined, <PlusIcon size={13} />, !email().trim())}
+          {iconBtn(t('sendAs.add'), undefined, <PlusIcon size={13} />, !email().trim())}
         </form>
       </div>
       {/* one reserved line: an error comes and goes without moving anything */}
@@ -218,7 +219,7 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
         {msg() ?? ''}
       </span>
       <p class="st-muted sa-note">
-        The mail server must allow sending as other addresses (in Gmail: Settings › Accounts › “Send mail as”).
+        {t('sendAs.serverNote')}
       </p>
     </div>
   );

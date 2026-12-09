@@ -1,3 +1,4 @@
+import { t } from '../locales';
 import { createSignal, Show } from 'solid-js';
 import { api, errorMessage, type Account } from '../api';
 import { reloadAccounts } from '../state';
@@ -17,7 +18,7 @@ export function BrowserSignIn(props: { account: Account; onMessage: (m: { text: 
     props.onMessage(null);
     try {
       await (props.account.auth === 'google' ? api.googleSignIn(props.account.id) : api.microsoftSignInAgain(props.account.id));
-      props.onMessage({ text: 'Signed in; reconnecting.' });
+      props.onMessage({ text: t('accountSignIn.signedIn') });
     } catch (err) {
       props.onMessage({ text: errorMessage(err), error: true });
     } finally {
@@ -26,19 +27,19 @@ export function BrowserSignIn(props: { account: Account; onMessage: (m: { text: 
   };
   return (
     <span class="st-signin">
-      With {who()}
+      {t('accountSignIn.with', { provider: who() })}
       <span class="dot-sep">·</span>
       <Show
         when={busy()}
         fallback={
           <button class="link-btn" onClick={() => void signIn()}>
-            Sign in again…
+            {t('accountSignIn.again')}
           </button>
         }
       >
-        <span class="st-muted">Finish in your browser…</span>
+        <span class="st-muted">{t('accountSignIn.finishInBrowser')}</span>
         <button class="link-btn" onClick={() => void api.cancelSignIn()}>
-          Cancel
+          {t('common.cancel')}
         </button>
       </Show>
     </span>
@@ -57,7 +58,7 @@ export function SwitchToGoogle(props: { account: Account; onMessage: (m: { text:
     try {
       await api.googleSignIn(props.account.id);
       await reloadAccounts();
-      props.onMessage({ text: 'Signed in with Google; the app password is no longer used.' });
+      props.onMessage({ text: t('accountSignIn.switched') });
     } catch (err) {
       props.onMessage({ text: errorMessage(err), error: true });
     } finally {
@@ -76,13 +77,13 @@ export function SwitchToGoogle(props: { account: Account; onMessage: (m: { text:
         when={busy()}
         fallback={
           <button class="link-btn" onClick={() => void start()}>
-            Sign in with Google instead…
+            {t('accountSignIn.switch')}
           </button>
         }
       >
-        <span class="st-muted">Finish in your browser…</span>
+        <span class="st-muted">{t('accountSignIn.finishInBrowser')}</span>
         <button class="link-btn" onClick={() => void api.cancelSignIn()}>
-          Cancel
+          {t('common.cancel')}
         </button>
       </Show>
       <Show when={askClient()}>

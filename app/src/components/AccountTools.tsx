@@ -1,7 +1,8 @@
+import { t, parts } from '../locales';
 import { createResource, createSignal, Show, type JSX } from 'solid-js';
 import { api, errorMessage } from '../api';
 import { cancelExport, exportNow, startExport } from '../lib/exports';
-import { fmtNum, fmtSize } from '../lib/format';
+import { fmtSize } from '../lib/format';
 import { pickFolder } from '../lib/windows';
 import { accounts, onAccountRemoved, accountName } from '../state';
 import { CloseIcon } from './Icons';
@@ -23,7 +24,7 @@ function Dialog(props: { title: string; onClose: () => void; children: JSX.Eleme
     <Modal label={props.title} class="acct-dialog" onClose={props.onClose} focusCard>
       <div class="modal-head">
         <h2>{props.title}</h2>
-        <button class="icon-btn" onClick={props.onClose} aria-label="Close">
+        <button class="icon-btn" onClick={props.onClose} aria-label={t('common.close')}>
           <CloseIcon />
         </button>
       </div>
@@ -44,7 +45,7 @@ export function StopSharedDialog(props: { account: Acct; onClose: () => void; on
       await onAccountRemoved(props.account.id);
       props.onDone();
       props.onClose();
-      showToast({ kind: 'ok', text: `Stopped using ${props.account.email}` });
+      showToast({ kind: 'ok', text: t('accountTools.stopShared.done', { email: props.account.email }) });
       void offerCompact();
     } catch (e) {
       setErr(errorMessage(e));
@@ -55,12 +56,11 @@ export function StopSharedDialog(props: { account: Acct; onClose: () => void; on
     if (!busy()) props.onClose();
   };
   return (
-    <Dialog title={`Stop using shared mailbox ${props.account.email}?`} onClose={close}>
+    <Dialog title={t('accountTools.stopShared.title', { email: props.account.email })} onClose={close}>
       <div class="acct-dialog-body">
-        <p>It leaves your accounts, and the copy of its mail Email keeps on this computer is deleted.</p>
+        <p>{t('accountTools.stopShared.leaves')}</p>
         <p>
-          <strong>Nothing changes on the server.</strong> The mailbox and your access to it stay as they are, and you can add
-          it again from the account it's opened through (its Identity tab).
+          <strong>{t('accountTools.serverUnchanged')}</strong> {t('accountTools.stopShared.server')}
         </p>
         <Show when={err()}>
           <p class="st-acct-msg error">{err()}</p>
@@ -68,10 +68,10 @@ export function StopSharedDialog(props: { account: Acct; onClose: () => void; on
       </div>
       <div class="form-actions">
         <button class="btn secondary" disabled={busy()} onClick={close}>
-          Cancel
+          {t('common.cancel')}
         </button>
         <button class="btn danger" disabled={busy()} onClick={() => void stop()}>
-          {busy() ? 'Stopping…' : 'Stop using'}
+          {busy() ? t('accountTools.stopShared.stopping') : t('accountTools.stopShared.stop')}
         </button>
       </div>
     </Dialog>
@@ -85,13 +85,13 @@ export function ExportDialog(props: { account: Acct; onClose: () => void }) {
   const [busy, setBusy] = createSignal(false);
   const go = async () => {
     setErr(null);
-    const dir = await pickFolder('Export to this folder');
+    const dir = await pickFolder(t('accountTools.export.pickFolder'));
     if (!dir) return;
     setBusy(true);
     try {
       await startExport(props.account.id, dir);
       props.onClose();
-      showToast({ kind: 'ok', text: 'Exporting: its progress shows at the bottom of the sidebar.' });
+      showToast({ kind: 'ok', text: t('accountTools.export.started') });
     } catch (e) {
       setErr(errorMessage(e));
     } finally {
@@ -99,31 +99,27 @@ export function ExportDialog(props: { account: Acct; onClose: () => void }) {
     }
   };
   return (
-    <Dialog title={`Export ${accountName(props.account)}`} onClose={props.onClose}>
+    <Dialog title={t('accountTools.export.title', { name: accountName(props.account) })} onClose={props.onClose}>
       <div class="acct-dialog-body">
-        <Show when={plan()} fallback={<p class="st-muted">{plan.error ? errorMessage(plan.error) : 'Counting…'}</p>}>
+        <Show when={plan()} fallback={<p class="st-muted">{plan.error ? errorMessage(plan.error) : t('accountTools.export.counting')}</p>}>
           {(p) => (
             <>
               <p>
-                Its {fmtNum(p().messages)} messages, as one mbox file per folder in a new folder. Apple Mail,
-                Thunderbird and other mail apps import them.
+                {t('accountTools.export.what', { count: p().messages })}
               </p>
               <Show
                 when={p().toDownload > 0}
-                fallback={<p>Everything is on this computer already: nothing to download.</p>}
+                fallback={<p>{t('accountTools.export.nothingToDownload')}</p>}
               >
                 <p>
-                  <strong>
-                    {fmtNum(p().toDownload)} {p().toDownload === 1 ? 'message isn’t' : 'messages aren’t'} complete on this
-                    computer
-                  </strong>{' '}
-                  (attachments left on the server): they’re downloaded for the export first, about{' '}
-                  {fmtSize(p().downloadBytes)}. Nothing extra stays on this computer.
+                  {parts('accountTools.export.download', {
+                    incomplete: <strong>{t('accountTools.export.incomplete', { count: p().toDownload })}</strong>,
+                    size: fmtSize(p().downloadBytes),
+                  })}
                 </p>
               </Show>
               <p class="st-muted">
-                It runs in the background, so you can keep using Email. Closing Email’s window while it runs asks
-                whether to stop it (what’s written so far is kept, in a folder marked “incomplete”).
+                {t('accountTools.export.background')}
               </p>
             </>
           )}
@@ -134,10 +130,10 @@ export function ExportDialog(props: { account: Acct; onClose: () => void }) {
       </div>
       <div class="form-actions">
         <button class="btn secondary" onClick={props.onClose}>
-          Cancel
+          {t('common.cancel')}
         </button>
         <button class="btn primary" disabled={!plan() || busy() || !!exportNow()} onClick={() => void go()}>
-          Choose folder and export…
+          {t('accountTools.export.go')}
         </button>
       </div>
     </Dialog>
@@ -156,7 +152,7 @@ export function RemoveDialog(props: { account: Acct; onClose: () => void; onExpo
       await api.removeAccount(props.account.id);
       await onAccountRemoved(props.account.id);
       props.onClose();
-      showToast({ kind: 'ok', text: `Removed ${accountName(props.account)} from this computer` });
+      showToast({ kind: 'ok', text: t('accountTools.remove.done', { name: accountName(props.account) }) });
       // Its space is free inside Email's data: offer to give it back to the disk.
       void offerCompact();
     } catch (e) {
@@ -169,38 +165,38 @@ export function RemoveDialog(props: { account: Acct; onClose: () => void; onExpo
     if (!busy()) props.onClose();
   };
   return (
-    <Dialog title={`Remove ${accountName(props.account)}?`} onClose={close}>
+    <Dialog title={t('accountTools.remove.title', { name: accountName(props.account) })} onClose={close}>
       <div class="acct-dialog-body">
         <p>
-          Everything Email keeps for this account on this computer is deleted
-          {plan() ? `: its ${fmtNum(plan()!.messages)} messages and their downloads` : ''}.
+          {plan() ? t('accountTools.remove.deletedCount', { count: plan()!.messages }) : t('accountTools.remove.deleted')}
         </p>
         {/* They open through its sign-in, so they can't stay without it. */}
         <Show when={sharedThrough(props.account.id).length > 0}>
           <p>
-            The shared {sharedThrough(props.account.id).length === 1 ? 'mailbox' : 'mailboxes'} opened through it{' '}
-            {sharedThrough(props.account.id).length === 1 ? 'goes' : 'go'} too:{' '}
-            {sharedThrough(props.account.id)
-              .map((a) => a.email)
-              .join(', ')}
-            .
+            {t('accountTools.remove.shared', {
+              count: sharedThrough(props.account.id).length,
+              emails: sharedThrough(props.account.id)
+                .map((a) => a.email)
+                .join(', '),
+            })}
           </p>
         </Show>
         <p>
-          <strong>Nothing changes on the server.</strong> Your mail stays there, and you can add the account again
-          later.
+          <strong>{t('accountTools.serverUnchanged')}</strong> {t('accountTools.remove.server')}
         </p>
         {/* While removing, this line says what's happening; both share one place, so nothing moves. */}
         <div class="swap">
           <p class="st-muted" aria-hidden={busy()}>
-            To keep a copy of its mail,{' '}
-            <button class="link-btn" tabIndex={busy() ? -1 : 0} onClick={props.onExport}>
-              export it
-            </button>{' '}
-            first.
+            {parts('accountTools.remove.exportFirst', {
+              link: (
+                <button class="link-btn" tabIndex={busy() ? -1 : 0} onClick={props.onExport}>
+                  {t('accountTools.remove.exportIt')}
+                </button>
+              ),
+            })}
           </p>
           <p class="st-muted" role="status" aria-hidden={!busy()}>
-            {plan() ? `Deleting its ${fmtNum(plan()!.messages)} messages from this computer…` : 'Deleting its mail from this computer…'}
+            {plan() ? t('accountTools.remove.deletingCount', { count: plan()!.messages }) : t('accountTools.remove.deleting')}
           </p>
         </div>
         <Show when={err()}>
@@ -209,12 +205,12 @@ export function RemoveDialog(props: { account: Acct; onClose: () => void; onExpo
       </div>
       <div class="form-actions">
         <button class="btn secondary" disabled={busy()} onClick={close}>
-          Cancel
+          {t('common.cancel')}
         </button>
         <button class="btn danger swap" classList={{ busy: busy() }} disabled={busy()} onClick={() => void remove()}>
-          <span aria-hidden={busy()}>Remove account</span>
+          <span aria-hidden={busy()}>{t('accountTools.remove.button')}</span>
           <span aria-hidden={!busy()}>
-            <span class="spinner small on-accent" /> Removing…
+            <span class="spinner small on-accent" /> {t('accountTools.remove.removing')}
           </span>
         </button>
       </div>
@@ -235,25 +231,29 @@ export function AccountTools(props: { account: Acct }) {
             <button
               class="link-btn"
               disabled={!!exportNow()}
-              title="Its mail as mbox files, for other apps or a backup"
+              title={t('accountTools.exportTitle')}
               onClick={() => setDialog('export')}
             >
-              Export…
+              {t('accountTools.exportButton')}
             </button>
           }
         >
           {(s) => (
             <span class="st-acct-exporting">
-              <span class="st-muted">Exporting · {s().total > 0 ? `${fmtNum(s().done)} / ${fmtNum(s().total)}` : 'starting…'}</span>
+              <span class="st-muted">
+                {t('accountTools.exporting', {
+                  progress: s().total > 0 ? t('accountTools.progress', { done: s().done, total: s().total }) : t('accountTools.starting'),
+                })}
+              </span>
               <button class="link-btn" onClick={cancelExport}>
-                Stop
+                {t('accountTools.stopExport')}
               </button>
             </span>
           )}
         </Show>
         {/* A shared mailbox isn't an account of its own: it's stopped being used, not removed. */}
         <button class="link-btn danger-link" onClick={() => setDialog('remove')}>
-          {isShared(props.account.id) ? 'Stop using…' : 'Remove account…'}
+          {isShared(props.account.id) ? t('accountTools.stopUsing') : t('accountTools.removeAccount')}
         </button>
       </div>
       <Show when={dialog() === 'export'}>

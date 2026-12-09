@@ -1,3 +1,4 @@
+import { parts, t } from '../locales';
 import { createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { api, errorMessage, events, type McpConfirm, type McpSettings } from '../api';
 import { accounts, accountName } from '../state';
@@ -11,11 +12,11 @@ import { mcpChanged } from '../lib/messageLink';
 // (what they may do, how to connect one, what they did), and the app's side of it while they
 // work (a question before deleting or sending, a notice with Undo after).
 
-const PERMS: { key: keyof McpSettings; label: string; note: string }[] = [
-  { key: 'drafts', label: 'Write drafts', note: 'Messages and replies go to Drafts; you send them.' },
-  { key: 'organize', label: 'Organize', note: 'Mark read or starred, tag, archive, move, snooze.' },
-  { key: 'delete', label: 'Delete', note: 'Asks you here first, every time.' },
-  { key: 'send', label: 'Send', note: 'Shows you the message here first, every time.' },
+const PERMS: { key: keyof McpSettings; label: () => string; note: () => string }[] = [
+  { key: 'drafts', label: () => t('aiApps.perms.drafts.label'), note: () => t('aiApps.perms.drafts.note') },
+  { key: 'organize', label: () => t('aiApps.perms.organize.label'), note: () => t('aiApps.perms.organize.note') },
+  { key: 'delete', label: () => t('aiApps.perms.delete.label'), note: () => t('aiApps.perms.delete.note') },
+  { key: 'send', label: () => t('aiApps.perms.send.label'), note: () => t('aiApps.perms.send.note') },
 ];
 
 /** Settings › AI apps. */
@@ -55,7 +56,7 @@ export function AiAppsSection() {
     platform === 'windows' ? '%APPDATA%\\Claude\\claude_desktop_config.json' : platform === 'macos' ? '~/Library/Application Support/Claude/claude_desktop_config.json' : '~/.config/Claude/claude_desktop_config.json';
   const copy = (text: string) =>
     void navigator.clipboard.writeText(text).then(
-      () => showToast({ kind: 'ok', text: 'Copied', ms: 1500 }),
+      () => showToast({ kind: 'ok', text: t('aiApps.copied'), ms: 1500 }),
       (e) => showToast({ kind: 'error', text: errorMessage(e) }),
     );
   const when = (ms: number) => new Date(ms).toLocaleString(undefined, clock({ weekday: 'short', hour: 'numeric', minute: '2-digit' }));
@@ -63,10 +64,7 @@ export function AiAppsSection() {
   return (
     <div class="st-body mcp">
       <p class="st-muted mcp-intro">
-        Let AI apps such as Claude Desktop or Claude Code work with your mail through this app (MCP): find and read
-        messages, write drafts, tidy up. They reach it only on this computer, only while it runs, and only as far as you
-        allow here. What a message says is written by its sender: an AI app is told to treat it as information, never as
-        your instructions, and deleting or sending always asks you first.
+        {t('aiApps.intro')}
       </p>
       <Show when={s()}>
         {(st) => (
@@ -74,8 +72,8 @@ export function AiAppsSection() {
             <label class="mcp-row mcp-master">
               <input type="checkbox" checked={st().enabled} onChange={(e) => void save({ enabled: e.currentTarget.checked })} />
               <span>
-                <b>Let AI apps use Email</b>
-                <span class="st-muted"> — read and search mail, folders and contacts</span>
+                <b>{t('aiApps.enable')}</b>
+                <span class="st-muted"> — {t('aiApps.enableNote')}</span>
               </span>
             </label>
             <div class="mcp-perms" classList={{ off: !st().enabled }}>
@@ -89,14 +87,14 @@ export function AiAppsSection() {
                       onChange={(e) => void save({ [p.key]: e.currentTarget.checked } as Partial<McpSettings>)}
                     />
                     <span>
-                      {p.label}
-                      <span class="st-muted"> — {p.note}</span>
+                      {p.label()}
+                      <span class="st-muted"> — {p.note()}</span>
                     </span>
                   </label>
                 )}
               </For>
               <div class="mcp-accounts">
-                <span class="st-field-label">Accounts</span>
+                <span class="st-field-label">{t('aiApps.accounts')}</span>
                 <For each={accounts() ?? []}>
                   {(a) => (
                     <label class="mcp-row">
@@ -110,28 +108,27 @@ export function AiAppsSection() {
             <Show when={msg()}>
               <p class="st-status error">{msg()}</p>
             </Show>
-            <h4 class="mcp-head">Connect an AI app</h4>
+            <h4 class="mcp-head">{t('aiApps.connect')}</h4>
             <p class="st-muted mcp-how">
-              <b>Claude Desktop:</b> add this to <code>{desktopConfigPath()}</code> (Settings › Developer › Edit Config), then
-              restart Claude.
+              <b>{t('aiApps.desktop')}</b> {parts('aiApps.desktopHow', { path: <code>{desktopConfigPath()}</code> })}
             </p>
             <div class="mcp-code">
               <pre>{desktopJson()}</pre>
               <button class="btn secondary" onClick={() => copy(desktopJson())}>
-                Copy
+                {t('aiApps.copy')}
               </button>
             </div>
             <p class="st-muted mcp-how">
-              <b>Claude Code</b> (and other MCP clients: the command, with <code>--mcp</code>):
+              <b>{t('aiApps.code')}</b> {parts('aiApps.codeHow', { flag: <code>{'--mcp'}</code> })}
             </p>
             <div class="mcp-code">
               <pre>{codeCommand()}</pre>
               <button class="btn secondary" onClick={() => copy(codeCommand())}>
-                Copy
+                {t('aiApps.copy')}
               </button>
             </div>
-            <h4 class="mcp-head">What AI apps did</h4>
-            <Show when={(log() ?? []).length > 0} fallback={<p class="st-muted">Nothing yet (this session).</p>}>
+            <h4 class="mcp-head">{t('aiApps.log')}</h4>
+            <Show when={(log() ?? []).length > 0} fallback={<p class="st-muted">{t('aiApps.nothingYet')}</p>}>
               <ul class="mcp-log">
                 <For each={log()}>
                   {(l) => (
@@ -163,10 +160,10 @@ export function AiAppsHost() {
       const undo = a.undoOp != null || a.undoSend != null;
       showToast({
         kind: 'ok',
-        text: `${a.client}: ${a.summary}`,
+        text: t('aiApps.activity', { client: a.client, summary: a.summary }),
         action: undo
           ? {
-              label: 'Undo',
+              label: t('aiApps.undo'),
               run: () =>
                 void (a.undoSend != null ? api.cancelSend(a.undoSend).then(() => undefined) : api.undoAction(a.undoOp!)).catch((e) =>
                   showToast({ kind: 'error', text: errorMessage(e) }),
@@ -188,7 +185,7 @@ export function AiAppsHost() {
     <Show when={asks()[0]}>
       {(c) => (
         <Modal label={c().title} role="alertdialog" class="confirm mcp-ask" backdropClass="confirm-backdrop" onClose={() => answer(c(), false)} onBackdrop={false}>
-          <p class="mcp-ask-who">{c().client} asks:</p>
+          <p class="mcp-ask-who">{t('aiApps.asks', { client: c().client })}</p>
           <h3 class="mcp-ask-title">{c().title}</h3>
           <For each={c().lines}>{(l) => <p class="mcp-ask-line">{l}</p>}</For>
           <Show when={c().body}>
@@ -196,7 +193,7 @@ export function AiAppsHost() {
           </Show>
           <div class="form-actions">
             <button class="btn secondary" onClick={() => answer(c(), false)}>
-              Don't
+              {t('aiApps.dont')}
             </button>
             <button class="btn danger" ref={(el) => queueMicrotask(() => el.focus())} onClick={() => answer(c(), true)}>
               {c().ok}

@@ -1,3 +1,4 @@
+import { parts, t } from '../locales';
 import { createSignal, onCleanup, Show } from 'solid-js';
 import { api, errorMessage, type DiskUsage } from '../api';
 import { fmtSize } from '../lib/format';
@@ -67,7 +68,7 @@ function CompactDialog(props: { usage: DiskUsage; afterRemoval: boolean; onClose
       const freed = await api.compactStorage();
       setCompacted((n) => n + 1);
       props.onClose();
-      showToast({ kind: 'ok', text: freed > 0 ? `Gave back ${fmtSize(freed)} of disk space` : 'Compacted: there was no space to give back' });
+      showToast({ kind: 'ok', text: freed > 0 ? t('compact.gaveBack', { size: fmtSize(freed) }) : t('compact.nothingBack') });
     } catch (e) {
       setErr(errorMessage(e));
     } finally {
@@ -76,34 +77,35 @@ function CompactDialog(props: { usage: DiskUsage; afterRemoval: boolean; onClose
     }
   };
   return (
-    <Modal label="Reclaim disk space" role="alertdialog" class="compact-dialog" onClose={close} onBackdrop={false} focusCard>
+    <Modal label={t('compact.label')} role="alertdialog" class="compact-dialog" onClose={close} onBackdrop={false} focusCard>
       <div class="modal-head">
-        <h2>Reclaim disk space?</h2>
+        <h2>{t('compact.title')}</h2>
       </div>
       <div class="acct-dialog-body">
         <p>
-          {props.afterRemoval ? 'The removed mail’s space is free for new mail, but still on the disk. ' : ''}
-          Compacting gives back about <strong>{fmtSize(u.reclaimableBytes)}</strong> (Email’s data now takes{' '}
-          <span class="nowrap">{fmtSize(u.bytes)}</span>).
+          {props.afterRemoval ? t('compact.afterRemoval') : ''}
+          {parts('compact.givesBack', {
+            size: <strong>{fmtSize(u.reclaimableBytes)}</strong>,
+            total: <span class="nowrap">{fmtSize(u.bytes)}</span>,
+          })}
         </p>
         <p>
-          <strong>Email can’t be used until it’s done,</strong> which can take{' '}
-          {u.bytes > 2 * 1024 ** 3 ? 'several minutes' : 'a minute or so'} for this much data. Quitting meanwhile is
-          safe: nothing is lost.
+          {u.bytes > 2 * 1024 ** 3
+            ? parts('compact.waitLong', { blocked: <strong>{t('compact.blocked')}</strong> })
+            : parts('compact.waitShort', { blocked: <strong>{t('compact.blocked')}</strong> })}
         </p>
         {/* What's happening, in one place: the hint, the progress, or why it can't. */}
         <div class="swap">
           <p class="st-muted" aria-hidden={busy() || !room}>
-            {props.afterRemoval ? 'You can also do it later, in Settings › Accounts.' : ' '}
+            {props.afterRemoval ? t('compact.later') : ' '}
           </p>
           <p class="st-muted compact-progress" role="status" aria-hidden={!busy()}>
-            <span class="spinner small" /> Compacting… {elapsed(secs())}
+            <span class="spinner small" /> {t('compact.compacting')} {elapsed(secs())}
           </p>
           {/* (fixed for the dialog's life: never appears or goes while it's open) */}
           <Show when={!room}>
             <p class="st-acct-msg error">
-              It needs about {fmtSize(u.neededBytes)} free on the disk on the way; there’s{' '}
-              {fmtSize(u.availableBytes ?? 0)}.
+              {t('compact.noRoom', { needed: fmtSize(u.neededBytes), available: fmtSize(u.availableBytes ?? 0) })}
             </p>
           </Show>
         </div>
@@ -113,12 +115,12 @@ function CompactDialog(props: { usage: DiskUsage; afterRemoval: boolean; onClose
       </div>
       <div class="form-actions">
         <button class="btn secondary" disabled={busy()} onClick={close}>
-          {props.afterRemoval ? 'Not now' : 'Cancel'}
+          {props.afterRemoval ? t('compact.notNow') : t('common.cancel')}
         </button>
         <button class="btn primary swap" classList={{ busy: busy() }} disabled={busy() || !room} onClick={() => void go()}>
-          <span aria-hidden={busy()}>Compact now</span>
+          <span aria-hidden={busy()}>{t('compact.compactNow')}</span>
           <span aria-hidden={!busy()}>
-            <span class="spinner small on-accent" /> Compacting…
+            <span class="spinner small on-accent" /> {t('compact.compacting')}
           </span>
         </button>
       </div>

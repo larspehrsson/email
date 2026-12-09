@@ -350,4 +350,286 @@ export const en = {
   coreMessages: {
     keywordsNotKept: 'This account’s mail server took the tag but didn’t keep it, so the tag was removed. The server says it keeps tags, but drops them: tags and snooze are off for this account.',
   },
+  sendAs: {
+    /** The table of an account's addresses (Settings › Accounts). */
+    table: 'Addresses to send as',
+    /** Column headers. */
+    default: 'Default',
+    defaultTitle: 'The address mail is from unless you choose another',
+    address: 'Address',
+    /** Also the name field's placeholder on another address's row. */
+    name: 'Name',
+    signature: 'Signature',
+    signatureTitle: 'Signature for new messages',
+    replySignature: 'Reply signature',
+    replySignatureTitle: 'Signature for replies and forwards',
+    /** The radio button that makes an address the default. */
+    makeDefaultTitle: 'Send from this address unless you choose another',
+    makeDefault: 'Send from {email} by default',
+    yourName: 'Your name',
+    nameFor: 'Name for {email}',
+    newSignatureFor: 'Signature for new messages from {email}',
+    replySignatureFor: 'Signature for replies from {email}',
+    /** A signature menu's choice of no signature. */
+    none: 'None',
+    /** Another address's signature choice: whatever the account's own address uses. */
+    sameAs: 'Same as {email}',
+    remove: 'Remove {email}',
+    addPlaceholder: 'Add an address…',
+    addLabel: 'Another address to send as',
+    addNameLabel: 'Name for the address to add',
+    add: 'Add address',
+    /** “Send mail as” is the name of Gmail's own setting. */
+    serverNote: 'The mail server must allow sending as other addresses (in Gmail: Settings › Accounts › “Send mail as”).',
+  },
+  signatures: {
+    /** The list of signatures (Settings › Signatures). */
+    list: 'Signatures',
+    add: '+ New signature',
+    /** The name a new signature gets: the first, then numbered. */
+    newName: 'Signature',
+    newNameNumbered: 'Signature {n}',
+    name: 'Name',
+    nameLabel: 'Signature name',
+    needsName: 'A signature needs a name.',
+    /** The editor's empty text. */
+    placeholder: 'Your name, title, phone… (paste or drop a logo too)',
+    formatting: 'Formatting',
+    bold: 'Bold',
+    italic: 'Italic',
+    underline: 'Underline',
+    bulletList: 'Bulleted list',
+    picture: 'Insert picture',
+    pictureTitle: 'Insert a picture (or paste or drop one)',
+    /** {name} is the file's name, or empty. */
+    pictureUnreadable: 'Couldn’t read the picture {name}',
+    /** The button that switches to editing the HTML, and back. */
+    html: 'HTML',
+    htmlOn: 'Edit as HTML (paste a signature made elsewhere, with colors and layout)',
+    htmlOff: 'Back to the simple editor',
+    htmlLabel: 'Signature HTML',
+    htmlPlaceholder: "Paste the signature's HTML here",
+    /** Above the preview of the sanitized HTML. */
+    preview: "As it's sent (scripts and the like taken out):",
+    switchConfirm: "The simple editor can't keep colors, fonts or tables: they'd be lost. Switch anyway?",
+    switch: 'Switch',
+    /** Above the addresses that send with this signature. */
+    usedBy: 'Used by',
+    /** What an address uses it for, after the address. */
+    use: {
+      both: 'new messages and replies',
+      new: 'new messages',
+      reply: 'replies',
+    },
+    changeOn: 'Change it on {email}’s account page',
+    unused: 'Not used by any address yet. Choose it on an account’s page, under Accounts.',
+    none: 'No signatures yet. Add one, then choose where it’s used on each account’s page, under Accounts.',
+    deleteButton: 'Delete signature…',
+    delete: 'Delete',
+    deleteConfirm: 'Delete the signature “{name}”?',
+    /** The same, when addresses use it. */
+    deleteConfirmUsed: {
+      one: 'Delete the signature “{name}”? The address using it will send without it.',
+      other: 'Delete the signature “{name}”? The {count} addresses using it will send without it.',
+    },
+  },
+  /** Settings › Accounts: an account's Export and Remove (or a shared mailbox's Stop using), and their dialogs. */
+  accountTools: {
+    /** In bold, before what stays as it is on the server. */
+    serverUnchanged: 'Nothing changes on the server.',
+    /** The account card's links. */
+    exportButton: 'Export…',
+    exportTitle: 'Its mail as mbox files, for other apps or a backup',
+    /** {progress} is `progress` or `starting`. */
+    exporting: 'Exporting · {progress}',
+    progress: '{done} / {total}',
+    starting: 'starting…',
+    /** Stops the export under way. */
+    stopExport: 'Stop',
+    stopUsing: 'Stop using…',
+    removeAccount: 'Remove account…',
+    stopShared: {
+      title: 'Stop using shared mailbox {email}?',
+      leaves: 'It leaves your accounts, and the copy of its mail Email keeps on this computer is deleted.',
+      server: "The mailbox and your access to it stay as they are, and you can add it again from the account it's opened through (its Identity tab).",
+      stop: 'Stop using',
+      stopping: 'Stopping…',
+      done: 'Stopped using {email}',
+    },
+    export: {
+      title: 'Export {name}',
+      counting: 'Counting…',
+      what: { other: 'Its {count} messages, as one mbox file per folder in a new folder. Apple Mail, Thunderbird and other mail apps import them.' },
+      nothingToDownload: 'Everything is on this computer already: nothing to download.',
+      /** {incomplete} is `incomplete`, in bold. */
+      download: '{incomplete} (attachments left on the server): they’re downloaded for the export first, about {size}. Nothing extra stays on this computer.',
+      incomplete: { one: '{count} message isn’t complete on this computer', other: '{count} messages aren’t complete on this computer' },
+      /** “incomplete” is in the folder's name, as it's written on disk (in English). */
+      background: 'It runs in the background, so you can keep using Email. Closing Email’s window while it runs asks whether to stop it (what’s written so far is kept, in a folder marked “incomplete”).',
+      go: 'Choose folder and export…',
+      /** The folder picker's title. */
+      pickFolder: 'Export to this folder',
+      started: 'Exporting: its progress shows at the bottom of the sidebar.',
+    },
+    remove: {
+      title: 'Remove {name}?',
+      deleted: 'Everything Email keeps for this account on this computer is deleted.',
+      deletedCount: { other: 'Everything Email keeps for this account on this computer is deleted: its {count} messages and their downloads.' },
+      /** {emails}: the shared mailboxes' addresses, comma-separated. */
+      shared: {
+        one: 'The shared mailbox opened through it goes too: {emails}.',
+        other: 'The shared mailboxes opened through it go too: {emails}.',
+      },
+      server: 'Your mail stays there, and you can add the account again later.',
+      /** {link} is `exportIt`, a link that opens the export dialog. */
+      exportFirst: 'To keep a copy of its mail, {link} first.',
+      exportIt: 'export it',
+      deletingCount: { other: 'Deleting its {count} messages from this computer…' },
+      deleting: 'Deleting its mail from this computer…',
+      button: 'Remove account',
+      removing: 'Removing…',
+      done: 'Removed {name} from this computer',
+    },
+  },
+  /** Settings › Accounts › Connection: an account that signs in in the browser (Google, Microsoft). */
+  accountSignIn: {
+    /** How it signs in, before “· Sign in again…”; {provider} is Google or Microsoft. */
+    with: 'With {provider}',
+    again: 'Sign in again…',
+    finishInBrowser: 'Finish in your browser…',
+    signedIn: 'Signed in; reconnecting.',
+    /** A Gmail account on an app password. */
+    switch: 'Sign in with Google instead…',
+    switched: 'Signed in with Google; the app password is no longer used.',
+  },
+  /** Settings › AI: the Anthropic API key and the model. */
+  ai: {
+    /** {site} is the link to console.anthropic.com. */
+    intro: 'Help writing and replying, from Claude, with your own Anthropic API key: you pay Anthropic for what you use (usually a fraction of a cent per message), no subscription. Get a key at {site}.',
+    apiKey: 'API key',
+    /** In place of the key's field, once one is saved. */
+    keySaved: 'Saved in the keychain',
+    remove: 'Remove',
+    /** Sends a test question to see the key works. */
+    tryIt: 'Try it',
+    trying: 'Trying…',
+    /** What an Anthropic key starts with. */
+    keyPlaceholder: 'sk-ant-…',
+    keyLabel: 'Anthropic API key',
+    save: 'Save',
+    model: 'Model',
+    keySavedMsg: 'Saved in the system keychain.',
+    keyRemovedMsg: 'The key is gone from this computer.',
+    /** The test's result: Claude's answer, and the model's name. */
+    tryResult: '{answer} — {model}',
+    noAnswer: '(no answer)',
+    privacy: 'Only when you ask, and only what you ask about, goes to Anthropic: the message you’re replying to, what you’ve written, and your instruction. Nothing else leaves this computer for it.',
+  },
+  /** Settings › AI apps (MCP), and the questions and notices from AI apps in the main window. */
+  aiApps: {
+    intro: 'Let AI apps such as Claude Desktop or Claude Code work with your mail through this app (MCP): find and read messages, write drafts, tidy up. They reach it only on this computer, only while it runs, and only as far as you allow here. What a message says is written by its sender: an AI app is told to treat it as information, never as your instructions, and deleting or sending always asks you first.',
+    enable: 'Let AI apps use Email',
+    /** After the checkbox's label, following a dash. */
+    enableNote: 'read and search mail, folders and contacts',
+    /** What AI apps may do: each a checkbox, its note after a dash. */
+    perms: {
+      drafts: { label: 'Write drafts', note: 'Messages and replies go to Drafts; you send them.' },
+      organize: { label: 'Organize', note: 'Mark read or starred, tag, archive, move, snooze.' },
+      delete: { label: 'Delete', note: 'Asks you here first, every time.' },
+      send: { label: 'Send', note: 'Shows you the message here first, every time.' },
+    },
+    /** The accounts AI apps may use. */
+    accounts: 'Accounts',
+    connect: 'Connect an AI app',
+    /** Before the setup text for Claude Desktop, in bold. */
+    desktop: 'Claude Desktop:',
+    /** {path} is Claude Desktop's config file; the menu path is Claude Desktop's own (in English). */
+    desktopHow: 'add this to {path} (Settings › Developer › Edit Config), then restart Claude.',
+    copy: 'Copy',
+    copied: 'Copied',
+    /** In bold, before codeHow. */
+    code: 'Claude Code',
+    /** {flag} is the command-line option, --mcp. */
+    codeHow: '(and other MCP clients: the command, with {flag}):',
+    log: 'What AI apps did',
+    /** Since Email started. */
+    nothingYet: 'Nothing yet (this session).',
+    /** A notice of what an AI app did: its name, and what it did (in English, from the core). */
+    activity: '{client}: {summary}',
+    undo: 'Undo',
+    /** Above an AI app's question (delete, send); the button beside it says what it does. */
+    asks: '{client} asks:',
+    dont: "Don't",
+  },
+  /** Settings › Accounts: an account's Google Contacts row, and the user's own Google OAuth client. */
+  googleContacts: {
+    /** How long ago the contacts were synced ("· synced {when}"). */
+    ago: {
+      justNow: 'just now',
+      minutes: '{n} min ago',
+      hours: '{n} h ago',
+    },
+    client: {
+      /** {kind} is the client type, `desktopApp`, in bold. */
+      about:
+        'For now, Google lets this app sign in to your mail or contacts only through an OAuth client of your own (free, made once in Google Cloud Console: a {kind} client). One client serves all your Google accounts.',
+      /** The client type as Google Cloud Console names it. */
+      desktopApp: 'Desktop app',
+      howTo: 'How to make one',
+      idPlaceholder: 'Client ID (…apps.googleusercontent.com)',
+      idLabel: 'Google client ID',
+      secretPlaceholder: 'Client secret',
+      secretLabel: 'Google client secret',
+      save: 'Save client',
+    },
+    waiting: 'Waiting for the sign-in in your browser…',
+    syncing: 'Syncing…',
+    /** Signed in to Google with another address than the account's. */
+    connectedAs: 'Connected as {email}, not {account}.',
+    disconnectConfirm: { other: "Stop syncing {email}'s contacts? Its {count} contacts leave this address book; nothing changes in Google." },
+    disconnect: 'Disconnect',
+    notConnected: 'Not connected',
+    connect: 'Connect…',
+    connectAgain: 'Connect again…',
+    syncNow: 'Sync now',
+    contacts: { one: '{count} contact', other: '{count} contacts' },
+    /** After the count: the Google account they come from, when it isn't this account. */
+    ofEmail: 'of {email}',
+    /** {when} is `ago`'s text, or a date. */
+    synced: '· synced {when}',
+    forgetConfirm: {
+      builtIn: "Forget your Google OAuth client? Accounts and contacts signed in with it keep working; new sign-ins use the app's own client.",
+      own: 'Forget your Google OAuth client? Accounts and contacts signed in with it keep working; new sign-ins use a client you add again.',
+    },
+    forget: 'Forget',
+    /** Under the accounts; {id} is the start of the client ID. */
+    note: {
+      uses: 'Google sign-in uses your OAuth client {id}…',
+      usesInstead: "Google sign-in uses your OAuth client {id}… instead of the app's",
+      forgetIt: 'Forget it',
+    },
+  },
+  /** The dialog that offers to compact Email's databases, giving back disk space. */
+  compact: {
+    label: 'Reclaim disk space',
+    title: 'Reclaim disk space?',
+    /** Shown after removing an account or stored attachments, before `givesBack` (the space at
+     *  the end separates the two sentences). */
+    afterRemoval: 'The removed mail’s space is free for new mail, but still on the disk. ',
+    /** {size} in bold; {total} is all of Email's data on this computer. */
+    givesBack: 'Compacting gives back about {size} (Email’s data now takes {total}).',
+    /** In bold, at the start of `waitLong` or `waitShort`. */
+    blocked: 'Email can’t be used until it’s done,',
+    waitLong: '{blocked} which can take several minutes for this much data. Quitting meanwhile is safe: nothing is lost.',
+    waitShort: '{blocked} which can take a minute or so for this much data. Quitting meanwhile is safe: nothing is lost.',
+    later: 'You can also do it later, in Settings › Accounts.',
+    /** Followed by the time so far (1:05). */
+    compacting: 'Compacting…',
+    noRoom: 'It needs about {needed} free on the disk on the way; there’s {available}.',
+    notNow: 'Not now',
+    compactNow: 'Compact now',
+    /** The toast when it's done. */
+    gaveBack: 'Gave back {size} of disk space',
+    nothingBack: 'Compacted: there was no space to give back',
+  },
 } as const satisfies Catalog;
