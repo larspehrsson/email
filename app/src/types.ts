@@ -688,8 +688,14 @@ export interface ActionResult {
 }
 
 export interface ActionFailedPayload {
+  /** The core's words, in English. */
   message: string;
+  /** A known cause, said in the user's language instead (lib/coreMessages.ts). */
+  code?: CoreMessageCode;
 }
+
+/** Causes the core names when the server refuses a change (`CoreEvent::ActionFailed`). */
+export type CoreMessageCode = 'keywordsNotKept';
 
 /** A new-mail notification was clicked: show the message (or, for several, the folder). */
 export interface OpenMessagePayload {

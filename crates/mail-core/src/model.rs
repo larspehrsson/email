@@ -627,8 +627,9 @@ pub enum CoreEvent {
     FoldersChanged { account_id: i64 },
     MessagesChanged { folder_ids: Vec<i64> },
     MessageReady { id: i64 },
-    /// A queued action was rejected by the server and has been rolled back locally.
-    ActionFailed { message: String },
+    /// A queued action was rejected by the server and has been rolled back locally. `code`
+    /// names a known cause, which the app says in the user's language (`message` is English).
+    ActionFailed { message: String, code: Option<&'static str> },
     /// A queued message went out.
     Sent { account_id: i64, id: i64 },
     /// A queued message couldn't be sent; it stays queued (with its draft) as failed.

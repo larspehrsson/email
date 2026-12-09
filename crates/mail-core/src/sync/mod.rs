@@ -227,6 +227,19 @@ impl Shared {
         }
     }
 
+    /// A keyword of ours was taken but not kept: tags and snooze go off for the account (the
+    /// windows hear it through the folder change, which reloads the accounts).
+    pub(crate) fn keywords_not_kept(&self) {
+        match self.store.set_keywords_not_kept(self.account.id) {
+            Ok(true) => {
+                tracing::warn!("the server doesn't keep keywords (they're dropped), though its PERMANENTFLAGS say it does");
+                self.emit(CoreEvent::FoldersChanged { account_id: self.account.id });
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!("recording keyword support: {e:#}"),
+        }
+    }
+
     /// New mail arrived: download it now, and announce the unread messages.
     fn new_mail(&self, folder_id: i64, at: &[Address]) {
         let uids: Vec<u32> = at.iter().filter_map(|a| if let Address::Uid(u) = a { Some(*u) } else { None }).collect();
@@ -1885,11 +1898,17 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// A refusal's known cause, for the app to say in the user's language (`CoreEvent::ActionFailed`).
+fn failure_code(e: &anyhow::Error) -> Option<&'static str> {
+    e.chain().any(|c| c.is::<imap::KeywordsNotKept>()).then_some("keywordsNotKept")
+}
+
 /// A server's refusal (NO/BAD, or a refusal of ours or Graph's), not connection trouble.
 fn is_rejection(e: &anyhow::Error) -> bool {
     e.chain().any(|c| {
         matches!(c.downcast_ref::<async_imap::error::Error>(), Some(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)))
             || c.is::<imap::OpRejected>()
+            || c.is::<imap::KeywordsNotKept>()
             || c.is::<crate::graph::GraphRejected>()
     })
 }
@@ -1962,6 +1981,9 @@ async fn run_outbox(
                     shared.store.update_op(op.id, &serde_json::to_string(&ops)?)?;
                 }
                 Err(e) => {
+                    if e.chain().any(|c| c.is::<imap::KeywordsNotKept>()) {
+                        shared.keywords_not_kept();
+                    }
                     // Refused for one message (or a few): put those back, skip the rest of their
                     // commands, and go on with the others.
                     if is_rejection(&e) {
@@ -2027,6 +2049,7 @@ async fn run_outbox(
                 } else {
                     format!("The server didn't accept the change for {} of the {all} messages, so those were put back: {e:#}", refused.len())
                 },
+                code: failure_code(e),
             });
             shared.emit(CoreEvent::FoldersChanged { account_id: shared.account.id });
         }
@@ -2059,6 +2082,7 @@ async fn run_outbox(
                     shared.emit(CoreEvent::FoldersChanged { account_id: shared.account.id });
                     shared.emit(CoreEvent::ActionFailed {
                         message: format!("The server didn't accept the change, so it was undone: {e:#}"),
+                        code: failure_code(&e),
                     });
                     shared.dirty.lock().unwrap().extend(folders.iter().copied());
                     shared.refresh.notify_one();
@@ -2221,6 +2245,14 @@ pub const STRATEGIES: &[&str] = &["chunked"];
 #[cfg(test)]
 mod retry_tests {
     use super::*;
+
+    #[test]
+    fn a_tag_the_server_dropped_is_a_refusal_with_a_code_the_app_says_in_its_language() {
+        let e = anyhow::Error::from(imap::KeywordsNotKept).context("set $label2 on UID 1 in \"INBOX\"");
+        assert!(is_rejection(&e), "undone, not tried again");
+        assert_eq!(failure_code(&e), Some("keywordsNotKept"));
+        assert_eq!(failure_code(&anyhow::Error::from(imap::OpRejected("gone".into()))), None);
+    }
 
     #[test]
     fn a_failed_connect_waits_longer_each_time_up_to_30_s() {

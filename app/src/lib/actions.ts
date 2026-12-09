@@ -17,6 +17,7 @@ import {
 import { hideToast, showToast } from '../components/Toast';
 import { commandFor } from './shortcuts';
 import { clock } from './format';
+import { coreMessage } from './coreMessages';
 
 // ------------------------------------------------------------- list navigation registry
 
@@ -375,4 +376,4 @@ export function runShortcut(e: KeyboardEvent): boolean {
 
 // ------------------------------------------------------------- server rejections
 
-void events.onActionFailed(({ message }) => showToast({ kind: 'error', text: message }));
+void events.onActionFailed((p) => showToast({ kind: 'error', text: coreMessage(p) }));

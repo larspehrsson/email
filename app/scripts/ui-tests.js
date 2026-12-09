@@ -2297,6 +2297,24 @@ describe('saved searches in Favorites', () => {
     }
   });
 
+  test('a server that takes a tag and drops it: the tag is put back, said, and tags are off for that account', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&dropstags' });
+    try {
+      const row = page.locator('.folder-layer .row').first();
+      await row.click();
+      await page.locator('.reader .act-btn[aria-label="Tag"]').first().click();
+      await page.locator('.tag-menu .vm-item', { hasText: 'Work' }).click();
+      // Said from the catalog (the core's code), not in the core's English.
+      await page.locator('.toast', { hasText: 'This account’s mail server took the tag but didn’t keep it, so the tag was removed.' }).waitFor();
+      await row.locator('.tag-dots').waitFor({ state: 'detached' });
+      // From now on it isn't offered, as for any account whose server keeps no tags.
+      await page.locator('.reader .act-btn[aria-label="Tag"]').waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test("a tag's chip shows its mail in every account; ☆ keeps it under the tag's name and icon; nothing matching dims it, in its place", async () => {
     // The search set to this folder only: the chip's search looks everywhere all the same.
     const { page, errors, close } = await open({ threaded: false, init: () => localStorage.setItem('ui.searchScope', JSON.stringify('folder')) });

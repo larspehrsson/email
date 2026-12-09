@@ -773,6 +773,13 @@ impl Connection {
         self.run_addressed(&then.addressed(uid.into())).await
     }
 
+    /// Whether the message (selected folder) has `keyword` now; true if it's gone (nothing to say).
+    async fn kept_keyword(&mut self, uid: u32, keyword: &str) -> Result<bool> {
+        let r: Vec<Fetch> = self.session.uid_fetch(uid.to_string(), "(UID FLAGS)").await?.try_collect().await?;
+        let Some(f) = r.iter().find(|f| f.uid == Some(uid)) else { return Ok(true) };
+        Ok(f.flags().any(|x| matches!(x, async_imap::types::Flag::Custom(k) if k.eq_ignore_ascii_case(keyword))))
+    }
+
     async fn run_addressed(&mut self, op: &crate::actions::ServerOp) -> Result<()> {
         use crate::actions::{ServerOp, quote};
         async fn store(c: &mut Connection, uid: u32, query: String) -> Result<()> {
@@ -812,6 +819,11 @@ impl Connection {
                 let uid = &imap_uid(at)?;
                 self.ensure_selected(folder).await?;
                 store(self, *uid, format!("{}FLAGS.SILENT ({flag})", if *on { "+" } else { "-" })).await?;
+                // A keyword of ours (a tag, a snooze time): some servers list `\*` among their
+                // permanent flags and answer OK, yet drop it (QQ Mail). Read it back.
+                if *on && !flag.starts_with('\\') && !self.kept_keyword(*uid, flag).await? {
+                    return Err(KeywordsNotKept.into());
+                }
             }
             ServerOp::FlagsMany { folder, at, flag, on } => {
                 let uids = at.iter().map(imap_uid).collect::<Result<Vec<u32>>>()?;
@@ -1529,6 +1541,20 @@ impl std::fmt::Display for OpRejected {
 }
 
 impl std::error::Error for OpRejected {}
+
+/// The server took a keyword of ours (a tag, a snooze time) without an error, but the message
+/// doesn't have it: it doesn't keep them, whatever its PERMANENTFLAGS say. Undone like a NO,
+/// and the account is marked as not keeping keywords.
+#[derive(Debug)]
+pub struct KeywordsNotKept;
+
+impl std::fmt::Display for KeywordsNotKept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("this account's mail server took the tag but didn't keep it, so it can't keep tags or snooze times (it says it does, but drops them)")
+    }
+}
+
+impl std::error::Error for KeywordsNotKept {}
 
 #[cfg(test)]
 mod wake_tests {

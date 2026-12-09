@@ -901,3 +901,114 @@ async fn a_renamed_folder_keeps_its_mail_and_takes_its_subfolders_along() {
     // Inbox and the like keep their names.
     assert!(a.core.rename_folder(a.folder(FolderRole::Inbox).id, "Post").await.is_err());
 }
+
+/// A relay to the test IMAP server that ends TLS itself (with the test server's certificate)
+/// and can take a keyword out of the STORE commands passing through: the server answers OK and
+/// doesn't keep it, as some do (QQ Mail) while listing `\*` among their permanent flags.
+struct DroppingRelay {
+    port: u16,
+    drop: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl DroppingRelay {
+    async fn start(to: (String, u16)) -> DroppingRelay {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_rustls::rustls::{self, pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject}};
+        let dir = PathBuf::from(std::env::var("SSL_CERT_FILE").expect("SSL_CERT_FILE")).parent().unwrap().to_path_buf();
+        let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(dir.join("tls.crt")).unwrap().map(|c| c.unwrap()).collect();
+        let key = PrivateKeyDer::from_pem_file(dir.join("tls.key")).unwrap();
+        imap::ensure_crypto_provider();
+        let server_tls = Arc::new(rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(certs, key).unwrap());
+        let mut roots = rustls::RootCertStore::empty();
+        for c in CertificateDer::pem_file_iter(dir.join("ca.crt")).unwrap() {
+            roots.add(c.unwrap()).unwrap();
+        }
+        let client_tls = Arc::new(rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth());
+        let listener = tokio::net::TcpListener::bind((to.0.as_str(), 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let drop: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+        let dropping = drop.clone();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let (server_tls, client_tls, to, dropping) = (server_tls.clone(), client_tls.clone(), to.clone(), dropping.clone());
+                tokio::spawn(async move {
+                    let Ok(client) = tokio_rustls::TlsAcceptor::from(server_tls).accept(client).await else { return };
+                    let Ok(tcp) = tokio::net::TcpStream::connect((to.0.as_str(), to.1)).await else { return };
+                    let name = ServerName::try_from(to.0.clone()).unwrap();
+                    let Ok(server) = tokio_rustls::TlsConnector::from(client_tls).connect(name, tcp).await else { return };
+                    let (mut cr, mut cw) = tokio::io::split(client);
+                    let (mut sr, mut sw) = tokio::io::split(server);
+                    // Client to server, a line at a time (commands end in CRLF), the keyword taken
+                    // out of STOREs; server to client as it comes.
+                    tokio::spawn(async move {
+                        let mut buf = vec![0u8; 16 * 1024];
+                        let mut pending = Vec::new();
+                        while let Ok(n) = cr.read(&mut buf).await {
+                            if n == 0 {
+                                break;
+                            }
+                            pending.extend_from_slice(&buf[..n]);
+                            while let Some(end) = pending.windows(2).position(|w| w == b"\r\n") {
+                                let mut line = String::from_utf8_lossy(&pending[..end + 2]).into_owned();
+                                pending.drain(..end + 2);
+                                if let Some(k) = dropping.lock().unwrap().as_deref() {
+                                    if line.contains("STORE") && line.contains("+FLAGS") {
+                                        line = line.replace(k, "");
+                                    }
+                                }
+                                if sw.write_all(line.as_bytes()).await.is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                    });
+                    let _ = tokio::io::copy(&mut sr, &mut cw).await;
+                });
+            }
+        });
+        DroppingRelay { port, drop }
+    }
+
+    fn drop_keyword(&self, k: &str) {
+        *self.drop.lock().unwrap() = Some(k.into());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tag_the_server_takes_but_drops_is_undone_and_tags_go_off_for_the_account() {
+    let Some(mut s) = servers() else { return };
+    let user = new_user("dropped-tag");
+    let mut other = other_client(&s, &user).await;
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Tag me", 1), None).await;
+    let relay = DroppingRelay::start(s.imap.clone()).await;
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    until("the message", 30, || a.messages(FolderRole::Inbox).len() == 1).await;
+    let keywords = || a.core.accounts().unwrap().into_iter().find(|x| x.id == a.account.id).unwrap().keywords;
+    until("keywords seen in PERMANENTFLAGS", 20, || keywords() == Some(true)).await;
+    let inbox = a.folder(FolderRole::Inbox);
+    let id = a.messages(FolderRole::Inbox)[0].id;
+    let uid = on_server(&mut other, "INBOX", "Tag me").await[0];
+    // Kept: on the server, and tags stay on.
+    a.core.apply_action(Action::Tag { keyword: "$label1".into(), on: true }, &[id], inbox.id).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !flags_on_server(&mut other, "INBOX", uid).await.iter().any(|f| f.contains("$label1")) {
+        assert!(Instant::now() < end, "$label1 never reached the server");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(keywords(), Some(true), "a server that keeps them keeps tags on");
+    // Taken (OK) but dropped: undone here, and the account has no tags from now on.
+    relay.drop_keyword("$label2");
+    a.core.apply_action(Action::Tag { keyword: "$label2".into(), on: true }, &[id], inbox.id).unwrap();
+    until("tags off for the account", 20, || keywords() == Some(false)).await;
+    until("the dropped tag undone here", 20, || {
+        let m = &a.messages(FolderRole::Inbox)[0];
+        !m.tags.iter().any(|t| t == "$label2") && m.tags.iter().any(|t| t == "$label1")
+    })
+    .await;
+    assert!(!flags_on_server(&mut other, "INBOX", uid).await.iter().any(|f| f.contains("$label2")));
+    // A new tag is refused before it's tried.
+    assert!(a.core.apply_action(Action::Tag { keyword: "$label3".into(), on: true }, &[id], inbox.id).is_err());
+}

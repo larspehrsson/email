@@ -694,10 +694,16 @@ export async function initApp(): Promise<void> {
         void reloadAccounts(false);
         return;
       }
-      // Its server's keyword support isn't known until its first sync: pick it up when it is.
-      if (acc.keywords == null) {
-        api.listAccounts().then(setAccounts, (e) => console.warn('list_accounts', e));
-      }
+      // Its server's keyword support (tags, snooze) is known at its first sync, and can change:
+      // a server found dropping tags. Taken up when it differs.
+      api.listAccounts().then(
+        (list) => {
+          const now = list.find((a) => a.id === accountId);
+          const shown = (accounts() ?? []).find((a) => a.id === accountId);
+          if (now && shown && now.keywords !== shown.keywords) setAccounts(list);
+        },
+        (e) => console.warn('list_accounts', e),
+      );
       loadFolders(accountId)
         .then(() => ensureFolderSelected())
         .catch((e) => console.error('list_folders', e));

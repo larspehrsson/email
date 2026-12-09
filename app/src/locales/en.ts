@@ -345,4 +345,9 @@ export const en = {
     link: 'Email message {id}',
     idCopied: 'Message ID copied',
   },
+  /** Causes the core names (with a code) when the server refuses a change: said here, in the
+   *  user's language, instead of the core's English (lib/coreMessages.ts). */
+  coreMessages: {
+    keywordsNotKept: 'This account’s mail server took the tag but didn’t keep it, so the tag was removed. The server says it keeps tags, but drops them: tags and snooze are off for this account.',
+  },
 } as const satisfies Catalog;

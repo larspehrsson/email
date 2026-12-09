@@ -1692,6 +1692,9 @@ export function createMockBackend(): Backend {
   // ---- message actions: local at once, "sent" after a 5 s undo window (read/star at once).
   // `?actionfail`: every queued action is rejected by the "server" and rolled back.
   const actionFail = typeof location !== 'undefined' && new URLSearchParams(location.search).has('actionfail');
+  // `?dropstags`: the first account's server takes a tag and drops it (QQ Mail), as the core
+  // finds when it reads the tag back: put back, said, and no tags for that account after.
+  const dropsTags = typeof location !== 'undefined' && new URLSearchParams(location.search).has('dropstags');
   let nextOpId = 1;
   const pendingOps = new Map<number, { rollback: () => void; timer: ReturnType<typeof setTimeout> }>();
 
@@ -1859,10 +1862,23 @@ export function createMockBackend(): Backend {
         return flagChange((m) => (m.snoozedUntil = null));
       case 'tag': {
         const k = action.keyword;
-        const on = action.on;
-        return flagChange((m) => {
-          m.tags = on ? (m.tags.includes(k) ? m.tags : [...m.tags, k]) : m.tags.filter((x) => x !== k);
-        });
+        const set = (on: boolean) =>
+          flagChange((m) => {
+            m.tags = on ? (m.tags.includes(k) ? m.tags : [...m.tags, k]) : m.tags.filter((x) => x !== k);
+          });
+        const r = set(action.on);
+        if (action.on && dropsTags && acc && acc.id === accounts[0]?.id) {
+          setTimeout(() => {
+            acc.keywords = false;
+            set(false);
+            emit('action-failed', {
+              message:
+                "The server didn't accept the change, so it was undone: this account's mail server took the tag but didn't keep it, so it can't keep tags or snooze times (it says it does, but drops them)",
+              code: 'keywordsNotKept',
+            });
+          }, 300);
+        }
+        return r;
       }
       case 'archive':
         target = acc?.provider === 'gmail' ? roleFolder(ctx.accountId, 'all') : roleFolder(ctx.accountId, 'archive');

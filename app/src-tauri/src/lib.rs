@@ -1220,8 +1220,11 @@ struct FolderIdsPayload {
 }
 
 #[derive(Clone, Serialize)]
-struct MessagePayload {
+struct ActionFailedPayload {
     message: String,
+    /// A known cause, said in the user's language (`lib/coreMessages.ts`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 #[derive(Clone, Serialize)]
@@ -1250,7 +1253,7 @@ async fn forward_events(app: tauri::AppHandle, core: Arc<Core>) {
                 Ok(CoreEvent::MessagesChanged { folder_ids }) => folders_dirty.extend(folder_ids),
                 Ok(CoreEvent::FoldersChanged { account_id }) => { accounts_dirty.insert(account_id); }
                 Ok(CoreEvent::MessageReady { id }) => { let _ = app.emit("message-ready", IdPayload { id }); }
-                Ok(CoreEvent::ActionFailed { message }) => { let _ = app.emit("action-failed", MessagePayload { message }); }
+                Ok(CoreEvent::ActionFailed { message, code }) => { let _ = app.emit("action-failed", ActionFailedPayload { message, code }); }
                 Ok(CoreEvent::Sync(status)) => { let _ = app.emit("sync-status", status); }
                 Ok(CoreEvent::Sent { account_id, id }) => {
                     let _ = app.emit("message-sent", SendPayload { account_id, id, message: None });

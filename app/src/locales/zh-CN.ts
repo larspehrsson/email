@@ -332,4 +332,7 @@ export const zhCN = {
     link: 'Email 邮件 {id}',
     idCopied: '邮件 ID 已复制',
   },
+  coreMessages: {
+    keywordsNotKept: '此账户的邮件服务器接受了标签却没有保存，因此标签已移除。服务器声称支持标签，实际上会丢弃：此账户的标签和稍后提醒已关闭。',
+  },
 } as const satisfies Translation<typeof en>;

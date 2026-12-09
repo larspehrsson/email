@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     smtp_port    INTEGER,
     keep_attachments INTEGER NOT NULL DEFAULT 0, -- download whole messages (offline attachments)
     auth         TEXT NOT NULL DEFAULT 'password', -- how it signs in: password | microsoft (OAuth)
-    keywords     INTEGER,               -- server keeps custom keywords (\* in PERMANENTFLAGS); NULL: not seen yet
+    keywords     INTEGER,               -- server keeps custom keywords (\* in PERMANENTFLAGS); NULL: not seen yet; 2: says so but drops them
     position     INTEGER,               -- the user's order (dragged in the sidebar); NULL: after the others, by id
     mark_letter  TEXT,                  -- its marker's letter, set by the user; NULL: automatic
     mark_color   TEXT,                  -- its marker's colour (a name from the app's palette); NULL: automatic
@@ -1269,7 +1269,7 @@ impl Store {
         )?;
         let id: i64 = db.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0))?;
         let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph, nickname, shared_of, shared_via) = db.query_row(
-            "SELECT smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of,
+            "SELECT smtp_host, smtp_port, auth, CASE keywords WHEN 2 THEN 0 ELSE keywords END, mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of,
                     (SELECT p.email FROM accounts p WHERE p.id = accounts.shared_of)
              FROM accounts WHERE id=?1",
             [id],
@@ -1295,19 +1295,27 @@ impl Store {
         })
     }
 
-    /// Record whether the account's server keeps custom keywords; true if that changed.
+    /// Record whether the account's server keeps custom keywords (from its PERMANENTFLAGS);
+    /// true if that changed. One found to drop them (`set_keywords_not_kept`) stays so while it
+    /// says it keeps them.
     pub fn set_keywords_supported(&self, account_id: i64, yes: bool) -> Result<bool> {
         Ok(self.db().execute(
-            "UPDATE accounts SET keywords=?2 WHERE id=?1 AND keywords IS NOT ?2",
+            "UPDATE accounts SET keywords=?2 WHERE id=?1 AND keywords IS NOT ?2 AND NOT (coalesce(keywords, 0) = 2 AND ?2)",
             params![account_id, yes],
         )? > 0)
+    }
+
+    /// The account's server took a keyword without keeping it: no tags or snooze for it, though
+    /// its PERMANENTFLAGS say otherwise. True if that's news.
+    pub fn set_keywords_not_kept(&self, account_id: i64) -> Result<bool> {
+        Ok(self.db().execute("UPDATE accounts SET keywords=2 WHERE id=?1 AND keywords IS NOT 2", [account_id])? > 0)
     }
 
     pub fn accounts(&self) -> Result<Vec<Account>> {
         let db = self.db();
         let mut stmt = db.prepare(
-            "SELECT id, email, display_name, provider, imap_host, imap_port, smtp_host, smtp_port, auth, keywords,
-                    mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of,
+            "SELECT id, email, display_name, provider, imap_host, imap_port, smtp_host, smtp_port, auth,
+                    CASE keywords WHEN 2 THEN 0 ELSE keywords END, mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of,
                     (SELECT p.email FROM accounts p WHERE p.id = accounts.shared_of)
              FROM accounts ORDER BY position IS NULL, position, id",
         )?;
@@ -3301,7 +3309,7 @@ impl Store {
     pub fn account_keeps_keywords(&self, account_id: i64) -> Result<bool> {
         Ok(self
             .rdb()
-            .prepare_cached("SELECT coalesce(keywords, 0) FROM accounts WHERE id=?1")?
+            .prepare_cached("SELECT coalesce(keywords, 0) = 1 FROM accounts WHERE id=?1")?
             .query_row([account_id], |r| r.get(0))
             .optional()?
             .unwrap_or(false))
@@ -5748,6 +5756,31 @@ mod tests {
         let store = Store::open(&dir).unwrap();
         assert_eq!(store.account_notifications(b.id).unwrap(), silent);
         assert_eq!(store.account_notifications(b.id + 10).unwrap(), AccountNotifications::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_server_found_dropping_keywords_has_no_tags_though_it_says_it_keeps_them() {
+        let dir = std::env::temp_dir().join(format!("mail-core-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let a = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "mail.example.com", 993).unwrap();
+        let keywords = |s: &Store| s.accounts().unwrap().into_iter().find(|x| x.id == a.id).unwrap().keywords;
+        assert!(store.set_keywords_supported(a.id, true).unwrap());
+        assert_eq!(keywords(&store), Some(true));
+        assert!(store.account_keeps_keywords(a.id).unwrap());
+        // A tag taken but not kept.
+        assert!(store.set_keywords_not_kept(a.id).unwrap());
+        assert!(!store.set_keywords_not_kept(a.id).unwrap(), "said once");
+        assert_eq!(keywords(&store), Some(false));
+        assert!(!store.account_keeps_keywords(a.id).unwrap());
+        // Its PERMANENTFLAGS at the next sync don't turn them back on, here or after a restart.
+        assert!(!store.set_keywords_supported(a.id, true).unwrap());
+        drop(store);
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(keywords(&store), Some(false));
+        // (Added again, as an account found anew is: the same.)
+        assert_eq!(store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "mail.example.com", 993).unwrap().keywords, Some(false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
