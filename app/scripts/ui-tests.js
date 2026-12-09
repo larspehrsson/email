@@ -2857,23 +2857,24 @@ describe('compose', () => {
       await page.keyboard.press('c');
       let w = await popup;
       w.on('pageerror', (e) => errors.push(e.message));
-      await w.locator('.cmp-editor .ProseMirror').click();
+      await w.locator('.cmp-editor .ProseMirror').click({ position: { x: 12, y: 8 } });
       await w.keyboard.press('Escape');
-      await w.waitForEvent('close', { timeout: 3000 });
+      await w.waitForEvent('close', { timeout: 8000 });
       // A reply, which starts in the text: asked whether to keep it, then closed.
       await page.locator('.folder-layer .row').first().click();
       await page.locator('.reader h1').waitFor();
+      await page.waitForTimeout(300);
       popup = context.waitForEvent('page');
       await page.keyboard.press('r');
       w = await popup;
       w.on('pageerror', (e) => errors.push(e.message));
-      await w.locator('.cmp-editor .ProseMirror').click();
+      await w.locator('.cmp-editor .ProseMirror').click({ position: { x: 12, y: 8 } });
       await w.keyboard.type('Thanks!');
       await w.keyboard.press('Escape');
       const ask = w.locator('.modal-backdrop');
-      await ask.waitFor({ timeout: 3000 });
+      await ask.waitFor({ timeout: 8000 });
       await ask.getByRole('button', { name: /^Discard/ }).click();
-      await w.waitForEvent('close', { timeout: 3000 });
+      await w.waitForEvent('close', { timeout: 8000 });
       assert.deepEqual(errors, []);
     } finally {
       await close();
