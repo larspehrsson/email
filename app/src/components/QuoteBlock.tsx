@@ -161,6 +161,10 @@ function nextPart(state: EditorState, pos: number, dir: 1 | -1): number | null {
 
 let seq = 0;
 /** A block id, unique in its draft. */
+/** Esc keys that let go of parts picked together: the composer doesn't close for them. (Not
+ *  `defaultPrevented`: ProseMirror prevents every Esc in the editor.) */
+export const lettingGo = new WeakSet<Event>();
+
 export const blockId = () => `q${Date.now().toString(36)}${(seq++).toString(36)}`;
 
 /** In the block's frame: its own margins only, at the composer's width. */
@@ -281,6 +285,7 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
             const run = runOf(view.state);
             if (run && (e.key === 'Delete' || e.key === 'Backspace')) return removeRun(view);
             if (run && e.key === 'Escape') {
+              lettingGo.add(e);
               setRun(view, null);
               return true;
             }

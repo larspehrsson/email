@@ -47,7 +47,7 @@ import { defaultSignature, loadSignatures, signatureById, sigs } from '../lib/si
 import { identities, identityById, loadIdentities } from '../lib/identities';
 import { AiPanel } from './AiPanel';
 import { Modal } from './Modal';
-import { QuoteBlock, blockId, quoteStart } from './QuoteBlock';
+import { QuoteBlock, blockId, lettingGo, quoteStart } from './QuoteBlock';
 import { splitQuote } from '../lib/quoteBlocks';
 
 /** The quoted original under the text: read-only, at the composer's margins. */
@@ -1117,8 +1117,9 @@ export function Composer() {
       !(e.target as Element).closest?.('.ai-panel') &&
       // an address field's Esc that closed its suggestions
       !(e.defaultPrevented && (e.target as Element).closest?.('.addr-field')) &&
-      // the editor's own (letting go of quote parts picked together)
-      !(e.defaultPrevented && (e.target as Element).closest?.('.cmp-editor')) &&
+      // the editor's own (letting go of quote parts picked together); not every Esc it prevents,
+      // as ProseMirror prevents them all
+      !lettingGo.has(e) &&
       !document.querySelector('.modal-backdrop')
     ) {
       e.preventDefault();

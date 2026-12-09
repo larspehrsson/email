@@ -2849,6 +2849,37 @@ describe('mac title band', () => {
 });
 
 describe('compose', () => {
+  test('Esc with the cursor in the text closes the window: a new message, and a reply (asking about its draft)', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      // A new message, nothing written: closed at once.
+      let popup = context.waitForEvent('page');
+      await page.keyboard.press('c');
+      let w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      await w.locator('.cmp-editor .ProseMirror').click();
+      await w.keyboard.press('Escape');
+      await w.waitForEvent('close', { timeout: 3000 });
+      // A reply, which starts in the text: asked whether to keep it, then closed.
+      await page.locator('.folder-layer .row').first().click();
+      await page.locator('.reader h1').waitFor();
+      popup = context.waitForEvent('page');
+      await page.keyboard.press('r');
+      w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      await w.locator('.cmp-editor .ProseMirror').click();
+      await w.keyboard.type('Thanks!');
+      await w.keyboard.press('Escape');
+      const ask = w.locator('.modal-backdrop');
+      await ask.waitFor({ timeout: 3000 });
+      await ask.getByRole('button', { name: /^Discard/ }).click();
+      await w.waitForEvent('close', { timeout: 3000 });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a pasted picture goes into the text', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
