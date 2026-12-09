@@ -33,7 +33,7 @@ import { MARK_COLORS } from '../lib/accountMarks';
 import { AccountTools, StopSharedDialog } from './AccountTools';
 import { AccountNotificationsTab, EachAccountNote, notificationsTabTitle } from './AccountNotifications';
 import { askCompact, compacted, offerCompact, WORTH_COMPACTING } from './Compact';
-import { fmtNum, fmtSize, loadPref, savePref, smartDate } from '../lib/format';
+import { fmtSize, loadPref, savePref, smartDate } from '../lib/format';
 import { AccountDot } from './FolderSwitcher';
 import { SignaturesSection } from './SignatureSettings';
 import { SendAsGroup } from './SendAs';
@@ -47,20 +47,21 @@ import { ToastHost } from './Toast';
 import { ConfirmHost } from './Actions';
 import { ContextMenuHost } from './ContextMenu';
 import { CompactHost } from './Compact';
+import { t } from '../locales';
 
 // Settings: sections on the left, the chosen one on the right (each with its own heading,
 // scrolling and buttons). Fixed size, so switching sections never moves the dialog.
 
 export type SettingsSection = 'general' | 'accounts' | 'signatures' | 'ai' | 'aiapps' | 'notifications' | 'keyboard' | 'troubleshooting';
 const SECTIONS: { id: SettingsSection; title: string }[] = [
-  { id: 'general', title: 'General' },
-  { id: 'accounts', title: 'Accounts' },
-  { id: 'signatures', title: 'Signatures' },
-  { id: 'ai', title: 'AI' },
-  { id: 'aiapps', title: 'AI apps' },
-  { id: 'notifications', title: 'Notifications' },
-  { id: 'keyboard', title: 'Keyboard' },
-  { id: 'troubleshooting', title: 'Troubleshooting' },
+  { id: 'general', title: t('settings.sections.general') },
+  { id: 'accounts', title: t('settings.sections.accounts') },
+  { id: 'signatures', title: t('settings.sections.signatures') },
+  { id: 'ai', title: t('settings.sections.ai') },
+  { id: 'aiapps', title: t('settings.sections.aiapps') },
+  { id: 'notifications', title: t('settings.sections.notifications') },
+  { id: 'keyboard', title: t('settings.sections.keyboard') },
+  { id: 'troubleshooting', title: t('settings.sections.troubleshooting') },
 ];
 
 const [open, setOpen] = createSignal(false);
@@ -147,7 +148,11 @@ function recordKeyPress(e: KeyboardEvent, refocus: () => void): boolean {
   setRecording(null);
   refocus();
   const keys = label(r.key).join(' ');
-  setStatus({ text: from ? `${keys} now does “${descOf(id)}” (removed from “${descOf(from)}”)` : `${keys} added to “${descOf(id)}”` });
+  setStatus({
+    text: from
+      ? t('settings.keyboard.status.moved', { keys, command: descOf(id), from: descOf(from) })
+      : t('settings.keyboard.status.added', { keys, command: descOf(id) }),
+  });
   return true;
 }
 
@@ -164,10 +169,10 @@ function ShortcutRow(p: { cmd: Command }) {
             class="link-btn st-default"
             onClick={() => {
               resetKeys(p.cmd.id);
-              setStatus({ text: `“${p.cmd.desc}” back to ${presetName()}’s keys` });
+              setStatus({ text: t('settings.keyboard.status.reset', { command: p.cmd.desc, preset: presetName() }) });
             }}
           >
-            Default
+            {t('settings.keyboard.default')}
           </button>
         </Show>
       </span>
@@ -179,11 +184,11 @@ function ShortcutRow(p: { cmd: Command }) {
               <Show when={!locked}>
                 <button
                   class="st-x"
-                  aria-label={`Remove ${label(k).join(' ')}`}
-                  title="Remove"
+                  aria-label={t('settings.keyboard.removeKey', { keys: label(k).join(' ') })}
+                  title={t('settings.remove')}
                   onClick={() => {
                     unbindKey(p.cmd.id, k);
-                    setStatus({ text: `${label(k).join(' ')} removed from “${p.cmd.desc}”` });
+                    setStatus({ text: t('settings.keyboard.status.removed', { keys: label(k).join(' '), command: p.cmd.desc }) });
                   }}
                 >
                   <CloseIcon size={8} />
@@ -194,7 +199,7 @@ function ShortcutRow(p: { cmd: Command }) {
         </For>
         <For each={p.cmd.fixed ?? []}>
           {(k) => (
-            <span class="st-key fixed" title="Fixed">
+            <span class="st-key fixed" title={t('settings.keyboard.fixed')}>
               <Keycaps k={k} />
             </span>
           )}
@@ -205,18 +210,18 @@ function ShortcutRow(p: { cmd: Command }) {
             fallback={
               <button
                 class="st-add"
-                title="Add a key"
-                aria-label={`Add a key for ${p.cmd.desc}`}
+                title={t('settings.keyboard.addKey')}
+                aria-label={t('settings.keyboard.addKeyFor', { command: p.cmd.desc })}
                 onClick={() => {
                   setRecording(p.cmd.id);
-                  setStatus({ text: `Press a key for “${p.cmd.desc}” · Esc to cancel` });
+                  setStatus({ text: t('settings.keyboard.status.press', { command: p.cmd.desc }) });
                 }}
               >
                 +
               </button>
             }
           >
-            <span class="st-listen">Press a key…</span>
+            <span class="st-listen">{t('settings.keyboard.pressKey')}</span>
           </Show>
         </Show>
       </span>
@@ -252,14 +257,13 @@ function KeyboardSection() {
     <>
       <div class="st-body st-keys-body">
         <p class="st-note">
-          Based on {presetName()}’s keys. Click + to add a key (on its own or with {MOD}) and × to remove one.
-          Dimmed keys are fixed.
+          {t('settings.keyboard.basedOn', { preset: presetName(), mod: MOD })}
         </p>
         <input
           class="st-input st-keys-search"
           type="search"
-          placeholder="Search shortcuts"
-          aria-label="Search shortcuts"
+          placeholder={t('settings.keyboard.search')}
+          aria-label={t('settings.keyboard.search')}
           value={keySearch()}
           // (Esc empties it first, then closes Settings: Settings' own key handler.)
           onInput={(e) => setKeySearch(e.currentTarget.value)}
@@ -275,7 +279,7 @@ function KeyboardSection() {
           )}
         </For>
         <Show when={!COMMANDS.some((sec) => sec.items.some((c) => keyMatches(sec, c)))}>
-          <p class="st-muted">No shortcuts match “{keySearch().trim()}”.</p>
+          <p class="st-muted">{t('settings.keyboard.noMatch', { words: keySearch().trim() })}</p>
         </Show>
       </div>
       <div class="st-foot">
@@ -289,12 +293,12 @@ function KeyboardSection() {
             aria-expanded={presetMenu()}
             onClick={() => setPresetMenu((v) => !v)}
           >
-            Restore defaults
+            {t('settings.keyboard.restore')}
             <ChevronIcon size={11} />
           </button>
           <Show when={presetMenu()}>
-            <div class="view-menu st-restore-menu" role="menu" aria-label="Restore defaults">
-              <div class="vm-section">Start over with</div>
+            <div class="view-menu st-restore-menu" role="menu" aria-label={t('settings.keyboard.restore')}>
+              <div class="vm-section">{t('settings.keyboard.startOver')}</div>
               <For each={PRESETS}>
                 {(p) => (
                   <button
@@ -306,7 +310,7 @@ function KeyboardSection() {
                       resetKeys();
                       setRecording(null);
                       setPresetMenu(false);
-                      setStatus({ text: `All shortcuts set to ${p.name}’s keys` });
+                      setStatus({ text: t('settings.keyboard.status.allReset', { preset: p.name }) });
                     }}
                   >
                     <span class="vm-check" classList={{ on: preset() === p.id, radio: true }} aria-hidden="true">
@@ -314,7 +318,7 @@ function KeyboardSection() {
                         <span class="vm-dot" />
                       </Show>
                     </span>
-                    <span class="vm-label">{p.name}’s keys</span>
+                    <span class="vm-label">{t('settings.keyboard.presetKeys', { preset: p.name })}</span>
                   </button>
                 )}
               </For>
@@ -391,28 +395,28 @@ function MarkColor(props: { account: Account; onPick: (color: string | null) => 
         class="st-color-btn"
         aria-haspopup="true"
         aria-expanded={open()}
-        aria-label={`Marker color: ${chosen()?.label ?? 'Automatic'}`}
-        title={`Marker color: ${chosen()?.label ?? 'Automatic'}`}
+        aria-label={t('settings.account.markerColorIs', { color: chosen()?.label ?? t('settings.account.automatic') })}
+        title={t('settings.account.markerColorIs', { color: chosen()?.label ?? t('settings.account.automatic') })}
         onClick={toggle}
       >
         <span class="st-swatch big" classList={{ auto: !chosen() }} style={{ background: chosen() ? colorOf(chosen()!) : mark().autoColor }}>
-          {chosen() ? '' : 'A'}
+          {chosen() ? '' : t('settings.account.automaticLetter')}
         </span>
         <ChevronIcon size={10} />
       </button>
       <Show when={open()}>
         <Portal>
-          <div ref={panel} class="st-color-panel" style={{ top: `${at().top}px`, left: `${at().left}px` }} role="radiogroup" aria-label="Marker color">
+          <div ref={panel} class="st-color-panel" style={{ top: `${at().top}px`, left: `${at().left}px` }} role="radiogroup" aria-label={t('settings.account.markerColor')}>
             <button
               class="st-swatch auto"
               role="radio"
               aria-checked={!props.account.markColor}
-              title="Automatic: a color unlike the other accounts'"
-              aria-label="Automatic"
+              title={t('settings.account.automaticTitle')}
+              aria-label={t('settings.account.automatic')}
               style={{ background: mark().autoColor }}
               onClick={() => choose(null)}
             >
-              A
+              {t('settings.account.automaticLetter')}
             </button>
             <For each={MARK_COLORS}>
               {(c) => (
@@ -439,13 +443,13 @@ function MarkColor(props: { account: Account; onPick: (color: string | null) => 
  *  Saved when changed. */
 function NicknameField(props: { account: Account; onError: (text: string) => void }) {
   return (
-    <Field label="Nickname">
+    <Field label={t('settings.account.nickname')}>
       <input
         class="st-input"
         type="text"
         placeholder={props.account.email}
         value={props.account.nickname ?? ''}
-        aria-label="Nickname"
+        aria-label={t('settings.account.nickname')}
         onChange={(e) => {
           const nickname = e.currentTarget.value.trim();
           void api.setAccountNickname(props.account.id, nickname || null).then(
@@ -454,7 +458,7 @@ function NicknameField(props: { account: Account; onError: (text: string) => voi
           );
         }}
       />
-      <span class="st-muted st-field-note">Only you see it: it tells your accounts apart.</span>
+      <span class="st-muted st-field-note">{t('settings.account.nicknameNote')}</span>
     </Field>
   );
 }
@@ -472,14 +476,14 @@ function MarkField(props: { account: Account; onError: (text: string) => void })
   const pick = (color: string | null) => void save(props.account.markLetter, color);
   let picInput!: HTMLInputElement;
   return (
-    <Field label="Marker">
+    <Field label={t('settings.account.marker')}>
       <input
         class="st-input st-mark-letter"
         type="text"
         maxLength={1}
         spellcheck={false}
-        aria-label="Marker letter (empty: automatic)"
-        title="The marker's letter; leave empty for the automatic one"
+        aria-label={t('settings.account.markerLetter')}
+        title={t('settings.account.markerLetterTitle')}
         placeholder={mark().autoLetter}
         value={props.account.markLetter ?? ''}
         onInput={(e) => {
@@ -496,11 +500,11 @@ function MarkField(props: { account: Account; onError: (text: string) => void })
           <AccountDot account={props.account} size={22} />
         </Show>
         <button class="link-btn" onClick={() => picInput.click()}>
-          {accountLogo(props.account.id) ? 'Change picture…' : 'Use a picture…'}
+          {accountLogo(props.account.id) ? t('settings.account.changePicture') : t('settings.account.usePicture')}
         </button>
         <Show when={accountLogo(props.account.id)}>
           <button class="link-btn" onClick={() => void setAccountLogo(props.account.id, null).catch((e) => props.onError(errorMessage(e)))}>
-            Remove
+            {t('settings.remove')}
           </button>
         </Show>
         <input
@@ -508,7 +512,7 @@ function MarkField(props: { account: Account; onError: (text: string) => void })
           type="file"
           accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
           hidden
-          aria-label={`Picture for ${props.account.email}`}
+          aria-label={t('settings.account.pictureFor', { email: props.account.email })}
           onChange={(e) => {
             const f = e.currentTarget.files?.[0];
             e.currentTarget.value = '';
@@ -532,7 +536,7 @@ function GraphField(props: { account: Account; onMessage: (m: { text: string; er
     try {
       await api.enableGraph(props.account.id);
       await reloadAccounts();
-      props.onMessage({ text: 'Tags and snooze are on: tags show as Outlook categories.' });
+      props.onMessage({ text: t('settings.account.graph.done') });
     } catch (err) {
       props.onMessage({ text: errorMessage(err), error: true });
     } finally {
@@ -549,32 +553,32 @@ function GraphField(props: { account: Account; onMessage: (m: { text: string; er
     }
   };
   return (
-    <Field label="Tags & snooze">
+    <Field label={t('settings.account.graph.label')}>
       <Show
         when={props.account.graph}
         fallback={
           <>
-            <span class="st-muted" title="Outlook doesn't keep other programs' tags over IMAP; with your permission they go through Microsoft Graph instead. A work account may need your administrator's approval.">
-              {waiting() ? 'Waiting for Microsoft’s sign-in page…' : 'Off: Outlook needs your permission'}
+            <span class="st-muted" title={t('settings.account.graph.why')}>
+              {waiting() ? t('settings.account.graph.waiting') : t('settings.account.graph.off')}
             </span>
             <Show
               when={!waiting()}
               fallback={
                 <button class="link-btn st-field-action" onClick={() => void api.cancelSignIn()}>
-                  Cancel
+                  {t('common.cancel')}
                 </button>
               }
             >
               <button class="link-btn st-field-action" onClick={() => void turnOn()}>
-                Turn on…
+                {t('settings.account.graph.turnOn')}
               </button>
             </Show>
           </>
         }
       >
-        <span>On, as Outlook categories</span>
+        <span>{t('settings.account.graph.on')}</span>
         <button class="link-btn st-field-action" onClick={() => void turnOff()}>
-          Turn off
+          {t('settings.account.graph.turnOff')}
         </button>
       </Show>
     </Field>
@@ -601,7 +605,7 @@ function SharedMailboxes(props: { account: Account; onMessage: (m: { text: strin
       await reloadAccounts();
       setAddress('');
       // Reading is proven (it was opened); sending isn't until a message goes.
-      props.onMessage({ text: `Added ${a}: its folders are being synced.` });
+      props.onMessage({ text: t('settings.account.shared.added', { email: a }) });
     } catch (err) {
       props.onMessage({ text: errorMessage(err), error: true });
     } finally {
@@ -609,10 +613,8 @@ function SharedMailboxes(props: { account: Account; onMessage: (m: { text: strin
     }
   };
   return (
-    <SettingsGroup title="Shared mailboxes" class="st-shared">
-      <span class="st-muted">
-        Mailboxes opened through {props.account.email}’s sign-in, each shown as an account of its own.
-      </span>
+    <SettingsGroup title={t('settings.account.shared.title')} class="st-shared">
+      <span class="st-muted">{t('settings.account.shared.about', { email: props.account.email })}</span>
       <Show when={rows().length > 0}>
         <div class="st-shared-list">
           <For each={rows()}>
@@ -621,7 +623,7 @@ function SharedMailboxes(props: { account: Account; onMessage: (m: { text: strin
                 <span class="st-shared-addr" title={m.email}>
                   {m.email}
                 </span>
-                <button class="icon-btn" title="Stop using this shared mailbox" aria-label={`Stop using ${m.email}`} onClick={() => setStopping(m)}>
+                <button class="icon-btn" title={t('settings.account.shared.stop')} aria-label={t('settings.account.shared.stopNamed', { email: m.email })} onClick={() => setStopping(m)}>
                   <TrashIcon />
                 </button>
               </div>
@@ -634,13 +636,13 @@ function SharedMailboxes(props: { account: Account; onMessage: (m: { text: strin
         <input
           class="st-input"
           type="email"
-          placeholder="shared@example.com"
-          aria-label="Address of a shared mailbox"
+          placeholder={t('settings.account.shared.placeholder')}
+          aria-label={t('settings.account.shared.address')}
           value={address()}
           onInput={(e) => setAddress(e.currentTarget.value)}
         />
         <button class="link-btn" type="submit" disabled={!address().trim() || busy()}>
-          {busy() ? 'Adding…' : 'Add'}
+          {busy() ? t('settings.account.shared.adding') : t('settings.account.shared.add')}
         </button>
       </form>
     </SettingsGroup>
@@ -685,7 +687,7 @@ function SmtpField(props: { d: AccountDetails; fixed?: boolean; onMessage: (m: {
       await api.changeSmtpServer(props.d.id, h, portNum());
       setServer({ host: h, port: portNum(), usual: false });
       setEditing(false);
-      props.onMessage({ text: `Mail goes out through ${h}:${portNum()}.` });
+      props.onMessage({ text: t('settings.account.smtp.goesOut', { server: `${h}:${portNum()}` }) });
     } catch (err) {
       props.onMessage({ text: errorMessage(err), error: true });
     } finally {
@@ -703,7 +705,7 @@ function SmtpField(props: { d: AccountDetails; fixed?: boolean; onMessage: (m: {
       setServer({ host: h ?? usual, port: Number(p) || 465, usual: true });
       setHost(h ?? '');
       setPort(p ?? '465');
-      props.onMessage({ text: `Mail goes out through ${usual} again.` });
+      props.onMessage({ text: t('settings.account.smtp.goesOutAgain', { server: usual }) });
     } catch (err) {
       props.onMessage({ text: errorMessage(err), error: true });
     } finally {
@@ -717,7 +719,7 @@ function SmtpField(props: { d: AccountDetails; fixed?: boolean; onMessage: (m: {
     props.onMessage(null);
   };
   return (
-    <Field label="Outgoing (SMTP)">
+    <Field label={t('settings.account.smtp.label')}>
       <Show
         when={editing()}
         fallback={
@@ -726,13 +728,13 @@ function SmtpField(props: { d: AccountDetails; fixed?: boolean; onMessage: (m: {
             <Show when={!props.fixed}>
               <span class="dot-sep">·</span>
               <button class="link-btn" onClick={() => (setEditing(true), props.onMessage(null))}>
-                Change…
+                {t('settings.account.smtp.change')}
               </button>
             </Show>
             <Show when={!server().usual && props.d.smtpUsual}>
               <span class="dot-sep">·</span>
               <button class="link-btn" disabled={busy()} onClick={() => void useUsual()}>
-                Use the usual one
+                {t('settings.account.smtp.useUsual')}
               </button>
             </Show>
           </span>
@@ -743,8 +745,8 @@ function SmtpField(props: { d: AccountDetails; fixed?: boolean; onMessage: (m: {
             <input
               class="st-input st-smtp-host"
               type="text"
-              placeholder="smtp.example.com"
-              aria-label="Outgoing server"
+              placeholder={t('settings.account.smtp.placeholder')}
+              aria-label={t('settings.account.smtp.server')}
               autocapitalize="off"
               spellcheck={false}
               value={host()}
@@ -756,25 +758,25 @@ function SmtpField(props: { d: AccountDetails; fixed?: boolean; onMessage: (m: {
               type="text"
               inputmode="numeric"
               placeholder="465"
-              aria-label="Port"
+              aria-label={t('settings.account.smtp.port')}
               classList={{ invalid: Number.isNaN(portNum()) }}
               value={port()}
               onInput={(e) => setPort(e.currentTarget.value)}
             />
             {/* (Both labels take the same room: the button doesn't change size while testing.) */}
             <button class="btn primary st-smtp-save" type="submit" disabled={!host().trim() || Number.isNaN(portNum()) || busy()}>
-              <span classList={{ hide: busy() }}>Test and save</span>
-              <span classList={{ hide: !busy() }}>Testing…</span>
+              <span classList={{ hide: busy() }}>{t('settings.account.smtp.save')}</span>
+              <span classList={{ hide: !busy() }}>{t('settings.account.smtp.testing')}</span>
             </button>
             <Show when={server().host}>
               <button class="btn secondary" type="button" disabled={busy()} onClick={cancel}>
-                Cancel
+                {t('common.cancel')}
               </button>
             </Show>
           </span>
           <span class="st-smtp-note">
-            <Show when={!server().host}>Not set: no outgoing server was found for {props.d.imapHost}. </Show>
-            465: SSL/TLS · other ports: STARTTLS. Tested by signing in; nothing is sent.
+            <Show when={!server().host}>{t('settings.account.smtp.notSet', { host: props.d.imapHost })}</Show>
+            {t('settings.account.smtp.ports')}
           </span>
         </form>
       </Show>
@@ -833,11 +835,12 @@ function AccountPage(props: { d: AccountDetails }) {
   const offlineSize = () => {
     const c = counts();
     if (!c) return '';
-    if (removing()) return 'removing…';
-    if (keep()) return c.missing > 0 ? `downloading ${fmtSize(c.missingBytes)}` : c.kept > 0 ? `${fmtSize(c.keptBytes)} here` : '';
+    const here = () => t('settings.account.offlineSize.here', { size: fmtSize(c.keptBytes) });
+    if (removing()) return t('settings.account.offlineSize.removing');
+    if (keep()) return c.missing > 0 ? t('settings.account.offlineSize.downloading', { size: fmtSize(c.missingBytes) }) : c.kept > 0 ? here() : '';
     // Not kept: what's here can be removed (a separate step); otherwise what keeping would cost.
-    if (c.kept > 0) return `${fmtSize(c.keptBytes)} here`;
-    return c.missing > 0 ? `about ${fmtSize(c.missingBytes)}` : '';
+    if (c.kept > 0) return here();
+    return c.missing > 0 ? t('settings.account.offlineSize.about', { size: fmtSize(c.missingBytes) }) : '';
   };
   const remove = () => {
     setRemoving(true);
@@ -868,7 +871,7 @@ function AccountPage(props: { d: AccountDetails }) {
       await api.updatePassword(props.d.id, pw());
       setEditing(false);
       setPw('');
-      setMsg({ text: 'Password updated; reconnecting.' });
+      setMsg({ text: t('settings.account.passwordUpdated') });
     } catch (err) {
       setMsg({ text: errorMessage(err), error: true });
     } finally {
@@ -900,7 +903,7 @@ function AccountPage(props: { d: AccountDetails }) {
   };
   return (
     <div class="st-acct">
-      <div class="st-tabs" role="tablist" aria-label="Account settings" ref={bar} onKeyDown={onTabKey}>
+      <div class="st-tabs" role="tablist" aria-label={t('settings.account.tabsLabel')} ref={bar} onKeyDown={onTabKey}>
         <For each={tabs()}>
           {(t) => (
             <button
@@ -924,11 +927,11 @@ function AccountPage(props: { d: AccountDetails }) {
             <Show when={account()}>{(a) => <MarkField account={a()} onError={(text) => setMsg({ text, error: true })} />}</Show>
             <Show when={account() ? parentOf(account()!) : undefined}>
               {(p) => (
-                <Field label="Sign-in">
+                <Field label={t('settings.account.signIn')}>
                   <span>
-                    Through {p().email}{' '}
+                    {t('settings.account.through', { email: p().email })}{' '}
                     <button class="link-btn" onClick={() => setAccountPage(p().id)}>
-                      Go there
+                      {t('settings.account.goThere')}
                     </button>
                   </span>
                 </Field>
@@ -936,31 +939,31 @@ function AccountPage(props: { d: AccountDetails }) {
             </Show>
             {/* Its addresses, then (Microsoft 365) the mailboxes opened through its sign-in: each
                 under a heading of its own, as they're different things. */}
-            <SettingsGroup title="Send as" class="st-sendas">
+            <SettingsGroup title={t('settings.account.sendAs')} class="st-sendas">
               <SendAsGroup accountId={props.d.id} email={props.d.email} name={name()} onRename={setName} />
             </SettingsGroup>
             <Show when={hasShared() ? account() : undefined}>{(a) => <SharedMailboxes account={a()} onMessage={setMsg} />}</Show>
           </Match>
           <Match when={tab() === 'connection'}>
-            <Field label="Incoming (IMAP)">
+            <Field label={t('settings.account.incoming')}>
               {props.d.imapHost}:{props.d.imapPort}
             </Field>
             <SmtpField d={props.d} fixed={account()?.auth === 'microsoft'} onMessage={setMsg} />
             <Show when={account()?.auth !== 'password' && own() ? account() : undefined}>
               {(a) => (
-                <Field label="Sign-in">
+                <Field label={t('settings.account.signIn')}>
                   <BrowserSignIn account={a()} onMessage={setMsg} />
                 </Field>
               )}
             </Show>
             <Show when={(account()?.auth ?? 'password') === 'password'}>
-            <Field label="Password">
+            <Field label={t('settings.account.password')}>
               <Show
                 when={editing()}
                 fallback={
                   <span class="st-signin">
                     <button class="link-btn" onClick={() => (setEditing(true), setMsg(null))}>
-                      Update password…
+                      {t('settings.account.updatePassword')}
                     </button>
                     <Show when={props.d.provider === 'gmail' ? account() : undefined}>{(a) => <SwitchToGoogle account={a()} onMessage={setMsg} />}</Show>
                   </span>
@@ -970,17 +973,17 @@ function AccountPage(props: { d: AccountDetails }) {
                   <input
                     class="st-input"
                     type="password"
-                    placeholder="App password"
+                    placeholder={t('settings.account.appPassword')}
                     autocomplete="current-password"
                     value={pw()}
                     ref={(el) => queueMicrotask(() => el.focus())}
                     onInput={(e) => setPw(e.currentTarget.value)}
                   />
                   <button class="btn primary st-pw-save" type="submit" disabled={!pw() || busy()}>
-                    Save
+                    {t('settings.save')}
                   </button>
                   <button class="btn secondary" type="button" onClick={() => (setEditing(false), setPw(''))}>
-                    Cancel
+                    {t('common.cancel')}
                   </button>
                 </form>
               </Show>
@@ -988,27 +991,27 @@ function AccountPage(props: { d: AccountDetails }) {
             </Show>
           </Match>
           <Match when={tab() === 'storage'}>
-            <Field label="Mail">
+            <Field label={t('settings.account.mail')}>
               {/* the row is there from the start; its text arrives when counted */}
               <span class="st-oneline">
                 <Show
                   when={stored()}
-                  fallback={<span class="st-muted">{storageError() ? 'Couldn’t count' : 'Counting…'}</span>}
+                  fallback={<span class="st-muted">{storageError() ? t('settings.account.cantCount') : t('settings.account.counting')}</span>}
                 >
                   {(s) => (
                     <>
-                      {fmtNum(s().messages)} {s().messages === 1 ? 'message' : 'messages'} · {fmtSize(s().localBytes)} local
-                      <span class="st-muted"> · {fmtSize(s().serverBytes)} on the server</span>
+                      {t('settings.accounts.local', { messages: t('settings.accounts.messages', { count: s().messages }), size: fmtSize(s().localBytes) })}
+                      <span class="st-muted">{t('settings.account.onServer', { size: fmtSize(s().serverBytes) })}</span>
                     </>
                   )}
                 </Show>
               </span>
               {/* same label while counting (the old figures stay until the new ones are in) */}
               <button class="link-btn st-field-action" disabled={counting()} onClick={countStorage}>
-                Recount
+                {t('settings.account.recount')}
               </button>
             </Field>
-            <Field label="Offline">
+            <Field label={t('settings.account.offline')}>
               <label class="st-check">
                 <input
                   type="checkbox"
@@ -1023,7 +1026,7 @@ function AccountPage(props: { d: AccountDetails }) {
                     });
                   }}
                 />
-                Keep attachments on this computer
+                {t('settings.account.keepAttachments')}
                 <Show when={offlineSize()}>
                   <span class="st-muted">({offlineSize()})</span>
                 </Show>
@@ -1031,7 +1034,7 @@ function AccountPage(props: { d: AccountDetails }) {
               {/* removing is its own step, offered only once attachments aren't kept */}
               <Show when={!keep() && !removing() && (counts()?.kept ?? 0) > 0}>
                 <button class="link-btn st-field-action" onClick={remove}>
-                  Remove
+                  {t('settings.remove')}
                 </button>
               </Show>
             </Field>
@@ -1039,7 +1042,7 @@ function AccountPage(props: { d: AccountDetails }) {
           <Match when={tab() === 'services'}>
             <Show when={account()?.provider === 'gmail' ? account() : undefined}>
               {(a) => (
-                <Field label="Google Contacts">
+                <Field label={t('settings.account.googleContacts')}>
                   <GoogleContactsField account={a()} />
                 </Field>
               )}
@@ -1069,11 +1072,11 @@ function parentOf(a: Account): Account | undefined {
 /** An account page's tabs. */
 type AccountTab = 'identity' | 'connection' | 'storage' | 'services' | 'notifications';
 const ACCOUNT_TABS: { id: AccountTab; title: string }[] = [
-  { id: 'identity', title: 'Identity' },
-  { id: 'connection', title: 'Connection' },
-  { id: 'storage', title: 'Storage' },
+  { id: 'identity', title: t('settings.account.tabs.identity') },
+  { id: 'connection', title: t('settings.account.tabs.connection') },
+  { id: 'storage', title: t('settings.account.tabs.storage') },
   // Gmail's and Microsoft's accounts only
-  { id: 'services', title: 'Services' },
+  { id: 'services', title: t('settings.account.tabs.services') },
   { id: 'notifications', title: notificationsTabTitle },
 ];
 /** The tab shown: the same one as you go from account to account. */
@@ -1082,7 +1085,7 @@ const [accountTab, setAccountTab] = createSignal<AccountTab>('identity');
 /** What an account holds, for its row in the overview ("" until counted). */
 function storedSummary(id: number): string {
   const st = storage()?.find((s) => s.accountId === id);
-  return st ? `${fmtNum(st.messages)} ${st.messages === 1 ? 'message' : 'messages'} · ${fmtSize(st.localBytes)} local` : '';
+  return st ? t('settings.accounts.local', { messages: t('settings.accounts.messages', { count: st.messages }), size: fmtSize(st.localBytes) }) : '';
 }
 
 /** Under the accounts: what Email's data takes on disk, and Compact… when deleted mail's space
@@ -1097,11 +1100,10 @@ function DiskSpace() {
       <Show when={usage()} fallback={'\u00a0'}>
         {(u) => (
           <>
-            Email’s data takes {fmtSize(u().bytes)} on this computer
-            <Show when={u().reclaimableBytes >= WORTH_COMPACTING} fallback=".">
-              ; about {fmtSize(u().reclaimableBytes)} of it can be reclaimed.{' '}
+            <Show when={u().reclaimableBytes >= WORTH_COMPACTING} fallback={t('settings.accounts.disk', { size: fmtSize(u().bytes) })}>
+              {t('settings.accounts.diskReclaim', { size: fmtSize(u().bytes), reclaimable: fmtSize(u().reclaimableBytes) })}{' '}
               <button class="link-btn" onClick={() => askCompact(u())}>
-                Compact…
+                {t('settings.accounts.compact')}
               </button>
             </Show>
           </>
@@ -1153,7 +1155,7 @@ function AccountsSection() {
                       <span class="st-acct-type">
                         {(() => {
                           const p = account() ? parentOf(account()!) : undefined;
-                          return p ? 'Shared' : (PROVIDER[d.provider] ?? d.provider);
+                          return p ? t('settings.shared') : (PROVIDER[d.provider] ?? d.provider);
                         })()}
                       </span>
                       <span class="st-acct-chev" aria-hidden="true">
@@ -1186,18 +1188,10 @@ function AccountsSection() {
 
 /** Settings › General › Sender pictures: each level, and what it looks up. */
 const PICTURE_LEVELS: { id: PictureLevel; label: string; note: string }[] = [
-  { id: 'off', label: 'Off', note: 'Initials only.' },
-  { id: 'contacts', label: 'Your contacts’ photos', note: 'Your Google contacts’ own photos. No sender’s website is contacted.' },
-  {
-    id: 'known',
-    label: 'And companies you write to',
-    note: 'Also the logos of companies where you’ve written to someone, or have someone in your address book, from their own website, once.',
-  },
-  {
-    id: 'all',
-    label: 'All senders',
-    note: 'Also any sender’s company logo (never for mail in Spam). Looking one up tells that company’s server your mail was shown.',
-  },
+  { id: 'off', label: t('settings.general.pictures.off.label'), note: t('settings.general.pictures.off.note') },
+  { id: 'contacts', label: t('settings.general.pictures.contacts.label'), note: t('settings.general.pictures.contacts.note') },
+  { id: 'known', label: t('settings.general.pictures.known.label'), note: t('settings.general.pictures.known.note') },
+  { id: 'all', label: t('settings.general.pictures.all.label'), note: t('settings.general.pictures.all.note') },
 ];
 
 /** A theme in miniature: its sidebar, its page, and a line in its accent. */
@@ -1247,17 +1241,13 @@ function GeneralSection() {
   };
   return (
     <div class="st-body">
-      <SettingsGroup title="Startup">
-        <Field label="At login" class="st-field-top">
+      <SettingsGroup title={t('settings.general.startup')}>
+        <Field label={t('settings.general.atLogin')} class="st-field-top">
           <Choice
             checked={!!atLogin()}
             onChange={(on) => void changeAtLogin(on)}
-            label="Open Email when you log in"
-            note={
-              platform === 'macos'
-                ? 'It starts out of sight, in the Dock: mail comes in and notifications show as usual.'
-                : 'Mail comes in and notifications show from the start.'
-            }
+            label={t('settings.general.openAtLogin')}
+            note={platform === 'macos' ? t('settings.general.atLoginDock') : t('settings.general.atLoginOpen')}
           />
         </Field>
         <Show when={loginMsg()}>
@@ -1266,55 +1256,55 @@ function GeneralSection() {
           </Field>
         </Show>
       </SettingsGroup>
-      <SettingsGroup title="Appearance">
+      <SettingsGroup title={t('settings.general.appearance')}>
         <div class="st-field st-field-top">
-          <span class="st-field-label">Theme</span>
-          <div class="st-themes" role="radiogroup" aria-label="Theme">
+          <span class="st-field-label">{t('settings.general.theme')}</span>
+          <div class="st-themes" role="radiogroup" aria-label={t('settings.general.theme')}>
             <For each={THEMES}>
-              {(t) => (
+              {(th) => (
                 <button
                   type="button"
                   role="radio"
                   class="st-theme"
-                  classList={{ on: theme() === t.id }}
-                  aria-checked={theme() === t.id}
-                  onClick={() => setTheme(t.id)}
+                  classList={{ on: theme() === th.id }}
+                  aria-checked={theme() === th.id}
+                  onClick={() => setTheme(th.id)}
                 >
-                  <span class="st-theme-preview" classList={{ split: !!t.darkSwatch }} aria-hidden="true">
-                    <ThemeSwatch colors={t.swatch} />
-                    <Show when={t.darkSwatch}>{(d) => <ThemeSwatch colors={d()} />}</Show>
+                  <span class="st-theme-preview" classList={{ split: !!th.darkSwatch }} aria-hidden="true">
+                    <ThemeSwatch colors={th.swatch} />
+                    <Show when={th.darkSwatch}>{(d) => <ThemeSwatch colors={d()} />}</Show>
                   </span>
-                  <span class="st-theme-label">{t.label}</span>
+                  <span class="st-theme-label">{th.label}</span>
                 </button>
               )}
             </For>
           </div>
         </div>
-        <Field label="Addresses">
+        <Field label={t('settings.general.addresses')}>
           <label class="st-check">
             <input type="checkbox" checked={showSenderAddress()} onChange={(e) => setShowSenderAddress(e.currentTarget.checked)} />
-            Show the sender’s address after their name
+            {t('settings.general.senderAddress')}
           </label>
         </Field>
         <Field label="">
           <label class="st-check">
             <input type="checkbox" checked={showRecipientAddresses()} onChange={(e) => setShowRecipientAddresses(e.currentTarget.checked)} />
-            Show the recipients’ addresses after their names (To, Cc, Bcc)
+            {t('settings.general.recipientAddresses')}
           </label>
         </Field>
-        <Field label="Favorites">
+        <Field label={t('settings.general.favorites')}>
           <label class="st-check">
             <input type="checkbox" checked={pinFavorites()} onChange={(e) => setPinFavorites(e.currentTarget.checked)} />
-            Keep them at the top of the sidebar while the folders scroll
+            {t('settings.general.pinFavorites')}
           </label>
         </Field>
       </SettingsGroup>
-      <SettingsGroup title="Privacy">
+      <SettingsGroup title={t('settings.general.privacy')}>
         {/* How far pictures may be looked up: each level contacts more senders' websites. View
             options switches between Off and the level chosen here. */}
         <div class="st-field st-field-top">
-          <span class="st-field-label">Sender pictures</span>
-          <div class="st-levels" role="radiogroup" aria-label="Sender pictures">
+          <span class="st-field-label">{t('settings.general.senderPictures')}</span>
+          <div class="st-levels" role="radiogroup" aria-label={t('settings.general.senderPictures')}>
             <For each={PICTURE_LEVELS}>
               {(l) => (
                 <label class="st-level">
@@ -1329,58 +1319,58 @@ function GeneralSection() {
           </div>
         </div>
         <RemoteSenders />
-        <Field label="Insecure pictures" class="st-field-top st-divided">
+        <Field label={t('settings.general.insecurePictures')} class="st-field-top st-divided">
           <Choice
             checked={httpPictures()}
             onChange={(on) => void setHttpPictures(on)}
-            label="Load pictures from insecure (http) addresses"
-            note="Only in mail whose pictures you allow, when a picture doesn’t load securely. Others on your network can see its address."
+            label={t('settings.general.httpPictures')}
+            note={t('settings.general.httpPicturesNote')}
           />
         </Field>
-        <Field label="Search" class="st-field-top st-divided">
+        <Field label={t('settings.general.search')} class="st-field-top st-divided">
           <Choice
             checked={attachmentSearch()}
             onChange={(on) => void setAttachmentSearch(on)}
-            label="Search the text in attachments (PDFs and text files)"
-            note="Attachments on this computer are read here, in a separate process; nothing is downloaded for it and nothing leaves the computer. It makes the search index larger."
+            label={t('settings.general.attachmentSearch')}
+            note={t('settings.general.attachmentSearchNote')}
           />
         </Field>
-        <Field label="Notifications" class="st-field-top st-divided">
+        <Field label={t('settings.general.notifications')} class="st-field-top st-divided">
           <Choice
             checked={notifyDetails()}
             onChange={setNotifyDetails}
-            label="Show who new mail is from and its subject"
-            note="Off: notifications only say there’s new mail, for screens others can see."
+            label={t('settings.general.notifyDetails')}
+            note={t('settings.general.notifyDetailsNote')}
           />
         </Field>
         <Show when={updateStatus()?.supported}>
-          <Field label="Updates" class="st-field-top st-divided">
+          <Field label={t('settings.general.updates')} class="st-field-top st-divided">
             <Choice
               checked={autoUpdates()}
               onChange={setAutoUpdates}
-              label="Look for new versions and download them"
-              note="Each look asks GitHub, where Email’s releases are published, which tells it your IP address."
+              label={t('settings.general.lookForUpdates')}
+              note={t('settings.general.updatesNote')}
             />
           </Field>
         </Show>
       </SettingsGroup>
-      <SettingsGroup title="Email links">
-        <Field label="Default mail app">
+      <SettingsGroup title={t('settings.general.emailLinks')}>
+        <Field label={t('settings.general.defaultApp')}>
           <Show when={status()} fallback={<span class="st-muted">…</span>}>
             {(s) => (
-              <Show when={s().supported} fallback={<span class="st-muted">Set it in your system’s settings.</span>}>
+              <Show when={s().supported} fallback={<span class="st-muted">{t('settings.general.inSystemSettings')}</span>}>
                 <Show
                   when={s().isDefault}
                   fallback={
                     <>
-                      <span class="st-muted">Email links (mailto:) open another program.</span>
+                      <span class="st-muted">{t('settings.general.notDefault')}</span>
                       <button class="btn secondary st-field-action" onClick={() => void make()}>
-                        Make Email the default
+                        {t('settings.general.makeDefault')}
                       </button>
                     </>
                   }
                 >
-                  <span>Email opens email links (mailto:).</span>
+                  <span>{t('settings.general.isDefault')}</span>
                 </Show>
               </Show>
             )}
@@ -1392,8 +1382,8 @@ function GeneralSection() {
           </Field>
         </Show>
       </SettingsGroup>
-      <SettingsGroup title="Another computer">
-        <Field label="Settings" class="st-field-top">
+      <SettingsGroup title={t('settings.general.anotherComputer')}>
+        <Field label={t('settings.general.settings')} class="st-field-top">
           <SendSettings />
         </Field>
       </SettingsGroup>
@@ -1405,28 +1395,28 @@ function GeneralSection() {
 function RemoteSenders() {
   const [list, { refetch }] = createResource(() => api.remoteSenders().catch(() => [] as string[]));
   return (
-    <Field label="Remote images" class="st-field-top st-divided">
+    <Field label={t('settings.general.remoteImages')} class="st-field-top st-divided">
       <div class="st-remote">
         <Choice
           checked={domainRules()}
           onChange={(on) => void setDomainRules(on)}
-          label="Allow “Always load…” for everyone at a company"
-          note="Where your mail service checks who mail is from (Gmail and Microsoft do), only mail that passes counts. Elsewhere, someone pretending to be from that company could see when you open their message."
+          label={t('settings.general.domainRules')}
+          note={t('settings.general.domainRulesNote')}
         />
-        <Show when={(list() ?? []).length > 0} fallback={<span class="st-muted">No one yet. “Always load…” over a message’s blocked images adds someone here.</span>}>
+        <Show when={(list() ?? []).length > 0} fallback={<span class="st-muted">{t('settings.general.noRemoteSenders')}</span>}>
           <ul class="st-remote-senders">
-            <li class="st-muted">Always loaded in mail from:</li>
+            <li class="st-muted">{t('settings.general.alwaysLoaded')}</li>
             <For each={list()}>
               {(addr) => (
                 <li>
                   <span>
                     {addr}
                     <Show when={addr.startsWith('@') && !domainRules()}>
-                      <span class="st-muted" title="Rules for everyone at a company are off"> (off)</span>
+                      <span class="st-muted" title={t('settings.general.ruleOffTitle')}>{t('settings.general.ruleOff')}</span>
                     </Show>
                   </span>
-                  <button class="link-btn" aria-label={`Stop loading images from ${addr}`} onClick={() => void api.setRemoteSender(addr, false).then(refetch)}>
-                    Remove
+                  <button class="link-btn" aria-label={t('settings.general.stopLoading', { address: addr })} onClick={() => void api.setRemoteSender(addr, false).then(refetch)}>
+                    {t('settings.remove')}
                   </button>
                 </li>
               )}
@@ -1442,10 +1432,10 @@ function NotificationsSection() {
   const [testSent, setTestSent] = createSignal(false);
   return (
     <div class="st-body">
-      <Field label="New mail">
+      <Field label={t('settings.notifications.newMail')}>
         <label class="st-check">
           <input type="checkbox" checked={notifyNewMail()} onChange={(e) => setNotifyNewMail(e.currentTarget.checked)} />
-          Show a notification when mail arrives in an Inbox
+          {t('settings.notifications.show')}
         </label>
       </Field>
       <Field label="">
@@ -1456,7 +1446,7 @@ function NotificationsSection() {
             disabled={!notifyNewMail()}
             onChange={(e) => setNotifyInUse(e.currentTarget.checked)}
           />
-          Also while Email is the window you’re using
+          {t('settings.notifications.inUse')}
         </label>
       </Field>
       <Field label="">
@@ -1467,22 +1457,22 @@ function NotificationsSection() {
             disabled={!notifyNewMail()}
             onChange={(e) => setNotifyDetails(e.currentTarget.checked)}
           />
-          Show who it’s from and the subject
+          {t('settings.notifications.details')}
         </label>
       </Field>
       <Field label="">
-        <span class="st-muted">Sound, banners and the lock screen are set in your system’s notification settings.</span>
+        <span class="st-muted">{t('settings.notifications.system')}</span>
       </Field>
       <Field label="">
         <EachAccountNote />
       </Field>
       <Field label="">
-        <span class="st-muted">{testSent() ? 'Sent. Nothing showed? Look for Email in your system’s notification settings.' : 'See that they come through.'}</span>
+        <span class="st-muted">{testSent() ? t('settings.notifications.testSent') : t('settings.notifications.testAbout')}</span>
         <button
           class="link-btn st-field-action"
           onClick={() => api.testNotification().then(() => setTestSent(true), () => setTestSent(true))}
         >
-          Send a test notification
+          {t('settings.notifications.test')}
         </button>
       </Field>
     </div>
@@ -1492,11 +1482,11 @@ function NotificationsSection() {
 function updateText(): string {
   const s = updateStatus();
   if (!s) return '';
-  if (s.checking) return 'Looking for a new version…';
-  if (s.ready) return `Version ${s.ready} is downloaded. It’s used once Email restarts.`;
-  if (s.error) return `Couldn’t look for a new version: ${s.error}`;
-  if (s.checked) return `Up to date (looked ${smartDate(s.checked)}).`;
-  return 'Looks shortly after Email starts, then every six hours.';
+  if (s.checking) return t('settings.troubleshooting.update.checking');
+  if (s.ready) return t('settings.troubleshooting.update.ready', { version: s.ready });
+  if (s.error) return t('settings.troubleshooting.update.error', { error: s.error });
+  if (s.checked) return t('settings.troubleshooting.update.upToDate', { when: smartDate(s.checked) });
+  return t('settings.troubleshooting.update.schedule');
 }
 
 function TroubleshootingSection() {
@@ -1505,15 +1495,15 @@ function TroubleshootingSection() {
   const act = (f: () => Promise<void>) => () => void f().catch((e) => setMsg(errorMessage(e)));
   return (
     <div class="st-body">
-      <Field label="Version">{version() ?? ''}</Field>
-      <Field label="Updates">
+      <Field label={t('settings.troubleshooting.version')}>{version() ?? ''}</Field>
+      <Field label={t('settings.troubleshooting.updates')}>
         <Show
           when={updateStatus()?.supported}
-          fallback={<span class="st-muted" classList={{ 'st-unknown': !updateStatus() }}>This copy doesn’t update itself: it was built on this computer, or before updates were turned on. Copies installed from the GitHub releases now do.</span>}
+          fallback={<span class="st-muted" classList={{ 'st-unknown': !updateStatus() }}>{t('settings.troubleshooting.builtHere')}</span>}
         >
           <label class="st-check">
             <input type="checkbox" checked={autoUpdates()} onChange={(e) => setAutoUpdates(e.currentTarget.checked)} />
-            Look for new versions and download them
+            {t('settings.general.lookForUpdates')}
           </label>
         </Show>
       </Field>
@@ -1524,32 +1514,32 @@ function TroubleshootingSection() {
             when={updateStatus()?.ready}
             fallback={
               <button class="link-btn st-field-action" disabled={!!updateStatus()?.checking} onClick={() => void checkForUpdate()}>
-                Check now
+                {t('settings.troubleshooting.checkNow')}
               </button>
             }
           >
             <button class="link-btn st-field-action" onClick={act(() => restartToUpdate())}>
-              Restart to update
+              {t('settings.troubleshooting.restart')}
             </button>
           </Show>
         </Field>
       </Show>
-      <Field label="App log">
-        <span class="st-muted">Connections, sync, sending: what to look at when something misbehaves.</span>
+      <Field label={t('settings.troubleshooting.log')}>
+        <span class="st-muted">{t('settings.troubleshooting.logNote')}</span>
         <button class="link-btn st-field-action" onClick={act(() => api.showLog())}>
-          Show file
+          {t('settings.troubleshooting.showFile')}
         </button>
       </Field>
-      <Field label="Data folder">
-        <span class="st-muted">Where mail is stored on this computer.</span>
+      <Field label={t('settings.troubleshooting.dataFolder')}>
+        <span class="st-muted">{t('settings.troubleshooting.dataFolderNote')}</span>
         <button class="link-btn st-field-action" onClick={act(() => api.showDataDir())}>
-          Show folder
+          {t('settings.troubleshooting.showFolder')}
         </button>
       </Field>
-      <Field label="Developer tools">
-        <span class="st-muted">The web inspector for this window.</span>
+      <Field label={t('settings.troubleshooting.devtools')}>
+        <span class="st-muted">{t('settings.troubleshooting.devtoolsNote')}</span>
         <button class="link-btn st-field-action" onClick={act(() => api.openDevtools())}>
-          Open
+          {t('settings.troubleshooting.open')}
         </button>
       </Field>
       <Show when={msg()}>
@@ -1587,7 +1577,7 @@ function Panel() {
     return true;
   };
   return (
-    <Modal label="Settings" class="settings" ref={(el) => (card = el)} onClose={close} onEscape={onEscape} focusCard>
+    <Modal label={t('settings.title')} class="settings" ref={(el) => (card = el)} onClose={close} onEscape={onEscape} focusCard>
       <SettingsBody focus={() => card.focus({ preventScroll: true })} onClose={close} />
     </Modal>
   );
@@ -1617,8 +1607,8 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
   const title = () => SECTIONS.find((s) => s.id === section())?.title ?? '';
   return (
     <>
-      <nav class="st-nav" aria-label="Settings sections">
-        <h2>Settings</h2>
+      <nav class="st-nav" aria-label={t('settings.sectionsLabel')}>
+        <h2>{t('settings.title')}</h2>
         <For each={SECTIONS}>
           {(s) => (
             <>
@@ -1647,7 +1637,7 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
                           class="st-nav-acct"
                           classList={{ on: on(), shared }}
                           aria-current={on() ? 'page' : undefined}
-                          title={shared ? `${x.email}, a shared mailbox opened through ${a.email}` : x.email}
+                          title={shared ? t('settings.nav.sharedTitle', { email: x.email, account: a.email }) : x.email}
                           onClick={() => {
                             setRecording(null);
                             setSection('accounts');
@@ -1668,7 +1658,7 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
                               class="disclosure st-nav-fold"
                               classList={{ open: open() }}
                               aria-expanded={open()}
-                              aria-label={`${open() ? 'Hide' : 'Show'} the shared mailboxes of ${a.email}`}
+                              aria-label={open() ? t('settings.nav.hideShared', { email: a.email }) : t('settings.nav.showShared', { email: a.email })}
                               onClick={() => setCollapsed((c) => (c.includes(a.id) ? c.filter((i) => i !== a.id) : [...c, a.id]))}
                             >
                               <ChevronIcon size={12} />
@@ -1701,7 +1691,7 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
                   </span>
                 </Show>
                 {/* A shared mailbox: said so here (its account is named in Connection). */}
-                <span class="st-acct-type">{a().sharedOf != null ? 'Shared mailbox' : (PROVIDER[a().provider] ?? a().provider)}</span>
+                <span class="st-acct-type">{a().sharedOf != null ? t('settings.sharedMailbox') : (PROVIDER[a().provider] ?? a().provider)}</span>
               </h3>
             )}
           </Show>
@@ -1718,12 +1708,12 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
                   } else broadcast('add-account', {});
                 }}
               >
-                + Add account
+                {t('settings.addAccount')}
               </button>
             </Show>
             <Show when={props.onClose}>
               {(onClose) => (
-                <button class="icon-btn" onClick={onClose()} aria-label="Close">
+                <button class="icon-btn" onClick={onClose()} aria-label={t('common.close')}>
                   <CloseIcon />
                 </button>
               )}

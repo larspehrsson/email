@@ -177,7 +177,7 @@ parts('x.y', { email: <strong>{email}</strong> })   // a hole that holds markup:
 
 TypeScript checks the key, and that each `{hole}` gets a value (`count` a number, shown as numbers are; its form chosen by `Intl.PluralRules`, `zero` for 0 in any language). A key that doesn't exist shows as itself. Another language is a catalog beside `en.ts` with the same keys, chosen in `locales/index.ts`; what it lacks comes from English.
 
-New text goes in the catalog, and a component is converted when it's worked on: the tag editor (`Tags.tsx`) is the first. `npm run test:unit` runs `app/scripts/ui-text-check.js` (also `node scripts/ui-text-check.js` on its own), which fails on:
+New text goes in the catalog, and a component is converted when it's worked on: the tag editor (`Tags.tsx`) was the first, and Settings (`Settings.tsx`, the `settings` group) is the largest so far. The names it shows from elsewhere (themes, shortcuts, marker colors) come with their own files; the providers' names (Gmail, Outlook, IMAP) stay as they are. `npm run test:unit` runs `app/scripts/ui-text-check.js` (also `node scripts/ui-text-check.js` on its own), which fails on:
 
 - British spelling (colour, cancelled, organise…) in any string or JSX text of the app, and in the strings of the Rust crates, whose messages reach the user. Comments and names aren't checked.
 - Text written inline in a file that imports `locales`: JSX text, attributes people read (`title`, `aria-label`, `placeholder`, `alt`, `label`), and the text of toasts and dialogs. Files not converted yet are left alone.
