@@ -1,5 +1,6 @@
 //! Remember a window's size, position and maximized state: the main window's (`MAIN`), and the
-//! last compose window's size (`COMPOSE`, size only: several may be open, so no position).
+//! last compose window's size (`COMPOSE`, size only: several may be open, so no position; a new
+//! one opens over the main window, `over_main`).
 //!
 //! Sizes are stored in *logical* units and applied through the window builder, before the
 //! window exists. Storing physical pixels and resizing after creation (what
@@ -63,6 +64,59 @@ fn can_position() -> bool {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
     let forced_x11 = std::env::var("GDK_BACKEND").is_ok_and(|b| b.starts_with("x11"));
     !wayland || forced_x11
+}
+
+/// Where a new compose window of `size` (logical) opens: over the middle of the main window, so
+/// it's in front of what was being read, on the same screen. One already there (several can be
+/// open): a step down and right of it. None where the system places windows itself (Wayland),
+/// or with the main window out of sight.
+pub fn over_main<R: Runtime>(app: &tauri::AppHandle<R>, size: (f64, f64)) -> Option<(f64, f64)> {
+    if !can_position() {
+        return None;
+    }
+    let main = app.get_webview_window("main")?;
+    if !main.is_visible().unwrap_or(false) || main.is_minimized().unwrap_or(false) {
+        return None;
+    }
+    let scale = main.scale_factor().ok()?;
+    let at: LogicalPosition<f64> = main.outer_position().ok()?.to_logical(scale);
+    let outer: LogicalSize<f64> = main.outer_size().ok()?.to_logical(scale);
+    let screen = main.current_monitor().ok().flatten().map(|m| {
+        let area = m.work_area();
+        let p: LogicalPosition<f64> = area.position.to_logical(scale);
+        let s: LogicalSize<f64> = area.size.to_logical(scale);
+        (p.x, p.y, s.width, s.height)
+    });
+    let taken: Vec<(f64, f64)> = app
+        .webview_windows()
+        .iter()
+        .filter(|(label, _)| label.starts_with("compose-"))
+        .filter_map(|(_, w)| {
+            let p: LogicalPosition<f64> = w.outer_position().ok()?.to_logical(w.scale_factor().unwrap_or(scale));
+            Some((p.x, p.y))
+        })
+        .collect();
+    Some(centered((at.x, at.y, outer.width, outer.height), size, screen, &taken))
+}
+
+/// How far each compose window opened over another is moved down and right.
+const STEP: f64 = 28.0;
+
+/// The top-left of a window of `size` over the middle of `main` (x, y, width, height), kept on
+/// `screen` (its work area, when known), and stepped past any of `taken` it would cover.
+fn centered(main: (f64, f64, f64, f64), size: (f64, f64), screen: Option<(f64, f64, f64, f64)>, taken: &[(f64, f64)]) -> (f64, f64) {
+    let fit = |x: f64, y: f64| match screen {
+        Some((sx, sy, sw, sh)) => (x.min(sx + sw - size.0).max(sx), y.min(sy + sh - size.1).max(sy)),
+        None => (x, y),
+    };
+    let (mut x, mut y) = fit((main.0 + (main.2 - size.0) / 2.0).round(), (main.1 + (main.3 - size.1) / 2.0).round());
+    for _ in 0..10 {
+        if !taken.iter().any(|t| (t.0 - x).abs() < 4.0 && (t.1 - y).abs() < 4.0) {
+            break;
+        }
+        (x, y) = fit(x + STEP, y + STEP);
+    }
+    (x, y)
 }
 
 pub fn load<R: Runtime, M: Manager<R>>(app: &M, kind: Kind) -> Option<WindowState> {
@@ -195,4 +249,26 @@ pub fn track<R: Runtime>(window: &WebviewWindow<R>, initial: Option<WindowState>
         WindowEvent::CloseRequested { .. } => settle(),
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::centered;
+
+    #[test]
+    fn a_compose_window_opens_over_the_middle_of_the_main_window() {
+        let main = (100.0, 50.0, 1400.0, 900.0);
+        assert_eq!(centered(main, (760.0, 720.0), None, &[]), (420.0, 140.0));
+        // One already there: a step down and right; and the next past both.
+        assert_eq!(centered(main, (760.0, 720.0), None, &[(420.0, 140.0)]), (448.0, 168.0));
+        assert_eq!(centered(main, (760.0, 720.0), None, &[(420.0, 140.0), (448.0, 168.0)]), (476.0, 196.0));
+        // One moved elsewhere doesn't count.
+        assert_eq!(centered(main, (760.0, 720.0), None, &[(10.0, 10.0)]), (420.0, 140.0));
+        // A main window smaller than the compose window, at the screen's corner: kept on the screen.
+        let screen = Some((0.0, 25.0, 1440.0, 875.0));
+        assert_eq!(centered((0.0, 25.0, 600.0, 500.0), (760.0, 720.0), screen, &[]), (0.0, 25.0));
+        // At the screen's bottom right, stepping stops at its edge.
+        let corner = (1440.0 - 760.0, 900.0 - 720.0);
+        assert_eq!(centered((680.0, 180.0, 760.0, 720.0), (760.0, 720.0), screen, &[corner]), corner);
+    }
 }

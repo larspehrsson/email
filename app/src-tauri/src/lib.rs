@@ -1813,6 +1813,10 @@ async fn open_compose(app: tauri::AppHandle, draft_id: i64) -> Res<()> {
     if let Some(state) = &saved {
         builder = window_state::apply(&app, builder, state, window_state::COMPOSE);
     }
+    // Over the main window, where the message it answers is (Wayland: where GNOME puts it).
+    if let Some((x, y)) = window_state::over_main(&app, requested) {
+        builder = builder.position(x, y);
+    }
     let window = builder
         // Links in a quoted message open in the browser, as in the main window.
         .on_new_window(move |url, _features| {
