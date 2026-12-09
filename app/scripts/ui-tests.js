@@ -5675,7 +5675,7 @@ describe('language', () => {
 });
 
 describe('notifications of each account', () => {
-  test('an account can stop notifying of new mail, hide its details or be silent; Settings › Notifications still goes for all', async () => {
+  test('an account can stop notifying of new mail, hide its details or be silent, shown as saved; Settings › Notifications still goes for all', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
       await page.keyboard.press('ControlOrMeta+,');
@@ -5693,6 +5693,20 @@ describe('notifications of each account', () => {
       assert.equal(await box('notify-details').isEnabled(), true);
       await box('notify-sound').uncheck();
       assert.equal((await card.locator('.st-tab-panel').boundingBox()).height, height, 'nothing moves');
+      // Shown as saved after another account's page, Settings still open.
+      await accountCard(page, 1, 'Notifications');
+      await accountCard(page, 0, 'Notifications');
+      assert.deepEqual(await states(), [false, true, false], 'as saved, after another account');
+      // So is Offline, on the Storage tab.
+      const offline = card.locator('.st-check', { hasText: 'Keep attachments on this computer' }).locator('input');
+      await accountCard(page, 0, 'Storage');
+      const kept = await offline.isChecked();
+      await offline.setChecked(!kept);
+      await page.waitForTimeout(100);
+      await accountCard(page, 1, 'Storage');
+      await accountCard(page, 0, 'Storage');
+      assert.equal(await offline.isChecked(), !kept, 'Offline as saved, after another account');
+      await offline.setChecked(kept);
       // Kept: Settings closed and opened again; the other account as it was.
       await page.keyboard.press('Escape');
       await page.keyboard.press('ControlOrMeta+,');

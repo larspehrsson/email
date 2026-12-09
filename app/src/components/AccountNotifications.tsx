@@ -2,6 +2,7 @@ import { createSignal, type JSX } from 'solid-js';
 import { api, errorMessage, type AccountDetails, type AccountNotifications } from '../api';
 import { notifyDetails, notifyNewMail } from '../state';
 import { t } from '../locales';
+import { accountDetailsChanged } from '../lib/accountDetails';
 
 /** Its tab's title on an account's page. */
 export const notificationsTabTitle = t('accountNotifications.tab');
@@ -16,10 +17,13 @@ export function AccountNotificationsTab(props: { d: AccountDetails; onError: (te
     const before = own();
     const next = { ...before, ...patch };
     setOwn(next);
-    api.setAccountNotifications(props.d.id, next).catch((err) => {
-      setOwn(before);
-      props.onError(errorMessage(err));
-    });
+    api.setAccountNotifications(props.d.id, next).then(
+      () => accountDetailsChanged(),
+      (err) => {
+        setOwn(before);
+        props.onError(errorMessage(err));
+      },
+    );
   };
   const note = () =>
     !notifyNewMail()

@@ -1,5 +1,6 @@
 import { createResource, createSignal, For, Show, type JSX } from 'solid-js';
 import { api, errorMessage, type SettingsPreview } from '../api';
+import { accountDetailsChanged } from '../lib/accountDetails';
 import { reloadIdentities } from '../lib/identities';
 import { madeLabel, sendSettingsToMyself, takeUiSettings } from '../lib/settingsFile';
 import { reloadSignatures } from '../lib/signatures';
@@ -75,6 +76,7 @@ function ImportDialog(props: { messageId: number; preview: SettingsPreview; onCl
       if (settings()) takeUiSettings(done.ui);
       // Here and in the other windows (Settings' too, which stays open hidden when closed).
       await Promise.all([reloadAccounts(), reloadSignatures(), reloadIdentities()]);
+      accountDetailsChanged();
       props.onClose();
       showToast({ kind: 'ok', text: t('settingsTransfer.preview.done', { count: Math.min(signIns, done.added.length) }) });
       // The window's options are read as it starts: start it again with them.

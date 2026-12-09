@@ -5,6 +5,7 @@ import { accountIdentities, identities, loadIdentities, reloadIdentities } from 
 import { loadSignatures, reloadSignatures, setDefaultsHere, sigs } from '../lib/signatures';
 import { Select, type SelectOption } from './Select';
 import { reloadAccounts } from '../state';
+import { accountDetailsChanged } from '../lib/accountDetails';
 
 /** An account's addresses to send as (Settings › Accounts): its own and its others (an alias,
  *  a catch-all domain's), each with a name and its signatures for new messages and for replies
@@ -141,7 +142,7 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
               const v = e.currentTarget.value.trim();
               setMsg(null);
               void api.setDisplayName(props.accountId, v).then(
-                () => (props.onRename(v), void reloadAccounts()),
+                () => (props.onRename(v), accountDetailsChanged(), void reloadAccounts()),
                 (err) => setMsg(errorMessage(err)),
               );
             }}

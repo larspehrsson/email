@@ -100,7 +100,7 @@ export function coreSetting<T>(
 // ------------------------------------------------------------- lists the core keeps
 
 /** What a window can be told changed (it then fetches it again). */
-export type Shared = 'accounts' | 'logos' | 'signatures' | 'identities' | 'cards' | 'google';
+export type Shared = 'accounts' | 'accountDetails' | 'logos' | 'signatures' | 'identities' | 'cards' | 'google';
 
 /** This window changed `what` (and has fetched it again): the others fetch it too. */
 export function tellChanged(what: Shared): void {

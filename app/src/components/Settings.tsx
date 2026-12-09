@@ -50,6 +50,7 @@ import { CompactHost } from './Compact';
 import { LANGUAGES, language, t } from '../locales';
 import { languageChoice, setLanguageChoice } from '../lib/language';
 import { Select } from './Select';
+import { accountDetailsChanged, accountDetailsTurn } from '../lib/accountDetails';
 
 // Settings: sections on the left, the chosen one on the right (each with its own heading,
 // scrolling and buttons). Fixed size, so switching sections never moves the dialog.
@@ -687,6 +688,7 @@ function SmtpField(props: { d: AccountDetails; fixed?: boolean; onMessage: (m: {
     props.onMessage(null);
     try {
       await api.changeSmtpServer(props.d.id, h, portNum());
+      accountDetailsChanged();
       setServer({ host: h, port: portNum(), usual: false });
       setEditing(false);
       props.onMessage({ text: t('settings.account.smtp.goesOut', { server: `${h}:${portNum()}` }) });
@@ -703,6 +705,7 @@ function SmtpField(props: { d: AccountDetails; fixed?: boolean; onMessage: (m: {
     props.onMessage(null);
     try {
       await api.changeSmtpServer(props.d.id, null, null);
+      accountDetailsChanged();
       const [h, p] = usual.split(':');
       setServer({ host: h ?? usual, port: Number(p) || 465, usual: true });
       setHost(h ?? '');
@@ -1022,7 +1025,7 @@ function AccountPage(props: { d: AccountDetails }) {
                   onChange={(e) => {
                     const on = e.currentTarget.checked;
                     setKeep(on);
-                    api.setKeepAttachments(props.d.id, on).then(recountAttachments, (err) => {
+                    api.setKeepAttachments(props.d.id, on).then(() => (recountAttachments(), accountDetailsChanged()), (err) => {
                       setKeep(!on);
                       setMsg({ text: errorMessage(err), error: true });
                     });
@@ -1116,8 +1119,9 @@ function DiskSpace() {
 }
 
 function AccountsSection() {
-  // Fetched again when the accounts change (a shared mailbox added here: its page opens).
-  const [details] = createResource(() => `accounts:${(accounts() ?? []).map((a) => a.id).join(',')}`, () => api.accountDetails());
+  // Fetched again when the accounts change (a shared mailbox added here: its page opens), and
+  // when one's details are saved (a page opened again shows them).
+  const [details] = createResource(() => `accounts:${(accounts() ?? []).map((a) => a.id).join(',')}:${accountDetailsTurn()}`, () => api.accountDetails());
   if (storage() == null) countStorage();
   recountAttachments();
   // Sync progress (bodies coming down) changes the counts: follow it while shown.
