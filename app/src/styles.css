@@ -7789,8 +7789,8 @@ body.dragging-message iframe {
   padding: 1px 8px;
   border: 0;
   border-radius: 0;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  backdrop-filter: blur(2px);
+  /* (Solid, the same tint: the quote's text behind it would make the label hard to read.) */
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-reader));
   color: var(--accent);
   font: 600 10.5px/16px var(--font);
   white-space: nowrap;
