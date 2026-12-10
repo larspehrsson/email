@@ -59,7 +59,8 @@ const QUOTE_FRAME_CSS = 'html{overflow-y:hidden}body{padding:0 0 12px}';
 /** A chip as text for editing: "Name <addr>" or the address. */
 const chipText = (a: Addr) => (a.name ? `${a.name} <${a.addr}>` : a.addr);
 
-/** To/Cc/Bcc: typed addresses become chips on Enter, comma, semicolon, Tab or leaving the field;
+/** To/Cc/Bcc: typed addresses become chips on Enter, comma, semicolon, Tab or leaving the field
+ *  (Enter with nothing typed goes on to the next field);
  *  people from your mail are suggested as you type (↑/↓, Enter or Tab to pick, Esc to close,
  *  Shift+Delete or × to stop suggesting one). */
 function AddressField(props: {
@@ -247,6 +248,11 @@ function AddressField(props: {
             if ((e.key === 'Enter' || e.key === ',' || e.key === ';') && text().trim()) {
               e.preventDefault();
               commit();
+            } else if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+              // Nothing typed: on to the next field (past the Cc/Bcc button), as Subject's Enter goes to the text.
+              e.preventDefault();
+              const fields = [...(input.closest('.cmp-fields')?.querySelectorAll<HTMLInputElement>('.addr-input, .cmp-subject') ?? [])];
+              fields[fields.indexOf(input) + 1]?.focus();
             } else if (e.key === 'Tab' && text().trim()) {
               commit();
             } else if (e.key === 'Backspace' && !text() && insertAt() > 0) {

@@ -2960,6 +2960,37 @@ describe('compose', () => {
     }
   });
 
+  test('Enter in To, Cc or Bcc: a typed address becomes a chip; with nothing typed, on to the next field (not the Cc Bcc button)', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('c');
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      const to = w.locator('input[aria-label="To"]');
+      await to.waitFor();
+      await to.click();
+      const focused = () => w.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.className);
+      await w.keyboard.type('jane.doe@example.com');
+      await w.keyboard.press('Enter');
+      await w.locator('.addr-chip', { hasText: 'jane.doe@example.com' }).waitFor();
+      assert.equal(await focused(), 'To', 'still in To, for the next address');
+      await w.keyboard.press('Enter');
+      assert.equal(await focused(), 'cmp-subject', 'on to Subject');
+      assert.equal(await w.locator('input[aria-label="Cc"]').count(), 0, 'Cc and Bcc not opened');
+      // With Cc and Bcc shown: through them, then Subject.
+      await w.locator('.cmp-cc-toggle').click();
+      await to.click();
+      for (const next of ['Cc', 'Bcc', 'cmp-subject']) {
+        await w.keyboard.press('Enter');
+        assert.equal(await focused(), next);
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('an address field with focus has no box of its own: its chips and the cursor are one line, Backspace takes the chip before it', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
