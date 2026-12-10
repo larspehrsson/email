@@ -12,6 +12,7 @@ import { monthGrid, parseTime, stepTime } from '../src/lib/clock.ts';
 import { declaredSize, rescueHttpImages } from '../src/lib/images.ts';
 import { autoLinks, fencedParts } from '../src/lib/textParts.ts';
 import { folderLayout } from '../src/lib/folderLayout.ts';
+import { chatText, commonTail, signatureLines, withoutTail } from '../src/lib/chat.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
 import { translator } from '../src/lib/i18n.ts';
@@ -568,4 +569,48 @@ test('is: and has: terms are states, not words; one search doesn\'t know is text
   const t = parseQuery('invoice -is:read HAS:Attachments is:important');
   assert.deepEqual(t.map((x) => [x.field, x.state ?? null, x.neg]), [['any', null, false], ['state', 'read', true], ['state', 'attachment', false], ['any', null, false]]);
   assert.deepEqual(t[3].words, ['is', 'important']);
+});
+
+test('chatText: only what was written this time, for a chat bubble (#131)', () => {
+  // A reply with a sign-off, then the quote right after it (no blank line).
+  const reply = [
+    'Thanks Jane..',
+    'Will do. I should be able to get some tickets done.',
+    '',
+    'Kind regards',
+    'John Doe',
+    'On Fri, Dec 11, 2026 at 8:46 AM, Jane Doe <jane.doe@example.com> wrote:',
+    '> John,',
+    '> I\'m running low on time today.',
+    '> Jane',
+  ].join('\r\n');
+  assert.deepEqual(chatText(reply), { text: 'Thanks Jane..\nWill do. I should be able to get some tickets done.', cut: true });
+  // The attribution over two lines, a blank line before it.
+  const wrapped = 'Yes, I\'ve had this thought too. :-)\n\nOn Thu, Dec 10, 2026 at 5:36 PM, John Doe <john.doe@\nexample.com> wrote:\n> No worries.\n> John';
+  assert.deepEqual(chatText(wrapped), { text: 'Yes, I\'ve had this thought too. :-)', cut: true });
+  // Outlook's header block, a Danish attribution, a "-- " signature.
+  assert.equal(chatText('Sounds good.\n\nFrom: Jane Doe <jane.doe@example.com>\nSent: Friday, December 11, 2026 8:46\nTo: John Doe\nSubject: Plans\n\nHi John').text, 'Sounds good.');
+  assert.equal(chatText('Ja tak.\n\nDen 11. dec. 2026 kl. 08.46 skrev Jane Doe <jane.doe@example.com>:\n> Hej').text, 'Ja tak.');
+  assert.equal(chatText('See you then.\n-- \nJohn Doe\nExample Inc.').text, 'See you then.');
+  // Nothing to cut: as written; a sign-off alone is what was written.
+  assert.deepEqual(chatText('Lunch at noon?\nThe usual place.'), { text: 'Lunch at noon?\nThe usual place.', cut: false });
+  assert.equal(chatText('Thanks!').text, 'Thanks!');
+  // A reply written between quoted lines keeps the quote (it's part of the answer).
+  assert.equal(chatText('> Lunch?\nYes!\n> Where?\nThe usual.').text, '> Lunch?\nYes!\n> Where?\nThe usual.');
+});
+
+test('chat: a sender\'s signature, learned from their messages, and the user\'s own, cut off (#131)', () => {
+  const sig = 'Jane Doe\nProduct Manager | Example Inc.\n+1 555 0100';
+  const a = `Lunch at noon?\n\n${sig}`;
+  const b = `Great, see you there.\n${sig}`;
+  const tail = commonTail([a, b, 'Sorry, running late!']);
+  assert.deepEqual(tail, ['jane doe', 'product manager | example inc.', '+1 555 0100']);
+  assert.equal(withoutTail(a, tail), 'Lunch at noon?');
+  assert.equal(withoutTail(b, tail), 'Great, see you there.');
+  assert.equal(withoutTail('Sorry, running late!', tail), 'Sorry, running late!');
+  // A short shared line is what was written; a whole message is never cut.
+  assert.deepEqual(commonTail(['Yes\nThanks', 'No\nThanks']), []);
+  assert.equal(withoutTail(sig, tail), sig);
+  // The user's own, from Settings.
+  assert.equal(withoutTail('On my way.\n\nJohn Doe\nExample Inc.', signatureLines('-- \nJohn Doe\nExample Inc.')), 'On my way.');
 });

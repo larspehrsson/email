@@ -17,6 +17,7 @@ import {
   takeConversationFocus,
 } from '../state';
 import { ForwardIcon, ImageIcon, PaperclipIcon, ReplyIcon } from './Icons';
+import { ChatToggle, ChatView, chatThreads, rememberChat } from './ChatView';
 import { WhoStrip } from './WhoStrip';
 import { AlwaysLoad, Recipients, AttachmentChips, Avatar, BodySkeleton, buildSrcdoc, PlainBody, ReaderEmpty } from './Reader';
 import { DRAG } from '../lib/platform';
@@ -260,6 +261,11 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
 
 function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement) => void }) {
   const thread = props.thread;
+  const [chat, setChat] = createSignal(chatThreads().includes(thread.id));
+  const toggleChat = () => {
+    rememberChat(thread.id, !chat());
+    setChat(!chat());
+  };
   // The whole conversation is loaded (every folder, Trash too), and what's shown is decided
   // here: this folder's messages, those the View options add (All mail, Include Trash), and
   // those revealed by a row. The others are rows where they fall, each revealing its own.
@@ -643,10 +649,14 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
               />
             )}
           </Show>
+          <ChatToggle on={chat()} onToggle={toggleChat} />
           <HeaderActions target={headerTarget()} />
         </div>
       </header>
-      <div class="conv-scroll" ref={(el) => { scrollEl = el; props.ref?.(el); }} tabIndex={-1} onKeyDown={onReaderKey}>
+      <Show when={chat() && state.loaded}>
+        <ChatView messages={state.all} folderId={thread.folderId} />
+      </Show>
+      <div class="conv-scroll" classList={{ 'chat-hidden': chat() }} ref={(el) => { scrollEl = el; props.ref?.(el); }} tabIndex={-1} onKeyDown={onReaderKey}>
       <div class="conv-cards">
         <Show when={state.error && !state.loaded}>
           <div class="body-error">

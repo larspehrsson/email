@@ -723,6 +723,11 @@ async fn attachment_matches(core: State<'_, Arc<Core>>, message_id: i64, words: 
 }
 
 #[tauri::command]
+async fn picture_attachment(core: State<'_, Arc<Core>>, message_id: i64, index: usize) -> Res<Option<String>> {
+    core.picture_data_url(message_id, index).await.map_err(err)
+}
+
+#[tauri::command]
 async fn open_attachment(
     app: tauri::AppHandle,
     core: State<'_, Arc<Core>>,
@@ -2259,6 +2264,7 @@ pub fn run() {
             result_folders,
             message_in_folder,
             open_attachment,
+            picture_attachment,
             attachment_matches,
             save_attachment,
             save_all_attachments,

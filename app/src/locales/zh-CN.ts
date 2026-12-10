@@ -960,6 +960,16 @@ export const zhCN = {
     anotherFolder: '另一个文件夹',
     andLast: '{list}和{last}',
   },
+  chatView: {
+    toggle: '聊天',
+    showAsChat: '以聊天显示',
+    showAsMessages: '以邮件显示',
+    placeholder: '发消息给 {name}',
+    send: '发送',
+    showAll: '显示整封邮件',
+    showLess: '收起',
+    removePicture: '移除图片',
+  },
   whoStrip: {
     showHeader: '显示完整邮件头',
     to: '发给 {names}',

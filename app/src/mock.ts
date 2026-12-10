@@ -2812,6 +2812,13 @@ export function createMockBackend(): Backend {
       // The demo's attachments have no text: by name.
       return (meta.get(messageId)?.attachments ?? []).filter((a) => tokenize(a.name).some((t) => words.some((w) => t.startsWith(w)))).map((a) => a.index);
     },
+    async picture_attachment({ messageId, index }) {
+      const a = await fetchAttachment(messageId, index);
+      if (!a.mime.startsWith('image/')) return null;
+      // A made-up picture: a colored square with its name.
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#9ab8e8"/><text x="160" y="105" font-family="sans-serif" font-size="16" text-anchor="middle" fill="#1d1d1f">${a.name.replace(/[<&]/g, '')}</text></svg>`;
+      return `data:image/svg+xml;base64,${btoa(svg)}`;
+    },
     async open_attachment({ messageId, index }) {
       const a = await fetchAttachment(messageId, index);
       if (!a.openable) throw `${a.name} can't be opened directly — save it instead`;
@@ -3294,7 +3301,10 @@ export function createMockBackend(): Backend {
         };
         const c = copy;
         if (request.replyingTo != null) repliesTo.set(c.id, request.replyingTo);
-        meta.set(c.id, { kind: 'person', seed: c.id, accountId: acc.id, attachments: [], cc: false, threadId: c.id });
+        // A reply joins its original's conversation, as the core threads it by its headers.
+        const threadId = (request.replyingTo != null ? meta.get(request.replyingTo)?.threadId : undefined) ?? c.id;
+        meta.set(c.id, { kind: 'person', seed: c.id, accountId: acc.id, attachments: [], cc: false, threadId });
+        if (threadId !== c.id) addToThread(threadId, c);
         downloaded.add(c.id);
         byId.set(c.id, c);
         folderMsgs.get(sent.id)?.unshift(c);
@@ -3306,6 +3316,8 @@ export function createMockBackend(): Backend {
           const i = list.indexOf(c);
           if (i >= 0) list.splice(i, 1);
           byId.delete(c.id);
+          const members = threads.get(threadId);
+          if (members && threadId !== c.id) members.splice(members.indexOf(c) >>> 0, members.includes(c) ? 1 : 0);
           recount(sent);
           emit('messages-changed', { folderIds: [sent.id] });
           emit('folders-changed', { accountId: acc.id });

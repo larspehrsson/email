@@ -1094,6 +1094,19 @@ export const en = {
     /** Folders named in a row: "Archive, Sent and Trash". */
     andLast: '{list} and {last}',
   },
+  chatView: {
+    /** The conversation header's switch between the messages and the chat (#131). */
+    toggle: 'Chat',
+    showAsChat: 'Show as a chat',
+    showAsMessages: 'Show as messages',
+    /** In the box at the bottom: {name} is who it answers. */
+    placeholder: 'Message {name}',
+    send: 'Send',
+    /** Under a bubble something was left out of: the quote, a sign-off. */
+    showAll: 'Show the whole message',
+    showLess: 'Show less',
+    removePicture: 'Remove the picture',
+  },
   /** The strip with the sender at the top of a message, once its header has scrolled away. */
   whoStrip: {
     showHeader: 'Show the whole header',

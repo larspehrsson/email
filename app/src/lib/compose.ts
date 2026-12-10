@@ -400,25 +400,29 @@ if (isComposeWindow) {
   });
 }
 
+/** A message queued in the main window (a compose window's, or a chat's reply): "Sending…" with
+ *  Undo while it waits, which opens it in a compose window again. */
+export function sendingToast(id: number, sendAt: number): void {
+  // Sent at once (Undo is off): no "Sending…" just before "Sent".
+  if (sendAt - Date.now() < 1000) return;
+  const toast = showToast({
+    kind: 'ok',
+    text: t('composer.sending'),
+    action: {
+      label: t('common.undo'),
+      run: () => {
+        hideToast(toast);
+        void api.cancelSend(id).then(reopen, (e) => showToast({ kind: 'error', text: errorMessage(e) }));
+      },
+    },
+    ms: Math.max(1000, sendAt - Date.now()),
+  });
+}
+
 // The main window only: Settings' window has these events too, and would show each toast again.
 if (!isComposeWindow && !isSettingsWindow) {
   // A compose window sent a message (and closed): the undo window plays out here.
-  onBroadcast('compose-sent', ({ id, sendAt }) => {
-    // Sent at once (Undo is off): no "Sending…" just before "Sent".
-    if (sendAt - Date.now() < 1000) return;
-    const toast = showToast({
-      kind: 'ok',
-      text: t('composer.sending'),
-      action: {
-        label: t('common.undo'),
-        run: () => {
-          hideToast(toast);
-          void api.cancelSend(id).then(reopen, (e) => showToast({ kind: 'error', text: errorMessage(e) }));
-        },
-      },
-      ms: Math.max(1000, sendAt - Date.now()),
-    });
-  });
+  onBroadcast('compose-sent', ({ id, sendAt }) => sendingToast(id, sendAt));
   void events.onMessageSent(() => showToast({ kind: 'ok', text: t('composer.sent'), ms: 2500 }));
   void events.onSendFailed(({ id, message }) =>
     showToast({

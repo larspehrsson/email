@@ -963,6 +963,16 @@ export const da = {
     anotherFolder: 'en anden mappe',
     andLast: '{list} og {last}',
   },
+  chatView: {
+    toggle: 'Chat',
+    showAsChat: 'Vis som chat',
+    showAsMessages: 'Vis som beskeder',
+    placeholder: 'Skriv til {name}',
+    send: 'Send',
+    showAll: 'Vis hele beskeden',
+    showLess: 'Vis mindre',
+    removePicture: 'Fjern billedet',
+  },
   whoStrip: {
     showHeader: 'Vis hele brevhovedet',
     to: 'til {names}',

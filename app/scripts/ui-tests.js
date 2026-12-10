@@ -4476,6 +4476,122 @@ describe('sender check', () => {
   });
 });
 
+describe('chat view', () => {
+  // A conversation as a chat (#131): the Chat switch in a conversation's header (and the
+  // single-message reader's), bubbles with only what's new, a box at the bottom that replies.
+  const bubbles = (page) => page.locator('.chat-bubble');
+  /** Opens "Following up on our call" (a conversation with the user's own reply in it) as a chat. */
+  const openChat = async (page, where) => {
+    await page.locator('.folder-layer .row', { hasText: 'Following up on our call' }).first().click();
+    await page.locator(`${where} .chat-toggle:not([disabled])`).click();
+    await page.locator('.chat-bubble .chat-text').first().waitFor();
+  };
+
+  test('a conversation shows as a chat: each message only what\'s new, the user\'s on the right; remembered', async () => {
+    const { page, errors, close } = await open({ threaded: true });
+    try {
+      await openChat(page, '.conv-head');
+      assert.equal(await page.locator('.conv-scroll.chat-hidden').count(), 1, 'the cards make way');
+      assert.ok((await bubbles(page).count()) >= 2);
+      assert.ok((await page.locator('.chat-row.mine .chat-bubble').count()) >= 1, 'the user\'s own, from Sent');
+      assert.ok((await page.locator('.chat-row:not(.mine) .chat-bubble').count()) >= 1, 'the other side\'s');
+      // No quote of the earlier messages; the whole message a click away.
+      const texts = await page.locator('.chat-text').allTextContents();
+      assert.ok(texts.every((x) => !/wrote:\s*$/m.test(x) && !/^>/m.test(x)), texts.join(' | '));
+      const more = page.locator('.chat-more').first();
+      await more.click();
+      assert.equal((await more.textContent()).trim(), 'Show less');
+      // Remembered for that conversation.
+      await page.reload();
+      await page.locator('.folder-layer .row', { hasText: 'Following up on our call' }).first().click();
+      await page.locator('.conv-head .chat-toggle.on').waitFor();
+      await page.locator('.chat-bubble').first().waitFor();
+      // Off again: the cards.
+      await page.locator('.conv-head .chat-toggle').click();
+      await page.locator('.chat-view').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('.conv-scroll.chat-hidden').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('from the single-message reader too; the box replies to the other side, a pasted picture with it', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await openChat(page, '.reader');
+      assert.ok((await page.locator('.chat-row.mine').count()) >= 1, 'the whole conversation, the user\'s reply too');
+      const box = page.locator('.chat-input');
+      assert.match(await box.getAttribute('placeholder'), /^Message \S/);
+      const mine = await page.locator('.chat-row.mine').count();
+      // Shift+Enter is a new line; Enter sends.
+      await box.fill('On my way');
+      await box.press('Shift+Enter');
+      await box.type('Ten minutes');
+      await box.press('Enter');
+      await page.getByText('Sending…').waitFor();
+      assert.equal(await box.inputValue(), '', 'emptied');
+      const sent = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft));
+      const last = sent[sent.length - 1];
+      assert.match(last.html, /<p>On my way<br>Ten minutes<\/p>/);
+      assert.equal(last.mode, 'reply');
+      assert.ok(last.replyingTo != null && last.quoteHtml, 'a reply, with the quote under it for other mail programs');
+      // It shows in the chat, on the right (the demo's copy has words of its own).
+      await page.waitForFunction((n) => document.querySelectorAll('.chat-row.mine').length > n, mine);
+      // A picture pasted into the box: a thumbnail, then sent in the message.
+      await box.focus();
+      await page.evaluate(async () => {
+        const c = document.createElement('canvas');
+        c.width = 40;
+        c.height = 30;
+        c.getContext('2d').fillRect(0, 0, 40, 30);
+        const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+        const dt = new DataTransfer();
+        dt.items.add(new File([blob], 'shot.png', { type: 'image/png' }));
+        document.querySelector('.chat-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      });
+      await page.locator('.chat-pending-pic img').waitFor();
+      await box.press('Enter');
+      await page.locator('.chat-pending-pic').waitFor({ state: 'detached' });
+      const html = await page.evaluate(() => {
+        const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html);
+        return all[all.length - 1];
+      });
+      assert.match(html, /^<p><img src="data:image\/png;base64,[^"]+" width="40" height="30"><\/p>$/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a message\'s attached pictures show in its bubble', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // (The demo's attachments are random: the first message with a picture.)
+      await page.fill('.search-field input', 'has:attachment');
+      await page.keyboard.press('Enter');
+      // (The results, not the folder's list they replace.)
+      await page.getByText(/^[\d,]+ results?$/).waitFor();
+      await page.waitForTimeout(300);
+      let found = false;
+      for (let i = 0; i < 20 && !found; i++) {
+        await page.locator('.row:visible').nth(i).click();
+        const toggle = page.locator('.reader .chat-toggle:not([disabled])');
+        await toggle.waitFor();
+        if (!(await page.locator('.reader .chat-toggle.on').count())) await toggle.click();
+        found = await page.locator('.chat-bubble .chat-pic.file').first().waitFor({ timeout: 2500 }).then(() => true, () => false);
+      }
+      assert.ok(found, 'a picture in a bubble');
+      const pic = page.locator('.chat-pic.file').first();
+      assert.match(await pic.getAttribute('src'), /^data:image\//);
+      assert.match(await pic.getAttribute('title'), /\.(jpe?g|png|gif|webp)$/i);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('unsubscribe', () => {
   // `?newsletters` (src/mock.ts): Example Weekly (one-click and a mailto:, 4 messages, 1 read),
   // the Garden Club (a mailto: only) and Example Deals (its page only, no List-Id).

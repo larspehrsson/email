@@ -963,6 +963,16 @@ export const de = {
     anotherFolder: 'einem anderen Ordner',
     andLast: '{list} und {last}',
   },
+  chatView: {
+    toggle: 'Chat',
+    showAsChat: 'Als Chat zeigen',
+    showAsMessages: 'Als Nachrichten zeigen',
+    placeholder: 'Nachricht an {name}',
+    send: 'Senden',
+    showAll: 'Ganze Nachricht zeigen',
+    showLess: 'Weniger zeigen',
+    removePicture: 'Bild entfernen',
+  },
   whoStrip: {
     showHeader: 'Den ganzen Kopf zeigen',
     to: 'an {names}',
