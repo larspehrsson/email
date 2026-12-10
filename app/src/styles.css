@@ -5042,7 +5042,9 @@ html.macos .app.rail-mode .search-bar {
 }
 /* borderless composer inputs: the caret is the focus indication */
 .addr-input:focus-visible,
-.cmp-subject:focus-visible,
+.cmp-subject:focus-visible {
+  box-shadow: none;
+}
 /* the reply quote's "•••" pill: same look as the reader's (lib/quotes.ts) */
 .cmp-quote-pill {
   display: inline-flex;

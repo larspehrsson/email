@@ -2959,9 +2959,37 @@ describe('compose', () => {
       await close();
     }
   });
-});
 
-describe('accounts', () => {
+  test('an address field with focus has no box of its own: its chips and the cursor are one line, Backspace takes the chip before it', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('c');
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      const to = w.locator('input[aria-label="To"]');
+      await to.waitFor();
+      await to.click();
+      await w.keyboard.type('jane.doe@example.com');
+      await w.keyboard.press('Enter');
+      await w.locator('.addr-chip').waitFor();
+      for (const input of [to, w.locator('input.cmp-subject')]) {
+        await input.focus();
+        const look = await input.evaluate((el) => {
+          const cs = getComputedStyle(el);
+          return { background: cs.backgroundColor, shadow: cs.boxShadow, padding: cs.padding, radius: cs.borderRadius };
+        });
+        assert.deepEqual(look, { background: 'rgba(0, 0, 0, 0)', shadow: 'none', padding: '0px', radius: '0px' });
+      }
+      await to.focus();
+      await w.keyboard.press('Backspace');
+      await w.waitForFunction(() => document.querySelectorAll('.addr-chip').length === 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('closing during an export asks: keep exporting, or stop it', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
