@@ -1050,7 +1050,7 @@ export const zhCN = {
     foldButton: '隐藏',
     incomplete: '“{addr}”不是完整的电子邮件地址。',
     address: {
-      edit: '{addr} · 点击编辑',
+      edit: '{addr} · 双击编辑',
       suggestions: '建议',
       forget: '不再建议此地址（Shift+Delete）',
       forgetNamed: '不再建议 {addr}',

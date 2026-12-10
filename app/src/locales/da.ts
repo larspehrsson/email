@@ -1056,7 +1056,7 @@ export const da = {
     foldButton: 'Skjul den',
     incomplete: '“{addr}” er ikke en fuldstændig e-mailadresse.',
     address: {
-      edit: '{addr} · klik for at redigere',
+      edit: '{addr} · dobbeltklik for at redigere',
       suggestions: 'Forslag',
       forget: 'Foreslå ikke denne adresse (Shift+Delete)',
       forgetNamed: 'Foreslå ikke {addr}',

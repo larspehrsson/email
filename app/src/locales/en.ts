@@ -1201,7 +1201,7 @@ export const en = {
     incomplete: '“{addr}” isn\'t a complete email address.',
     /** An address field's chips and suggestions. */
     address: {
-      edit: '{addr} · click to edit',
+      edit: '{addr} · double-click to edit',
       suggestions: 'Suggestions',
       forget: "Don't suggest this address (Shift+Delete)",
       forgetNamed: "Don't suggest {addr}",

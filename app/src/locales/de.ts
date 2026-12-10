@@ -1056,7 +1056,7 @@ export const de = {
     foldButton: 'Ausblenden',
     incomplete: '„{addr}“ ist keine vollständige E-Mail-Adresse.',
     address: {
-      edit: '{addr} · klicken zum Bearbeiten',
+      edit: '{addr} · doppelklicken zum Bearbeiten',
       suggestions: 'Vorschläge',
       forget: 'Diese Adresse nicht mehr vorschlagen (Umschalt+Entf)',
       forgetNamed: '{addr} nicht mehr vorschlagen',

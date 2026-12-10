@@ -60,7 +60,8 @@ const QUOTE_FRAME_CSS = 'html{overflow-y:hidden}body{padding:0 0 12px}';
 const chipText = (a: Addr) => (a.name ? `${a.name} <${a.addr}>` : a.addr);
 
 /** To/Cc/Bcc: typed addresses become chips on Enter, comma, semicolon, Tab or leaving the field
- *  (Enter with nothing typed goes on to the next field);
+ *  (Enter with nothing typed goes on to the next field); Backspace or ← at the start picks the
+ *  chip before (Backspace or Delete again removes it, a double-click or Enter edits it);
  *  people from your mail are suggested as you type (↑/↓, Enter or Tab to pick, Esc to close,
  *  Shift+Delete or × to stop suggesting one). */
 function AddressField(props: {
@@ -83,6 +84,14 @@ function AddressField(props: {
    *  The input moves there with CSS `order`, so it's the same element and keeps focus. */
   const [at, setAt] = createSignal<number | null>(null);
   const insertAt = () => Math.min(at() ?? props.list.length, props.list.length);
+  /** The chip picked (by Backspace, ← or a click), as a character before the cursor would be:
+   *  the next Backspace or Delete removes it. Focus stays in the input, which takes the keys. */
+  const [picked, setPicked] = createSignal<number | null>(null);
+  const remove = (i: number) => {
+    props.onChange(props.list.filter((_, j) => j !== i));
+    if (at() != null && i < at()!) setAt(at()! - 1);
+    setPicked(null);
+  };
   const [sugg, setSugg] = createSignal<Addr[]>([]);
   const [hi, setHi] = createSignal(0);
   /** ↑/↓ used since the last keystroke: Enter then means "this suggestion". */
@@ -168,10 +177,15 @@ function AddressField(props: {
             <span
               class="addr-chip"
               style={{ order: i() < insertAt() ? i() * 2 : i() * 2 + 2 }}
-              classList={{ bad: !isAddress(a.addr) }}
+              classList={{ bad: !isAddress(a.addr), picked: picked() === i() }}
               title={t('composer.address.edit', { addr: a.addr })}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => edit(i())}
+              onClick={() => {
+                if (text().trim()) commit();
+                setPicked(i());
+                input.focus();
+              }}
+              onDblClick={() => edit(i())}
             >
               {/* The name and the address, as it goes out: which of someone's addresses it is shows. */}
               <span class="addr-chip-text">
@@ -186,7 +200,7 @@ function AddressField(props: {
                 tabIndex={-1}
                 onClick={(e) => {
                   e.stopPropagation();
-                  props.onChange(props.list.filter((_, j) => j !== i()));
+                  remove(i());
                 }}
               >
                 <CloseIcon size={9} />
@@ -198,7 +212,7 @@ function AddressField(props: {
           ref={input}
           class="addr-input"
           style={{ order: insertAt() * 2 + 1 }}
-          classList={{ invalid: invalid(), 'in-place': at() != null }}
+          classList={{ invalid: invalid(), 'in-place': at() != null, 'chip-picked': picked() != null }}
           size={at() != null ? Math.max(6, text().length + 1) : undefined}
           type="text"
           autocomplete="off"
@@ -212,11 +226,40 @@ function AddressField(props: {
           value={text()}
           onInput={(e) => {
             navigated = false;
+            setPicked(null);
             setText(e.currentTarget.value);
             setInvalid(false);
             lookup(e.currentTarget.value);
           }}
           onKeyDown={(e) => {
+            // A chip picked: the keys are about it.
+            const p = picked();
+            if (p != null && !e.metaKey && !e.ctrlKey && !e.altKey) {
+              if (e.key === 'Backspace' || e.key === 'Delete') {
+                e.preventDefault();
+                return remove(p);
+              }
+              if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                return setPicked(Math.max(0, p - 1));
+              }
+              if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                // Past the last before the cursor: back to the cursor.
+                return setPicked(p + 1 < insertAt() ? p + 1 : null);
+              }
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                setPicked(null);
+                return edit(p);
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                return setPicked(null);
+              }
+              // Anything else is typed at the cursor, as usual.
+              setPicked(null);
+            }
             const n = sugg().length;
             if (n > 0) {
               if (e.key === 'Delete' && e.shiftKey) {
@@ -255,14 +298,22 @@ function AddressField(props: {
               fields[fields.indexOf(input) + 1]?.focus();
             } else if (e.key === 'Tab' && text().trim()) {
               commit();
-            } else if (e.key === 'Backspace' && !text() && insertAt() > 0) {
-              // quick removal of the address before the cursor; clicking a chip edits it
-              const i = insertAt() - 1;
-              props.onChange(props.list.filter((_, j) => j !== i));
-              if (at() != null) setAt(i);
+            } else if (
+              (e.key === 'Backspace' || (e.key === 'ArrowLeft' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey)) &&
+              input.selectionStart === 0 &&
+              input.selectionEnd === 0 &&
+              insertAt() > 0
+            ) {
+              // At the start: the chip before is picked first, as Thunderbird does (the next
+              // Backspace removes it).
+              e.preventDefault();
+              setPicked(insertAt() - 1);
             }
           }}
-          onBlur={commit}
+          onBlur={() => {
+            setPicked(null);
+            commit();
+          }}
           onPaste={(e) => {
             const t = e.clipboardData?.getData('text') ?? '';
             if (/[,;\n]/.test(t)) {

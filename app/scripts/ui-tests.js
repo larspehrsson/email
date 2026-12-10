@@ -2991,7 +2991,7 @@ describe('compose', () => {
     }
   });
 
-  test('an address field with focus has no box of its own: its chips and the cursor are one line, Backspace takes the chip before it', async () => {
+  test('an address field with focus has no box of its own: its chips and the cursor are one line', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
       const popup = context.waitForEvent('page');
@@ -3012,9 +3012,54 @@ describe('compose', () => {
         });
         assert.deepEqual(look, { background: 'rgba(0, 0, 0, 0)', shadow: 'none', padding: '0px', radius: '0px' });
       }
-      await to.focus();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('chips are like characters: Backspace or ← picks the one before, Backspace or Delete then removes it; a double-click edits one', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('c');
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      const to = w.locator('input[aria-label="To"]');
+      await to.waitFor();
+      await to.click();
+      for (const a of ['jane.doe@example.com', 'john.doe@example.com', 'ann@example.net']) {
+        await w.keyboard.type(a);
+        await w.keyboard.press('Enter');
+      }
+      const chips = () => w.locator('.addr-chip').evaluateAll((els) => els.map((e) => e.querySelector('.addr-chip-text').textContent + (e.classList.contains('picked') ? ' *' : '')));
+      assert.deepEqual(await chips(), ['jane.doe@example.com', 'john.doe@example.com', 'ann@example.net']);
+      // Backspace: the last one picked, not yet removed; the next removes it.
       await w.keyboard.press('Backspace');
-      await w.waitForFunction(() => document.querySelectorAll('.addr-chip').length === 0);
+      assert.deepEqual(await chips(), ['jane.doe@example.com', 'john.doe@example.com', 'ann@example.net *']);
+      await w.keyboard.press('Backspace');
+      assert.deepEqual(await chips(), ['jane.doe@example.com', 'john.doe@example.com']);
+      // ←: picks too, and goes on along the chips; → comes back to the cursor.
+      await w.keyboard.press('ArrowLeft');
+      await w.keyboard.press('ArrowLeft');
+      assert.deepEqual(await chips(), ['jane.doe@example.com *', 'john.doe@example.com']);
+      await w.keyboard.press('ArrowRight');
+      await w.keyboard.press('ArrowRight');
+      assert.deepEqual(await chips(), ['jane.doe@example.com', 'john.doe@example.com'], 'back at the cursor');
+      // Typing lets go: the letters go in at the cursor, nothing removed.
+      await w.keyboard.press('ArrowLeft');
+      await w.keyboard.type('x');
+      assert.deepEqual(await chips(), ['jane.doe@example.com', 'john.doe@example.com']);
+      assert.equal(await to.inputValue(), 'x');
+      await to.fill('');
+      // A click picks a chip (Delete removes it); a double-click edits one in place.
+      await w.locator('.addr-chip', { hasText: 'jane.doe' }).click();
+      assert.deepEqual(await chips(), ['jane.doe@example.com *', 'john.doe@example.com']);
+      await w.keyboard.press('Delete');
+      assert.deepEqual(await chips(), ['john.doe@example.com']);
+      await w.locator('.addr-chip', { hasText: 'john.doe' }).dblclick();
+      assert.deepEqual(await chips(), []);
+      assert.equal(await to.inputValue(), 'john.doe@example.com');
       assert.deepEqual(errors, []);
     } finally {
       await close();
