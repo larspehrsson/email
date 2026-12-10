@@ -1,6 +1,6 @@
 import { Select } from './Select';
 import { createEffect, createSelector, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import { Editor } from '@tiptap/core';
+import { Editor, Extension } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import Image from '@tiptap/extension-image';
@@ -985,6 +985,8 @@ export function Composer() {
           link: { openOnClick: false, autolink: true, defaultProtocol: 'https', shouldAutoLink: autoLinks },
         }),
         CodeBlockLines.configure({ HTMLAttributes: { style: CODE_BLOCK_STYLE } }),
+        // ⌘↵ sends (the composer's own key): not a line break first (StarterKit's hard break takes it too).
+        Extension.create({ name: 'sendKey', priority: 1000, addKeyboardShortcuts: () => ({ 'Mod-Enter': () => true }) }),
         // Text and highlight colours, as inline styles (span color, mark background); `==text==`
         // and ⇧⌘H highlight in yellow.
         TextStyle,

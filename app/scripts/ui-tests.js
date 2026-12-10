@@ -3021,6 +3021,29 @@ describe('compose', () => {
     }
   });
 
+  test('Ctrl+Enter (⌘↵) in the text sends: no line break goes in first', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('c');
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      const editor = w.locator('.cmp-editor .ProseMirror');
+      await editor.waitFor();
+      await editor.click();
+      await w.keyboard.type('Hello');
+      // No recipient: Send says so, and the window stays.
+      await w.keyboard.press('ControlOrMeta+Enter');
+      await w.getByText('Add at least one recipient.').waitFor();
+      assert.equal(await editor.innerHTML(), '<p>Hello</p>');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('accounts', () => {
   test('closing during an export asks: keep exporting, or stop it', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
