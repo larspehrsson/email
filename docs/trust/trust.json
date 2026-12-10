@@ -3,7 +3,7 @@
   "subject": {
     "name": "Email",
     "repository": "https://github.com/rickhall/email",
-    "commit": "0135217",
+    "commit": "1109b8c",
     "date": "2026-12-01",
     "platforms": [
       "linux",
