@@ -1110,9 +1110,9 @@ export const zhCN = {
     insertReply: '插入回复',
     insertReplyTitle: '在此处回复（或点击此部分的任意位置）',
     removeAbove: '移除上方',
-    removeAboveTitle: '省略此线以上的全部引用',
+    removeAboveTitle: '省略此线以上的引用，直到你之前的回复',
     removeBelow: '移除下方',
-    removeBelowTitle: '省略此线以下的全部引用',
+    removeBelowTitle: '省略此线以下的引用，直到你的下一个回复',
   },
   aiPanel: {
     label: '写作帮助',

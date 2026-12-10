@@ -1119,9 +1119,9 @@ export const de = {
     insertReply: 'Antwort einfügen',
     insertReplyTitle: 'Hier antworten (oder irgendwo auf diesen Teil klicken)',
     removeAbove: 'Darüber entfernen',
-    removeAboveTitle: 'Das ganze Zitat über dieser Zeile weglassen',
+    removeAboveTitle: 'Das Zitat über dieser Zeile weglassen, bis zu Ihrer Antwort davor',
     removeBelow: 'Darunter entfernen',
-    removeBelowTitle: 'Das ganze Zitat unter dieser Zeile weglassen',
+    removeBelowTitle: 'Das Zitat unter dieser Zeile weglassen, bis zu Ihrer nächsten Antwort',
   },
   aiPanel: {
     label: 'Schreibhilfe',

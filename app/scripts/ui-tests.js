@@ -7447,6 +7447,59 @@ describe('answering inline', () => {
     }
   });
 
+  test('pruning stops at a reply written in the quote: what it answers stays', async () => {
+    const { w, errors, close } = await replyInline('morningbrief');
+    try {
+      const blocks = w.locator('.cmp-editor .qb');
+      await blocksIn(w, 7);
+      const texts = () => blocks.evaluateAll((els) => els.map((e) => e.querySelector('iframe').contentDocument.body.innerText.replace(/\s+/g, ' ').trim()));
+      const shape = async () => (await w.locator('.cmp-editor .ProseMirror > :not(.qb-fold)').evaluateAll((els) => els.map((e) => (e.classList.contains('qb') ? 'Q' : e.textContent.trim() ? 'T' : '_')))).filter((k) => k !== '_').join('');
+      const all = await texts();
+      // The line at `y` down the block, then a click on one of its buttons. (Again if the line went
+      // before the click: it can, while the frames settle after an answer.)
+      const atLine = async (block, y, button) => {
+        for (let tries = 0; ; tries++) {
+          await block.scrollIntoViewIfNeeded();
+          const box = await block.locator('iframe').boundingBox();
+          await w.mouse.move(box.x + 120, box.y + y);
+          await block.locator('.qb-cut:not([hidden])').waitFor();
+          try {
+            return await block.locator(button).click({ timeout: 2000 });
+          } catch (e) {
+            if (tries === 4) throw e;
+            await w.mouse.move(0, 0);
+          }
+        }
+      };
+      // Answer under the second part.
+      const greeting = blocks.nth(1);
+      await atLine(greeting, (await greeting.boundingBox()).height - 3, '.qb-cut-insert');
+      await w.keyboard.type('Thanks, good morning to you.');
+      assert.equal(await shape(), 'TQQTQQQQQ');
+      // Remove above, two parts further down: only up to the reply.
+      const later = blocks.nth(4);
+      await atLine(later, Math.min(60, (await later.boundingBox()).height / 2), '.qb-cut-tools button:text("Remove above")');
+      await w.waitForFunction(() => document.querySelectorAll('.cmp-editor .qb').length < 7);
+      let t = await texts();
+      assert.deepEqual(t.slice(0, 2), all.slice(0, 2), 'the parts the reply answers stay');
+      assert.deepEqual(t.slice(-2), all.slice(-2), 'what was below stays');
+      assert.match(await shape(), /^TQQTQ/, 'the reply is still under them');
+      // Undone; then Remove below, in the first part: only down to the reply.
+      await w.keyboard.press('ControlOrMeta+z');
+      await blocksIn(w, 7);
+      assert.deepEqual(await texts(), all);
+      const first = blocks.first();
+      await atLine(first, Math.min(60, (await first.boundingBox()).height / 2), '.qb-cut-tools button:text("Remove below")');
+      await w.waitForFunction(() => document.querySelectorAll('.cmp-editor .qb').length < 7);
+      t = await texts();
+      assert.deepEqual(t.slice(-5), all.slice(-5), 'the parts after the reply stay');
+      assert.match(await shape(), /^TQ?TQQQQQ$/, 'the reply stays, the parts after it too');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('pruning: cut and leave out all above or below; several parts picked along the bar, removed at once', async () => {
     const { w, errors, close } = await replyInline('morningbrief');
     try {

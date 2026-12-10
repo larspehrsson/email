@@ -530,15 +530,24 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
           tr = tr.replaceWith(p, p + node.nodeSize, kept);
         }
         const parts = quoteParts(tr.doc);
+        // Only as far as the nearest reply written in the quote: the parts it answers stay.
+        const written: number[] = [];
+        tr.doc.forEach((n, off) => {
+          if (n.type.name !== QUOTE_BLOCK && !(n.type.name === 'paragraph' && n.content.size === 0)) written.push(off);
+        });
         if (drop === 'below') {
           const end = p + (kept ?? node).nodeSize;
           const last = parts[parts.length - 1];
-          if (last && last.pos >= end) pruneBetween(tr, end, last.pos + last.node.nodeSize);
+          const reply = written.find((off) => off >= end);
+          const stop = Math.min(last ? last.pos + last.node.nodeSize : end, reply ?? Infinity);
+          if (stop > end) pruneBetween(tr, end, stop);
         } else {
           // Under its last line: this part goes too.
           const end = kept ? p : p + node.nodeSize;
           const first = parts[0];
-          if (first && first.pos < end) pruneBetween(tr, first.pos, end);
+          const reply = written.filter((off) => off < end).pop();
+          const start = Math.max(first ? first.pos : end, reply != null ? reply + tr.doc.nodeAt(reply)!.nodeSize : -Infinity);
+          if (start < end) pruneBetween(tr, start, end);
         }
         view.dispatch(tr);
         view.focus();

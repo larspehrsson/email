@@ -1270,9 +1270,9 @@ export const en = {
     insertReply: 'Insert reply',
     insertReplyTitle: 'Answer here (or click anywhere on this part)',
     removeAbove: 'Remove above',
-    removeAboveTitle: 'Leave out all of the quote above this line',
+    removeAboveTitle: 'Leave out the quote above this line, up to your reply before it',
     removeBelow: 'Remove below',
-    removeBelowTitle: 'Leave out all of the quote below this line',
+    removeBelowTitle: 'Leave out the quote below this line, up to your next reply',
   },
   /** Writing help in the composer (Claude). */
   aiPanel: {

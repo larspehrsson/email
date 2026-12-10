@@ -1119,9 +1119,9 @@ export const da = {
     insertReply: 'Indsæt svar',
     insertReplyTitle: 'Svar her (eller klik et vilkårligt sted på denne del)',
     removeAbove: 'Fjern ovenfor',
-    removeAboveTitle: 'Udelad hele citatet over denne linje',
+    removeAboveTitle: 'Udelad citatet over denne linje, op til dit svar før den',
     removeBelow: 'Fjern nedenfor',
-    removeBelowTitle: 'Udelad hele citatet under denne linje',
+    removeBelowTitle: 'Udelad citatet under denne linje, ned til dit næste svar',
   },
   aiPanel: {
     label: 'Skrivehjælp',
