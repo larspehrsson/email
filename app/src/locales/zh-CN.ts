@@ -508,6 +508,8 @@ export const zhCN = {
     noMoreUnread: '这里没有更多未读邮件。再按一次 {key} 前往 {where}（{count}）',
     go: '前往',
     gone: '这封邮件已不在这里：它已被移动或删除，可能是在其他应用中。',
+    filterOff: '已关闭筛选以显示这封邮件',
+    filterOnAgain: '重新开启',
   },
   actions: {
     toolbar: '邮件操作',

@@ -46,6 +46,7 @@ import {
   type Reveal,
   focusInConversation,
   revealRequest,
+  revealMessage,
   listFilter,
   setListFilter,
   searchTrash,
@@ -1121,7 +1122,14 @@ export function MessageList(props: {
         if (disposed) return;
         if (idx == null) {
           if (!force) rememberSelection(folderId, threaded, null);
-          else asked?.fallback?.();
+          else if (asked && filtered && (await api.locateMessage(folderId, asked.id, threaded, sort, undefined).catch(() => null))) {
+            // Asked for (a notification's message) but hidden by the quick filter: the filter goes,
+            // so it shows (the list remounts without it and takes the request), with a way back.
+            if (disposed) return;
+            setListFilter(NO_FILTER);
+            revealMessage(folderId, asked.id);
+            showToast({ kind: 'ok', text: t('messageList.filterOff'), action: { label: t('messageList.filterOnAgain'), run: () => setListFilter(quick) } });
+          } else asked?.fallback?.();
           return;
         }
         // The user may have picked something meanwhile: never override that.

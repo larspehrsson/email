@@ -511,6 +511,8 @@ export const de = {
     noMoreUnread: 'Hier nichts Ungelesenes mehr. {key} noch einmal für {where} ({count})',
     go: 'Los',
     gone: 'Diese Nachricht ist nicht mehr da: Sie wurde verschoben oder gelöscht, vielleicht in einer anderen App.',
+    filterOff: 'Filter ausgeschaltet, um diese Nachricht zu zeigen',
+    filterOnAgain: 'Wieder ein',
   },
   actions: {
     toolbar: 'Aktionen für die Nachricht',

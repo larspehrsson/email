@@ -564,6 +564,9 @@ export const en = {
     go: 'Go',
     /** A message opened from elsewhere (a notification) that's no longer there. */
     gone: 'That message isn’t here anymore: it was moved or deleted, maybe in another app.',
+    /** A notification's message, hidden by View options › Show: shown, the filter off (with a way back). */
+    filterOff: 'Filter turned off to show this message',
+    filterOnAgain: 'On again',
   },
   /** The buttons over a message or conversation (and on a conversation's cards), and their toasts. */
   actions: {

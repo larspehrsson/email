@@ -241,6 +241,28 @@ for (const threaded of [false, true]) {
       }
     });
 
+    test('a notification click for a message the quick filter hides: the filter goes, the message opens, On again brings it back', async () => {
+      const { page, errors, close } = await open({ threaded });
+      try {
+        // A read message in the Inbox, then Show: Unread.
+        const subject = (await page.locator('.folder-layer .row:not(.unread) .row-subject').first().textContent()).trim();
+        const unread = page.locator('.count-unread');
+        await unread.click();
+        await page.waitForFunction(() => document.querySelector('.count-unread')?.getAttribute('aria-pressed') === 'true');
+        await page.waitForFunction((s) => ![...document.querySelectorAll('.folder-layer .row .row-subject')].some((e) => e.textContent.trim() === s), subject);
+        assert.ok(await page.evaluate((s) => window.__clickNotification(s), subject), `"${subject}" in the Inbox`);
+        await hasText(selected(page), subject, 'selected');
+        await hasText(reader(page), subject, 'open');
+        assert.equal(await unread.getAttribute('aria-pressed'), 'false', 'the filter is off');
+        await hasText(page.locator('.toast-text'), 'Filter turned off to show this message', 'the note');
+        await page.locator('.toast button', { hasText: 'On again' }).click();
+        await page.waitForFunction(() => document.querySelector('.count-unread')?.getAttribute('aria-pressed') === 'true');
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+
     test('a notification click for a message gone since says so', async () => {
       const { page, errors, close } = await open({ threaded });
       try {

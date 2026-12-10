@@ -511,6 +511,8 @@ export const da = {
     noMoreUnread: 'Ikke flere ulæste her. {key} igen for {where} ({count})',
     go: 'Gå dertil',
     gone: 'Beskeden er her ikke længere: den er flyttet eller slettet, måske i et andet program.',
+    filterOff: 'Filteret er slået fra for at vise denne besked',
+    filterOnAgain: 'Slå til igen',
   },
   actions: {
     toolbar: 'Beskedhandlinger',
