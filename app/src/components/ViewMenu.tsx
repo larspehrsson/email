@@ -9,10 +9,11 @@ import {
   setSenderPane,
   setConversationScope,
   setIncludeTrash,
-  setListSort,
+  setViewSort,
+  viewSort,
   setThreaded,
-  listFilter,
-  setListFilter,
+  viewFilter,
+  setViewFilter,
   NO_FILTER,
   filterOn,
   threaded,
@@ -129,12 +130,12 @@ export function ViewMenuPopover() {
             {(s) => (
               <button
                 role="menuitemradio"
-                aria-checked={listSort() === s.id}
+                aria-checked={viewSort() === s.id}
                 class="vm-item"
                 title={s.title}
-                onClick={() => setListSort(s.id)}
+                onClick={() => setViewSort(s.id)}
               >
-                <Check on={listSort() === s.id} radio />
+                <Check on={viewSort() === s.id} radio />
                 <span class="vm-label">{s.label}</span>
               </button>
             )}
@@ -168,35 +169,35 @@ export function ViewMenuPopover() {
             {(read) => (
               <button
                 role="menuitemradio"
-                aria-checked={listFilter().read === read}
+                aria-checked={viewFilter().read === read}
                 class="vm-item"
-                onClick={() => setListFilter({ ...listFilter(), read })}
+                onClick={() => setViewFilter({ ...viewFilter(), read })}
               >
-                <Check on={listFilter().read === read} radio />
+                <Check on={viewFilter().read === read} radio />
                 <span class="vm-label">{read == null ? t('viewMenu.readAndUnread') : read ? t('viewMenu.readOnly') : t('viewMenu.unreadOnly')}</span>
               </button>
             )}
           </For>
           <button
             role="menuitemcheckbox"
-            aria-checked={listFilter().flagged}
+            aria-checked={viewFilter().flagged}
             class="vm-item"
-            onClick={() => setListFilter({ ...listFilter(), flagged: !listFilter().flagged })}
+            onClick={() => setViewFilter({ ...viewFilter(), flagged: !viewFilter().flagged })}
           >
-            <Check on={listFilter().flagged} />
+            <Check on={viewFilter().flagged} />
             <span class="vm-label">{t('viewMenu.starredOnly')}</span>
           </button>
           <button
             role="menuitemcheckbox"
-            aria-checked={listFilter().attachments}
+            aria-checked={viewFilter().attachments}
             class="vm-item"
-            onClick={() => setListFilter({ ...listFilter(), attachments: !listFilter().attachments })}
+            onClick={() => setViewFilter({ ...viewFilter(), attachments: !viewFilter().attachments })}
           >
-            <Check on={listFilter().attachments} />
+            <Check on={viewFilter().attachments} />
             <span class="vm-label">{t('viewMenu.attachmentsOnly')}</span>
           </button>
-          <Show when={filterOn()}>
-            <button role="menuitem" class="vm-item" onClick={() => setListFilter(NO_FILTER)}>
+          <Show when={filterOn(viewFilter())}>
+            <button role="menuitem" class="vm-item" onClick={() => setViewFilter(NO_FILTER)}>
               <span class="vm-check" aria-hidden="true" />
               <span class="vm-label">{t('viewMenu.showAll')}</span>
             </button>

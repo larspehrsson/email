@@ -30,7 +30,9 @@ import {
   setSenderPane,
   mainView,
   setMainView,
-  setListSort,
+  setViewSort,
+  searchFilter,
+  searchSortNow,
   conversationScope,
   setConversationScope,
   checkNow,
@@ -193,7 +195,7 @@ export function App() {
         case 'sort-from':
         case 'sort-to':
         case 'sort-size':
-          setListSort(id.slice(5) as ListSort);
+          setViewSort(id.slice(5) as ListSort);
           break;
         case 'show-source':
           openSource(readerMessageId() ?? selectedMessageId() ?? selectedThread()?.latestMessageId);
@@ -253,9 +255,9 @@ export function App() {
       query: q,
       fields: searchFieldsNow(),
       trash: searchTrashNow(),
-      // View options › Show applies to the results too (the same choice as the folder's).
-      filter: listFilter(),
-      sort: listSort(),
+      // The search's own View options › Show and Sort by (#91), not the folder's.
+      filter: searchFilter(),
+      sort: searchSortNow(),
     };
     return JSON.stringify(spec);
   });

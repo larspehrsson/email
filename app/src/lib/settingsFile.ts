@@ -20,6 +20,7 @@ export const SETTINGS_KEYS: string[] = [
   'ui.keys',
   'ui.threaded',
   'ui.listSort',
+  'ui.searchSort',
   'ui.senderPane',
   'ui.conversationScope',
   'ui.includeTrash',

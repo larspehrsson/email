@@ -306,6 +306,8 @@ export interface SearchView {
   folderId?: number;
   /** null: every field; left out: the search's own choice */
   fields?: SearchField[] | null;
+  /** its order (View options › Sort by); left out: the search's own choice */
+  sort?: ListSort;
 }
 const [searchView, setSearchView] = createSignal<SearchView | null>(null);
 export function openSearchView(v: SearchView): void {
@@ -327,6 +329,21 @@ export const activeSearchView = (): SearchView | null => {
 /** A tag's mail: its search (`tag:"Work"`) in every account and folder. */
 export function openTagView(query: string): void {
   openSearchView({ key: `tag:${query}`, query, scope: 'accounts' });
+}
+/** Search results' own order (View options › Sort by while searching, #91): apart from the
+ *  folders', so a folder sorted by sender doesn't sort its searches; newest first to start,
+ *  persisted. */
+const [searchSort, setSearchSortSig] = createSignal<ListSort>(
+  ((s) => (s === 'from' || s === 'to' || s === 'size' ? s : 'received'))(loadPref<string>('ui.searchSort', 'received')),
+);
+/** The results' order now: a saved search's own, else as chosen. */
+export const searchSortNow = (): ListSort => activeSearchView()?.sort ?? searchSort();
+export function setSearchSort(s: ListSort): void {
+  const v = activeSearchView();
+  // A saved search open: its order for now (what's saved stays, as with its other choices).
+  if (v?.sort) return void setSearchView({ ...v, sort: s });
+  setSearchSortSig(s);
+  savePref('ui.searchSort', s);
 }
 /** Where the search looks now: as a search opened on its own terms says, else as chosen. */
 export const searchScopeNow = (): SearchScope => activeSearchView()?.scope ?? searchScope();
@@ -467,6 +484,21 @@ export function setListFilter(f: QuickFilter): void {
   if (f.read === cur.read && f.flagged === cur.flagged && f.attachments === cur.attachments) return;
   setListFilterSig({ ...f });
 }
+/** Search results' own quick filter (View options › Show while searching, #91): a folder's
+ *  doesn't narrow a search without asking. Not kept between runs, as the folder's isn't. */
+const [searchFilter, setSearchFilterSig] = createSignal<QuickFilter>(NO_FILTER);
+export { searchFilter };
+export function setSearchFilter(f: QuickFilter): void {
+  const cur = searchFilter();
+  if (f.read === cur.read && f.flagged === cur.flagged && f.attachments === cur.attachments) return;
+  setSearchFilterSig({ ...f });
+}
+/** View options' Sort by and Show: the search's while searching, else the folder's. */
+export const viewSort = (): ListSort => (searchActive() ? searchSortNow() : listSort());
+export const setViewSort = (s: ListSort): void => (searchActive() ? setSearchSort(s) : setListSort(s));
+export const viewFilter = (): QuickFilter => (searchActive() ? searchFilter() : listFilter());
+export const setViewFilter = (f: QuickFilter): void => (searchActive() ? setSearchFilter(f) : setListFilter(f));
+
 /** "Unread · Starred · With attachments" */
 export function filterLabel(f: QuickFilter = listFilter()): string {
   return [

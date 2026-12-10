@@ -13,12 +13,13 @@ import {
   searchFieldsNow,
   searchQuery,
   searchScopeNow,
+  searchSortNow,
   searchTrash,
   selectedFolderId,
   type SearchScope,
   type SearchView,
 } from '../state';
-import type { Folder, SearchField } from '../types';
+import type { Folder, ListSort, SearchField } from '../types';
 import { t } from '../locales';
 
 // Favorites, above the accounts: folders (right-click → Add to favorites) and saved searches
@@ -55,6 +56,9 @@ export interface SavedSearch {
   path?: string[];
   /** null: every field. */
   fields: SearchField[] | null;
+  /** Its order (View options › Sort by, #91); left out (saved before it was kept): the
+   *  search's own choice. */
+  sort?: ListSort;
 }
 
 /** A favorite as shown: a folder or a saved search; `key` names it in the saved order. */
@@ -170,6 +174,7 @@ function searchOnScreen(): SearchSpec | null {
     ...(scope !== 'accounts' && account ? { account } : {}),
     ...(scope === 'folder' && folder ? { path: [...folder.path] } : {}),
     fields: searchFieldsNow(),
+    sort: searchSortNow(),
   };
 }
 
@@ -179,7 +184,8 @@ const sameSearch = (a: SearchSpec, b: SearchSpec) =>
   a.scope === b.scope &&
   (a.account ?? '') === (b.account ?? '') &&
   (a.path ?? []).join('\u0001') === (b.path ?? []).join('\u0001') &&
-  sameFields(a.fields, b.fields);
+  sameFields(a.fields, b.fields) &&
+  (a.sort == null || b.sort == null || a.sort === b.sort);
 
 export const savedSearches = searches;
 
@@ -270,7 +276,7 @@ export function removeSavedSearch(id: string): void {
 
 /** What opening it runs; null when its account or folder isn't here (any more). */
 export function viewOf(s: SavedSearch): SearchView | null {
-  const v: SearchView = { key: searchKey(s), query: s.query, scope: s.scope, fields: s.fields };
+  const v: SearchView = { key: searchKey(s), query: s.query, scope: s.scope, fields: s.fields, ...(s.sort ? { sort: s.sort } : {}) };
   if (s.scope === 'accounts') return v;
   const account = accounts()?.find((a) => a.email.toLowerCase() === s.account);
   if (!account) return null;

@@ -2554,6 +2554,69 @@ describe('saved searches in Favorites', () => {
       await close();
     }
   });
+
+  test("search results keep their own Sort by and Show: a folder's don't narrow or reorder them, theirs don't change the folder's, a saved search keeps its order", async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      /** View options from the folder's header or the results': what's checked. */
+      const checked = async (layer) => {
+        await page.locator(`${layer} .view-menu-btn`).click();
+        const menu = page.locator('.view-menu[role="menu"]');
+        await menu.waitFor();
+        const on = await menu.locator('[aria-checked="true"] .vm-label').allTextContents();
+        await page.keyboard.press('Escape');
+        await menu.waitFor({ state: 'detached' });
+        // (Sort by and Show only.)
+        const sortShow = ['Received', 'From', 'To', 'Size', 'Read and unread', 'Unread only', 'Read only', 'Starred only', 'With attachments only'];
+        return on.map((x) => x.trim()).filter((x) => sortShow.includes(x));
+      };
+      const pick = async (layer, role, name) => {
+        await page.locator(`${layer} .view-menu-btn`).click();
+        const menu = page.locator('.view-menu[role="menu"]');
+        await menu.getByRole(role, { name, exact: true }).click();
+        if (await menu.count()) await page.keyboard.press('Escape');
+        await menu.waitFor({ state: 'detached' });
+      };
+      const searchFor = async (q) => {
+        await page.fill('.search-field input', '');
+        await page.fill('.search-field input', q);
+        return resultCount(page);
+      };
+      const clear = async () => {
+        await page.fill('.search-field input', '');
+        await page.locator('.search-layer').waitFor({ state: 'hidden' }).catch(() => {});
+      };
+      const all = await searchFor('Northwind');
+      await clear();
+      // The folder: by sender, unread only.
+      await pick('.folder-layer', 'menuitemradio', 'From');
+      await pick('.folder-layer', 'menuitemradio', 'Unread only');
+      // A search: all its results, newest first, as its own View options say.
+      assert.equal(await searchFor('Northwind'), all, "the folder's Show doesn't narrow it");
+      assert.deepEqual(await checked('.search-layer'), ['Received', 'Read and unread']);
+      // Its own choices: by sender, with attachments.
+      await pick('.search-layer', 'menuitemradio', 'From');
+      await pick('.search-layer', 'menuitemcheckbox', 'With attachments only');
+      assert.deepEqual(await checked('.search-layer'), ['From', 'Read and unread', 'With attachments only']);
+      // The folder's are as they were.
+      await clear();
+      assert.deepEqual(await checked('.folder-layer'), ['From', 'Unread only']);
+      await pick('.folder-layer', 'menuitemradio', 'Received');
+      await pick('.folder-layer', 'menuitemradio', 'Read and unread');
+      // The search's order is remembered; saved with it, a saved search opens in it.
+      await searchFor('Northwind');
+      assert.equal((await checked('.search-layer'))[0], 'From');
+      await star(page, 'Northwind by sender');
+      await pick('.search-layer', 'menuitemradio', 'Received');
+      await clear();
+      await page.locator('.sidebar .favorites .saved-search', { hasText: 'Northwind by sender' }).click();
+      await resultCount(page);
+      assert.equal((await checked('.search-layer'))[0], 'From', 'the saved search opens by sender');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe('settings layout', () => {

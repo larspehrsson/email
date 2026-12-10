@@ -49,6 +49,7 @@ import {
   revealMessage,
   listFilter,
   setListFilter,
+  setSearchFilter,
   searchTrash,
   searchTrashOnce,
   setSearchTrashOnce,
@@ -1347,7 +1348,7 @@ export function MessageList(props: {
       <Show when={search && filterOn(applied()?.filter ?? NO_FILTER)}>
         <div class="filter-bar" role="status">
           <span class="filter-what">{t('messageList.showing', { filter: filterLabel(applied()!.filter) })}</span>
-          <button class="filter-clear" title={t('messageList.showAllResults')} aria-label={t('messageList.showAllResults')} onClick={() => setListFilter(NO_FILTER)}>
+          <button class="filter-clear" title={t('messageList.showAllResults')} aria-label={t('messageList.showAllResults')} onClick={() => setSearchFilter(NO_FILTER)}>
             {t('messageList.showAll')}
           </button>
         </div>
