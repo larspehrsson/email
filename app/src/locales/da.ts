@@ -786,6 +786,7 @@ export const da = {
     threaded: 'Gruppér efter samtale',
     sender: 'Beskeder fra denne afsender (sidepanel)',
     contacts: 'Adressebog',
+    chats: 'Chats',
     source: 'Beskedens kilde',
     scope: 'Samtaler: denne mappe / al mail',
     checkMail: 'Tjek for ny mail',

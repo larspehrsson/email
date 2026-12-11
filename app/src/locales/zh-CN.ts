@@ -783,6 +783,7 @@ export const zhCN = {
     threaded: '按会话分组',
     sender: '来自此发件人的邮件（侧面板）',
     contacts: '通讯录',
+    chats: '聊天',
     source: '邮件源代码',
     scope: '会话：此文件夹 / 所有邮件',
     checkMail: '检查新邮件',

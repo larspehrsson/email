@@ -1642,6 +1642,7 @@ fn macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
             &MenuItem::with_id(app, "new-message", "New Message", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "address-book", "Address Book", true, Some("CmdOrCtrl+Shift+B"))?,
+            &MenuItem::with_id(app, "chats", "Chats", true, Some("CmdOrCtrl+Shift+C"))?,
             &PredefinedMenuItem::separator(app)?,
             // ⌘W: closes a compose window (asking about its draft), hides the main one.
             &PredefinedMenuItem::close_window(app, None)?,

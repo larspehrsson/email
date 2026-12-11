@@ -777,7 +777,8 @@ export type MenuActionId =
   | 'sort-size'
   | 'show-source'
   | 'sender-panel'
-  | 'address-book';
+  | 'address-book'
+  | 'chats';
 export interface MenuActionPayload {
   id: MenuActionId;
 }

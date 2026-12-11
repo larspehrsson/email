@@ -4539,6 +4539,46 @@ describe('chat view', () => {
     }
   });
 
+  /** How far the chat's scroller is from its bottom (px). */
+  const fromBottom = (page) =>
+    page.locator('.chats-pane .chat-scroll').evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight);
+
+  test('Cmd/Ctrl+Shift+C and the menu open the Chat tab and go back; it shows at the bottom and is kept', async () => {
+    // (`&mac`: the menu's events, as the macOS build sends them.)
+    const { page, errors, close } = await open({ threaded: true, query: '&mac' });
+    try {
+      // Every frame: a chat drawn with a bubble still without its words (filling in one by one).
+      await page.evaluate(() => {
+        const look = () => {
+          const shown = document.querySelector('.chats-pane .chat-scroll:not(.chat-waiting)');
+          if (shown && [...shown.querySelectorAll('.chat-bubble')].some((b) => !b.querySelector('.chat-text'))) window.__halfDrawn = true;
+          requestAnimationFrame(look);
+        };
+        look();
+      });
+      await openChat(page, '.conv-head');
+      assert.ok(!(await page.evaluate(() => window.__halfDrawn)), 'not drawn bubble by bubble');
+      // Shown once its bubbles have their words, already at the bottom.
+      await page.locator('.chats-pane .chat-scroll:not(.chat-waiting)').waitFor();
+      assert.ok((await fromBottom(page)) < 2, 'at the bottom when it shows');
+      // Kept: back to it, the same view (not loaded again bubble by bubble).
+      await page.locator('.chats-pane .chat-scroll').evaluate((e) => (e.dataset.mark = 'kept'));
+      await page.keyboard.press('ControlOrMeta+Shift+C');
+      await page.locator('.contacts-layer.layer-away').waitFor({ state: 'attached' });
+      await page.locator('.folder-layer .row').first().waitFor();
+      await page.keyboard.press('ControlOrMeta+Shift+C');
+      await page.locator('.chats-pane .chat-scroll[data-mark="kept"]').waitFor();
+      // The menu's item too.
+      await page.evaluate(() => window.__menu('chats'));
+      await page.locator('.contacts-layer.layer-away').waitFor({ state: 'attached' });
+      await page.evaluate(() => window.__menu('chats'));
+      await page.locator('.contacts-layer:not(.layer-away) .chats-pane').waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the user is the chat\'s account: mail from their other account is the other side', async () => {
     const { page, errors, close } = await open({ threaded: true });
     try {
@@ -4689,6 +4729,17 @@ describe('chat view', () => {
       const pic = page.locator('.chat-pic.file').first();
       assert.match(await pic.getAttribute('src'), /^data:image\//);
       assert.match(await pic.getAttribute('title'), /\.(jpe?g|png|gif|webp)$/i);
+      // Still at the bottom when a bubble grows after it's shown, as a picture from the web
+      // loading late does (the demo's are in at once).
+      await page.locator('.chats-pane .chat-scroll:not(.chat-waiting)').waitFor();
+      await page.waitForTimeout(300);
+      await page.locator('.chats-pane .chat-bubble').last().evaluate((b) => {
+        const late = document.createElement('div');
+        late.style.height = '400px';
+        b.append(late);
+      });
+      await page.waitForTimeout(300);
+      assert.ok((await fromBottom(page)) < 2, `at the bottom: ${await fromBottom(page)} px above it`);
       assert.deepEqual(errors, []);
     } finally {
       await close();

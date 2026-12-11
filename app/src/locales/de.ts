@@ -786,6 +786,7 @@ export const de = {
     threaded: 'Nach Unterhaltung gruppieren',
     sender: 'Nachrichten dieses Absenders (Seitenleiste)',
     contacts: 'Adressbuch',
+    chats: 'Chats',
     source: 'Quelltext der Nachricht',
     scope: 'Unterhaltungen: dieser Ordner / alle E-Mails',
     checkMail: 'Nach neuen E-Mails sehen',

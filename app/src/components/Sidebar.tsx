@@ -4,7 +4,7 @@ import { accountMenu, folderMenu, savedSearchMenu } from './ContextMenu';
 import { hint } from '../lib/shortcuts';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Account, type Folder, type FolderRole, type SyncStatus } from '../api';
-import { checkNow, checking, folderById, foldersByAccount, moveAccount, selectedFolderId, selectFolder, syncByAccount, accounts, mainView, openChat, setMainView, accountName, accountTitle, mutedAccount } from '../state';
+import { checkNow, checking, folderById, foldersByAccount, moveAccount, selectedFolderId, selectFolder, syncByAccount, accounts, mainView, toggleChats, setMainView, accountName, accountTitle, mutedAccount } from '../state';
 import { AccountDot } from './FolderSwitcher';
 import { cancelExport, exportLabel, exportNow } from '../lib/exports';
 import { fmtNum, loadPref, savePref } from '../lib/format';
@@ -933,7 +933,7 @@ export function Sidebar(props: { flyout?: boolean }) {
           <button
             class="icon-btn"
             classList={{ on: mainView() === 'chats' }}
-            onClick={() => (mainView() === 'chats' ? setMainView('mail') : openChat())}
+            onClick={toggleChats}
             title={t('sidebar.chats')}
             aria-label={t('sidebar.chats')}
             aria-pressed={mainView() === 'chats'}

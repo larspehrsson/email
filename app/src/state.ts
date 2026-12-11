@@ -164,6 +164,12 @@ export function openChat(at?: ChatAt): void {
   setMainView('chats');
 }
 
+/** The Chat tab, or back to the mail from it (the rail's and sidebar's button, ⌘⇧C). */
+export function toggleChats(): void {
+  if (mainView() === 'chats') setMainView('mail');
+  else openChat();
+}
+
 /** A chat's message in the mail view's reader (where it is: the Inbox, or Sent for the user's
  *  own), with a way back. */
 export function viewChatMessage(at: ChatAt, m: { id: number; folderId: number }): void {

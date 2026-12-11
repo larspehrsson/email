@@ -1764,11 +1764,18 @@ body.resizing iframe {
   min-height: 0;
   overflow-y: auto;
   padding: 12px 20px 16px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+/* Its bubbles in a box of their own, so their growing (text, then pictures) can be watched. */
+.chat-items {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  user-select: text;
-  -webkit-user-select: text;
+}
+/* Until its bubbles have their words: there, but not yet drawn (the box below is). */
+.chat-scroll.chat-waiting {
+  visibility: hidden;
 }
 .chat-day {
   align-self: center;
@@ -8329,7 +8336,10 @@ body.dragging-message iframe {
   align-self: stretch;
 }
 
-/* The Chat tab (#131): the chats, newest first, beside the one open. */
+/* The Chat tab (#131): the chats, newest first, beside the one open. Kept, hidden, once opened. */
+.contacts-layer.layer-away {
+  display: none;
+}
 .chats {
   display: grid;
   grid-template-columns: minmax(220px, 300px) 1fr;

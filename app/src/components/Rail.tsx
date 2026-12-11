@@ -5,7 +5,7 @@ import { hint } from '../lib/shortcuts';
 import type { Account, Folder } from '../api';
 import { flyout, setFlyout, toggleSidebar } from '../lib/layout';
 import { DRAG } from '../lib/platform';
-import { accountMark, accounts, folderById, foldersByAccount, mainView, openChat, selectedFolderId, selectFolder, setMainView, accountName, accountTitle, mutedAccount } from '../state';
+import { accountMark, accounts, folderById, foldersByAccount, mainView, toggleChats, selectedFolderId, selectFolder, setMainView, accountName, accountTitle, mutedAccount } from '../state';
 import { BellOffIcon, ChatIcon, FoldersIcon, PeopleIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
 import { favorites, openSavedSearch, openSavedSearchId, pinFavorites, savedSearchCount, savedSearchWhere, tagOf, type SavedSearch } from '../lib/favorites';
 import { tagInfo } from '../lib/tags';
@@ -177,7 +177,7 @@ export function Rail() {
           title={t('sidebar.chats')}
           aria-label={t('sidebar.chats')}
           aria-pressed={mainView() === 'chats'}
-          onClick={() => (mainView() === 'chats' ? setMainView('mail') : openChat())}
+          onClick={toggleChats}
         >
           <ChatIcon size={17} />
         </button>

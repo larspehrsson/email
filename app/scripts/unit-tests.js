@@ -614,3 +614,21 @@ test('chat: a sender\'s signature, learned from their messages, and the user\'s 
   // The user's own, from Settings.
   assert.equal(withoutTail('On my way.\n\nJohn Doe\nExample Inc.', signatureLines('-- \nJohn Doe\nExample Inc.')), 'On my way.');
 });
+
+test('chat: a long signature after a sign-off and the sender\'s name, and a logo\'s placeholder line, are cut (#131)', () => {
+  // As Outlook writes one: a sign-off, the name, a title, addresses, a logo (its placeholder
+  // different in every message) and a line of links.
+  const sig = (logo) =>
+    'Venlig hilsen\n\nJane Doe\nHead of IT\n\nE-mail: jane.doe@example.com<mailto:jane.doe@example.com>\nDirect: +45 1234 5678\nMobile: +45 8765 4321\n' +
+    `[cid:image001.png@${logo}]\nexample.com<https://www.example.com/> | LinkedIn<https://www.linkedin.example/company/example>`;
+  const a = `Hej John\n\nCould you look at the DNS?\n\n${sig('01DD87E8.6D14E030')}`;
+  assert.deepEqual(chatText(a, 'Jane Doe'), { text: 'Hej John\n\nCould you look at the DNS?', cut: true });
+  // Without the name it's learned instead, now that the logo's line doesn't differ.
+  const b = `Thanks, that works.\n\n${sig('01DD88A0.AFD88350')}`;
+  const tail = commonTail([chatText(a).text, chatText(b).text]);
+  assert.equal(withoutTail(chatText(b).text, tail), 'Thanks, that works.');
+  // Picture placeholders aren't words: Gmail's and Apple Mail's too.
+  assert.equal(chatText('Here it is.\n[image: diagram.png]\n<mime-attachment.png>').text, 'Here it is.');
+  // A sign-off with something else after it is kept, however short.
+  assert.equal(chatText('Regards\n\nP.S. The meeting moved to 3pm, room 2, please bring the slides and the budget.', 'Jane Doe').text, 'Regards\n\nP.S. The meeting moved to 3pm, room 2, please bring the slides and the budget.');
+});

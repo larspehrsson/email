@@ -878,6 +878,7 @@ export const en = {
     threaded: 'Group by conversation',
     sender: 'Messages from this sender (side panel)',
     contacts: 'Address book',
+    chats: 'Chats',
     source: 'Message source',
     scope: 'Conversations: this folder / all mail',
     checkMail: 'Check for new mail',

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { api, errorMessage, events, type MessageSummary, type SendRequest, type ThreadSummary } from '../api';
 import { accounts, chatOpen, chatPeek, folderById, foldersByAccount, openChat, setMainView, viewChatMessage } from '../state';
 import { createMessageBody } from '../lib/body';
@@ -44,7 +44,7 @@ function Bubble(props: {
     // Its plain text; or its HTML's, without the quote (and the whole, with it).
     const full = d.text ?? (d.html ? htmlText(d.html) : '');
     const all = (d.text ?? (d.html ? htmlText(d.html, true) : '')).trim();
-    const c = chatText(full);
+    const c = chatText(full, props.m.fromName);
     return { text: c.text, cut: c.cut || full.trim() !== all, all };
   });
   /** What's shown: without a signature at its end. */
@@ -186,10 +186,45 @@ export function ChatView(props: { messages: MessageSummary[]; threadId: number; 
     }
   };
 
-  // At the bottom when opened and when a message comes, as a chat is read.
-  const toBottom = () => requestAnimationFrame(() => (scrollEl.scrollTop = scrollEl.scrollHeight));
+  // At the bottom when opened and when a message comes, as a chat is read; and kept there
+  // while bubbles grow (their text, then pictures, load after them), unless the user has
+  // scrolled up to read.
+  let itemsEl!: HTMLDivElement;
   let atBottom = true;
-  createEffect(on(() => shown().length, toBottom));
+  const toBottom = () => {
+    scrollEl.scrollTop = scrollEl.scrollHeight;
+  };
+  createEffect(on(() => shown().length, () => requestAnimationFrame(toBottom)));
+  onMount(() => {
+    // (In the next frame: scrolling inside the observer's own call would loop it.)
+    let frame = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => atBottom && toBottom());
+    });
+    ro.observe(itemsEl);
+    ro.observe(scrollEl);
+    onCleanup(() => {
+      cancelAnimationFrame(frame);
+      ro.disconnect();
+    });
+  });
+  // Shown once its bubbles have their words (or after a moment), already at the bottom: not
+  // drawn bubble by bubble, the view jumping as each fills.
+  const [ready, setReady] = createSignal(false);
+  const loaded = new Set<number>();
+  const settle = () => {
+    if (ready()) return;
+    toBottom();
+    setReady(true);
+  };
+  const readyTimer = setTimeout(settle, 700);
+  onCleanup(() => clearTimeout(readyTimer));
+  const bubbleLoaded = (id: number) => {
+    loaded.add(id);
+    if (atBottom) toBottom();
+    if (shown().every((m) => loaded.has(m.id))) requestAnimationFrame(settle);
+  };
 
   async function send() {
     const body = text().trim();
@@ -259,10 +294,12 @@ export function ChatView(props: { messages: MessageSummary[]; threadId: number; 
     <div class="chat-view">
       <div
         class="chat-scroll"
+        classList={{ 'chat-waiting': !ready() }}
         ref={scrollEl}
         tabIndex={-1}
-        onScroll={() => (atBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 40)}
+        onScroll={() => ready() && (atBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 40)}
       >
+        <div class="chat-items" ref={itemsEl}>
         <For each={shown()}>
           {(m, i) => {
             const prev = () => shown()[i() - 1];
@@ -277,7 +314,7 @@ export function ChatView(props: { messages: MessageSummary[]; threadId: number; 
                   m={m}
                   mine={mine(m)}
                   first={first()}
-                  onLoaded={() => atBottom && toBottom()}
+                  onLoaded={() => bubbleLoaded(m.id)}
                   onText={(x) => setTexts((cur) => ({ ...cur, [m.id]: x }))}
                   tails={tailsOf(m)}
                   onView={() => viewChatMessage({ threadId: props.threadId, folderId: props.folderId }, m)}
@@ -286,6 +323,7 @@ export function ChatView(props: { messages: MessageSummary[]; threadId: number; 
             );
           }}
         </For>
+        </div>
       </div>
       <form
         class="chat-compose"

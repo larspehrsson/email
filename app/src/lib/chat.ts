@@ -36,9 +36,14 @@ function outlookBlock(lines: string[], i: number): boolean {
 
 const blank = (s: string) => s.trim() === '';
 
+/** A line that only stands for a picture (Outlook's "[cid:image001.png@01DD…]", Gmail's
+ *  "[image: logo]", Apple Mail's "<mime-attachment.png>"): not words, and different in each
+ *  message, so a signature with a logo wouldn't be learned. */
+const PICTURE_LINE = /^\s*(?:\[cid:[^\]]*\]|\[image:[^\]]*\]|<[^<>\s]+\.(?:png|jpe?g|gif|webp|bmp)>)\s*$/i;
+
 /** The new text in a message's plain text. */
-export function chatText(raw: string): ChatText {
-  let lines = raw.replace(/\r\n?/g, '\n').split('\n');
+export function chatText(raw: string, from?: string | null): ChatText {
+  let lines = raw.replace(/\r\n?/g, '\n').split('\n').filter((l) => !PICTURE_LINE.test(l));
   const total = lines.filter((l) => !blank(l)).length;
   // The quote: from its first line on.
   let end = lines.length;
@@ -60,13 +65,20 @@ export function chatText(raw: string): ChatText {
   // A "-- " signature.
   const sig = lines.findIndex((l) => l === '-- ' || l === '--');
   if (sig >= 0) lines = lines.slice(0, sig);
-  // A sign-off: "Kind regards" and up to three short lines (a name, a title) at the end.
+  // A sign-off: "Kind regards" and up to three short lines (a name, a title) at the end; or,
+  // when the sender's name follows it, their whole signature (a title, addresses, phone
+  // numbers, links: up to a dozen lines).
   const filled = lines.map((l, i) => [l, i] as const).filter(([l]) => !blank(l));
-  for (let k = Math.max(0, filled.length - 4); k < filled.length; k++) {
+  const name = norm(from ?? '');
+  const named = (x: string) => name.length >= 3 && norm(x).startsWith(name);
+  for (let k = Math.max(0, filled.length - 13); k < filled.length; k++) {
     const [l, i] = filled[k]!;
     const after = filled.slice(k + 1);
     // (Never the whole message: "Thanks!" alone is what was written.)
-    if (SIGN_OFF.test(l.trim()) && k > 0 && after.every(([x]) => x.trim().length <= 40)) {
+    if (!SIGN_OFF.test(l.trim()) || k === 0) continue;
+    const short = after.length <= 3 && after.every(([x]) => x.trim().length <= 40);
+    const signature = after.length > 0 && named(after[0]![0]) && after.every(([x]) => x.trim().length <= 200);
+    if (short || signature) {
       lines = lines.slice(0, i);
       break;
     }
