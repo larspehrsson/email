@@ -1,27 +1,27 @@
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from 'solid-js';
-import { api, errorMessage, events, type MessageSummary, type SendRequest } from '../api';
-import { accounts, folderById } from '../state';
+import { api, errorMessage, events, type MessageSummary, type SendRequest, type ThreadSummary } from '../api';
+import { accounts, chatOpen, chatPeek, folderById, foldersByAccount, openChat, setMainView, viewChatMessage } from '../state';
 import { createMessageBody } from '../lib/body';
 import { chatText, commonTail, htmlPictures, htmlText, signatureLines, withoutTail } from '../lib/chat';
 import { pastedPictures, scalePicture } from '../lib/pictures';
 import { loadSignatures } from '../lib/signatures';
 import { chatUndoSeconds, sendingToast, type ComposeState } from '../lib/compose';
-import { longDate } from '../lib/format';
+import { dayLine, longDate, smartDate, timeOfDay } from '../lib/format';
 import { showToast } from './Toast';
 import { LinkifiedText } from './Reader';
 import { Avatar } from './Avatar';
 import { ChatIcon } from './Icons';
 import { t } from '../locales';
 
-// A conversation as a chat (#131, a proof of concept): a bubble per message with only what its
-// sender wrote this time (`lib/chat.ts`), the user's on the right, from every folder but Trash
-// and Spam; a box at the bottom answers the newest message from the other side. What goes out
-// is an ordinary reply (the quote under it), so it reads as mail in any other program.
+// A conversation as a chat (#131): its Inbox messages with the `$chat` keyword (the core's
+// `tags::CHAT`), which the Inbox leaves out and the Chat tab lists. A bubble per message with
+// only what its sender wrote this time (`lib/chat.ts`), the user's on the right (their replies,
+// from Sent); a box at the bottom answers the newest message from the other side. What goes
+// out is an ordinary reply (the quote under it), so it reads as mail in any other program.
 
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** The time of day, or the day and time for another day. */
-const timeOf = (ts: number) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const dayOf = (ts: number) => new Date(ts * 1000).toDateString();
 
 function Bubble(props: {
@@ -33,6 +33,8 @@ function Bubble(props: {
   onText: (text: string) => void;
   /** Signatures to cut off its end: its sender's, learned; the user's own, from Settings. */
   tails: string[][];
+  /** "View message": the whole of it, in the mail view's reader. */
+  onView: () => void;
 }) {
   const body = createMessageBody(props.m.id);
   const [whole, setWhole] = createSignal(false);
@@ -64,7 +66,8 @@ function Bubble(props: {
   );
   const inline = createMemo(() => {
     const s = body.shown();
-    return s?.d.html ? htmlPictures(s.d.html, s.remote) : [];
+    // (Those in a signature too, with the whole message.)
+    return s?.d.html ? htmlPictures(s.d.html, s.remote, whole() ? undefined : shownText()?.text) : [];
   });
   // Marked read once its words are on screen.
   createEffect(
@@ -111,34 +114,48 @@ function Bubble(props: {
                   </For>
                 </div>
               </Show>
-              <Show when={shownText()?.cut}>
-                <button type="button" class="chat-more" onClick={() => setWhole((v) => !v)}>
-                  {whole() ? t('chatView.showLess') : t('chatView.showAll')}
+              <span class="chat-links">
+                <Show when={shownText()?.cut}>
+                  <button type="button" class="chat-more" onClick={() => setWhole((v) => !v)}>
+                    {whole() ? t('chatView.showLess') : t('chatView.showAll')}
+                  </button>
+                </Show>
+                <button type="button" class="chat-more chat-view-msg" onClick={() => props.onView()}>
+                  {t('chatView.viewMessage')}
                 </button>
-              </Show>
+              </span>
             </>
           )}
         </Show>
-        <span class="chat-time">{timeOf(props.m.date)}</span>
+        <span class="chat-time">{timeOfDay(props.m.date)}</span>
       </div>
     </div>
   );
 }
 
-export function ChatView(props: { messages: MessageSummary[]; folderId: number }) {
+/** The chat (#131) of the conversation `threadId` in the Inbox `folderId`. */
+export function ChatView(props: { messages: MessageSummary[]; threadId: number; folderId: number }) {
   let scrollEl!: HTMLDivElement;
   let input!: HTMLTextAreaElement;
-  const emails = createMemo(() => new Set((accounts() ?? []).map((a) => a.email.toLowerCase())));
+  /** The user, in this chat: the addresses of the account whose Inbox it's in (its own and those it
+   *  sends as). Not the user's other accounts: mail from one of those is the other side, as when
+   *  writing to themselves from another account. */
+  const accountId = () => folderById(props.folderId)?.accountId;
+  const [identities] = createResource(() => api.identities().catch(() => []));
+  const emails = createMemo(() => {
+    const id = accountId();
+    const own = (accounts() ?? []).filter((a) => a.id === id).map((a) => a.email);
+    const sendAs = (identities() ?? []).filter((i) => i.accountId === id).map((i) => i.email);
+    return new Set([...own, ...sendAs].map((e) => e.toLowerCase()));
+  });
   const mine = (m: MessageSummary) => {
     const role = folderById(m.folderId)?.role;
     return role === 'sent' || role === 'drafts' || emails().has(m.fromAddr.toLowerCase());
   };
-  /** The chat: no drafts, nothing in Trash or Spam, oldest first. */
+  /** The chat: its messages in the Inbox, and the user's replies (in Sent), oldest first. One
+   *  archived or deleted is ordinary mail again, out of it. */
   const shown = createMemo(() =>
-    props.messages.filter((m) => {
-      const role = folderById(m.folderId)?.role;
-      return role !== 'trash' && role !== 'junk' && role !== 'drafts' && m.draftId == null;
-    }),
+    props.messages.filter((m) => m.draftId == null && (m.folderId === props.folderId || folderById(m.folderId)?.role === 'sent')),
   );
   const other = createMemo(() => [...shown()].reverse().find((m) => !mine(m)) ?? null);
   const [text, setText] = createSignal('');
@@ -254,7 +271,7 @@ export function ChatView(props: { messages: MessageSummary[]; folderId: number }
             return (
               <>
                 <Show when={newDay()}>
-                  <div class="chat-day">{new Date(m.date * 1000).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</div>
+                  <div class="chat-day">{dayLine(m.date)}</div>
                 </Show>
                 <Bubble
                   m={m}
@@ -263,6 +280,7 @@ export function ChatView(props: { messages: MessageSummary[]; folderId: number }
                   onLoaded={() => atBottom && toBottom()}
                   onText={(x) => setTexts((cur) => ({ ...cur, [m.id]: x }))}
                   tails={tailsOf(m)}
+                  onView={() => viewChatMessage({ threadId: props.threadId, folderId: props.folderId }, m)}
                 />
               </>
             );
@@ -319,34 +337,40 @@ export function ChatView(props: { messages: MessageSummary[]; folderId: number }
   );
 }
 
-/** Conversations shown as a chat: their ids, on this computer. */
-const CHAT_KEY = 'ui.chatThreads';
-export const chatThreads = (): number[] => {
-  try {
-    return JSON.parse(localStorage.getItem(CHAT_KEY) ?? '[]') as number[];
-  } catch {
-    return [];
-  }
-};
-export function rememberChat(threadId: number, on: boolean) {
-  const rest = chatThreads().filter((id) => id !== threadId);
-  localStorage.setItem(CHAT_KEY, JSON.stringify(on ? [...rest, threadId] : rest));
+/** The Inbox of the account `folderId` belongs to: where its chats are. */
+function inboxOf(folderId: number) {
+  const accountId = folderById(folderId)?.accountId;
+  return accountId == null ? undefined : (foldersByAccount[accountId] ?? []).find((f) => f.role === 'inbox' && f.selectable);
 }
 
-/** The header's switch between the messages and the chat. */
-export function ChatToggle(props: { on: boolean; disabled?: boolean; onToggle: () => void }) {
+/** The header's Chat button (#131): the conversation as a chat, in the Chat tab (and out of the
+ *  Inbox); or, for a chat's message opened from there, back to it. */
+export function ChatButton(props: { messageId: number | null; folderId: number | null; threadId: number | null }) {
+  const peeked = () => {
+    const p = chatPeek();
+    return p != null && p.threadId === props.threadId;
+  };
+  const make = async () => {
+    const { messageId, folderId, threadId } = props;
+    if (messageId == null || folderId == null || threadId == null) return;
+    const inbox = inboxOf(folderId);
+    try {
+      await api.applyAction({ kind: 'chat', on: true }, [messageId], folderId);
+      if (inbox) openChat({ threadId, folderId: inbox.id });
+    } catch (e) {
+      showToast({ kind: 'error', text: errorMessage(e) });
+    }
+  };
   return (
     <button
       type="button"
       class="chat-toggle"
-      classList={{ on: props.on }}
-      aria-pressed={props.on}
-      disabled={props.disabled}
-      title={props.on ? t('chatView.showAsMessages') : t('chatView.showAsChat')}
-      onClick={() => props.onToggle()}
+      disabled={!peeked() && (props.messageId == null || props.threadId == null)}
+      title={peeked() ? t('chatView.backToChat') : t('chatView.showAsChat')}
+      onClick={() => (peeked() ? openChat() : void make())}
     >
       <ChatIcon size={14} />
-      <span>{t('chatView.toggle')}</span>
+      <span>{peeked() ? t('chatView.backToChat') : t('chatView.toggle')}</span>
     </button>
   );
 }
@@ -377,7 +401,110 @@ export function ThreadChat(props: { threadId: number; folderId: number }) {
   });
   return (
     <Show when={messages()}>
-      {(ms) => <ChatView messages={ms()} folderId={props.folderId} />}
+      {(ms) => <ChatView messages={ms()} threadId={props.threadId} folderId={props.folderId} />}
     </Show>
+  );
+}
+
+/** The Chat tab (#131): every account's chats, newest first, beside the one open. */
+export function ChatsView() {
+  const [chats, setChats] = createSignal<ThreadSummary[] | null>(null);
+  let token = 0;
+  const load = async () => {
+    const my = ++token;
+    const inboxes = (accounts() ?? []).map((a) => (foldersByAccount[a.id] ?? []).find((f) => f.role === 'inbox' && f.selectable)).filter((f) => f != null);
+    try {
+      const pages = await Promise.all(inboxes.map((f) => api.listThreads(f.id, 0, 500, 'folder', false, { chats: true })));
+      if (my === token) setChats(pages.flatMap((p) => p.threads).sort((a, b) => b.date - a.date));
+    } catch (e) {
+      if (my === token) showToast({ kind: 'error', text: errorMessage(e) });
+    }
+  };
+  createEffect(on(() => (accounts() ?? []).map((a) => (foldersByAccount[a.id] ?? []).length).join(), () => void load()));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const un = events.onMessagesChanged(() => {
+    clearTimeout(timer);
+    timer = setTimeout(() => void load(), 150);
+  });
+  onCleanup(() => {
+    token++;
+    clearTimeout(timer);
+    void un.then((f) => f());
+  });
+  /** The chat open: the one asked for while it's a chat, else the newest. */
+  const current = createMemo(() => {
+    const list = chats() ?? [];
+    const at = chatOpen();
+    return list.find((c) => at != null && c.id === at.threadId && c.folderId === at.folderId) ?? list[0] ?? null;
+  });
+  const currentKey = createMemo(() => {
+    const c = current();
+    return c ? `${c.id}:${c.folderId}` : null;
+  });
+  const end = async (c: ThreadSummary) => {
+    try {
+      const r = await api.applyAction({ kind: 'chat', on: false }, [c.latestMessageId], c.folderId);
+      showToast({
+        kind: 'ok',
+        text: t('chats.ended'),
+        action: r.opId != null && r.undoable ? { label: t('common.undo'), run: () => void api.undoAction(r.opId!) } : undefined,
+      });
+    } catch (e) {
+      showToast({ kind: 'error', text: errorMessage(e) });
+    }
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && !(e.target instanceof HTMLTextAreaElement)) setMainView('mail');
+  };
+  return (
+    <div class="chats" onKeyDown={onKey}>
+      <div class="chats-list" role="list" aria-label={t('chats.title')}>
+        <div class="chats-head">{t('chats.title')}</div>
+        <Show when={chats()}>
+          {(list) => (
+            <Show when={list().length > 0} fallback={<p class="chats-empty">{t('chats.empty')}</p>}>
+              <For each={list()}>
+                {(c) => (
+                  <button
+                    type="button"
+                    role="listitem"
+                    class="chats-row"
+                    classList={{ on: current()?.id === c.id && current()?.folderId === c.folderId, unread: c.unread }}
+                    onClick={() => openChat({ threadId: c.id, folderId: c.folderId })}
+                  >
+                    <Avatar name={c.participants[0] ?? null} addr={c.fromAddr ?? ''} vouched={c.fromVouched} size={34} />
+                    <span class="chats-row-text">
+                      <span class="chats-name">{c.participants.join(', ') || (c.fromAddr ?? '')}</span>
+                      <span class="chats-snippet">{c.snippet ?? c.subject}</span>
+                    </span>
+                    <span class="chats-date">{smartDate(c.date)}</span>
+                  </button>
+                )}
+              </For>
+            </Show>
+          )}
+        </Show>
+      </div>
+      <div class="chats-pane">
+        {/* Made again only for another chat: a reload of the list keeps what's being written. */}
+        <Show when={currentKey()} keyed fallback={<div class="chats-none">{chats() ? t('chats.none') : ''}</div>}>
+          {(key) => {
+            const [threadId, folderId] = key.split(':').map(Number) as [number, number];
+            return (
+              <>
+                <header class="chats-pane-head">
+                  <span class="chats-pane-title">{current()?.participants.join(', ') || (current()?.fromAddr ?? '')}</span>
+                  <span class="chats-pane-subject">{current()?.subject}</span>
+                  <button type="button" class="btn secondary chats-end" title={t('chats.endTitle')} onClick={() => current() && void end(current()!)}>
+                    {t('chats.end')}
+                  </button>
+                </header>
+                <ThreadChat threadId={threadId} folderId={folderId} />
+              </>
+            );
+          }}
+        </Show>
+      </div>
+    </div>
   );
 }

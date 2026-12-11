@@ -155,18 +155,37 @@ export function signatureLines(text: string): string[] {
   return text.split('\n').map(norm).filter((l) => l !== '' && l !== '--');
 }
 
+/** The containers mail programs mark a signature with: Gmail's, Outlook's, Thunderbird's. */
+const SIGNATURE = '.gmail_signature, [data-smartmail="gmail_signature"], #Signature, .moz-signature, [id^="ms-outlook-mobile-signature"]';
+
 /** The pictures in an HTML body, outside its quote: inline ones (`data:`, as the core puts a
  *  message's own pictures in) and, where `remote`, ones from the web; not tracking pixels or
- *  tiny icons. Needs a DOMParser. */
-export function htmlPictures(html: string, remote: boolean): string[] {
+ *  tiny icons, nor those in its signature: in a container marked as one, or, given `kept` (the
+ *  text the bubble shows), after text that was cut from it (a sign-off, a signature with a
+ *  logo). One between what's kept and what was cut stays. Needs a DOMParser. */
+export function htmlPictures(html: string, remote: boolean, kept?: string): string[] {
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  doc.querySelectorAll('blockquote, .gmail_quote, .moz-cite-prefix, #divRplyFwdMsg, #appendonsend').forEach((e) => e.remove());
+  doc.querySelectorAll('style, script, head').forEach((e) => e.remove());
+  doc.querySelectorAll(`blockquote, .gmail_quote, .gmail_attr, .moz-cite-prefix, #divRplyFwdMsg, #appendonsend, ${SIGNATURE}`).forEach((e) => e.remove());
+  // How much text a picture may come after: what's kept, give or take a little (the bubble's
+  // text is read from the same body, but spaces and a bullet or two can differ).
+  const compact = (s: string) => s.replace(/\s+/g, '').length;
+  const room = kept == null ? Infinity : compact(kept) + 3;
   const out: string[] = [];
-  for (const img of doc.querySelectorAll('img')) {
+  let before = 0;
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeType === 3) {
+      before += compact(n.textContent ?? '');
+      continue;
+    }
+    if ((n as Element).tagName !== 'IMG') continue;
+    const img = n as HTMLImageElement;
     const src = img.getAttribute('src') ?? '';
     const w = Number(img.getAttribute('width') ?? '0');
     const h = Number(img.getAttribute('height') ?? '0');
     if ((w > 0 && w < 24) || (h > 0 && h < 24)) continue;
+    if (before > room) continue;
     if (src.startsWith('data:image/') || (remote && /^https?:\/\//i.test(src))) out.push(src);
   }
   return [...new Set(out)];

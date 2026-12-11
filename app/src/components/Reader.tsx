@@ -4,7 +4,7 @@ import { WhoStrip } from './WhoStrip';
 import { AutoHeightFrame } from './AutoHeightFrame';
 import { addressMenu } from './AddressMenu';
 import { createEffect, createMemo, createResource, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js';
-import { ChatToggle, chatThreads, rememberChat, ThreadChat } from './ChatView';
+import { ChatButton } from './ChatView';
 import { api, errorMessage, type Addr, type Attachment, type MessageDetail } from '../api';
 import { AttachmentChips } from './Attachments';
 export { AttachmentChips };
@@ -320,7 +320,7 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
     const s = selectedSummary();
     return s && s.id === readerMessageId() && isDraftMessage(s) ? s : null;
   };
-  // The message's conversation as a chat (#131): its conversation's id, and whether it's on.
+  // The message's conversation, for the Chat button (#131).
   const chatFolder = () => selectedSummary()?.folderId ?? selectedFolderId();
   const [chatThread] = createResource(
     () => {
@@ -330,8 +330,6 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
     },
     ([id, f]) => api.locateMessage(f, id, true).then((r) => r?.id ?? null).catch(() => null),
   );
-  const [chatOn, setChatOn] = createSignal(false);
-  createEffect(on(chatThread, (tid) => setChatOn(tid != null && chatThreads().includes(tid))));
   const [allowRemote, setAllowRemote] = createSignal(false);
   /** The body currently on screen, with the allowRemote it was fetched with. */
   const [shown, setShown] = createSignal<{ d: MessageDetail; remote: boolean } | null>(null);
@@ -548,29 +546,17 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
                     />
                   )}
                 </Show>
-                <ChatToggle
-                  on={chatOn()}
-                  disabled={chatThread() == null}
-                  onToggle={() => {
-                    const tid = chatThread();
-                    if (tid == null) return;
-                    rememberChat(tid, !chatOn());
-                    setChatOn(!chatOn());
-                  }}
-                />
+                <ChatButton messageId={readerMessageId()} folderId={chatFolder()} threadId={chatThread() ?? null} />
                 <HeaderActions target={actionTarget()} />
               </div>
             </header>
-            <Show when={chatOn() && chatThread() != null && chatFolder() != null}>
-              <ThreadChat threadId={chatThread()!} folderId={chatFolder()!} />
-            </Show>
             {/* Under the band, one page that scrolls: sender, recipients, attachments and the
                 message together, each as tall as it is (an expanded list just makes it longer). */}
             {/* Just under the band and outside the scroller, so it spans the pane, scrollbar too. */}
-            <div class="who-dock" classList={{ 'chat-hidden': chatOn() }}>
+            <div class="who-dock">
               <WhoStrip from={h().from} vouched={h().vouched} to={h().to} cc={h().cc} bcc={h().bcc} known={h().full} head={() => fromEl} scroller={() => scrollEl} />
             </div>
-            <div class="reader-scroll" classList={{ 'chat-hidden': chatOn() }} tabIndex={-1} ref={scrollEl}>
+            <div class="reader-scroll" tabIndex={-1} ref={scrollEl}>
             <div class="reader-page">
             <div class="reader-head">
               <div class="reader-from" ref={fromEl}>

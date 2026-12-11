@@ -295,6 +295,7 @@ export const en = {
     contacts: 'Contacts',
     mail: 'Mail',
     addressBook: 'Address book',
+    chats: 'Chats',
     collapse: 'Collapse sidebar',
     keepOpen: 'Keep sidebar open',
     favorites: 'Favorites',
@@ -1099,8 +1100,8 @@ export const en = {
   chatView: {
     /** The conversation header's switch between the messages and the chat (#131). */
     toggle: 'Chat',
-    showAsChat: 'Show as a chat',
-    showAsMessages: 'Show as messages',
+    showAsChat: 'Show as a chat: in the Chat tab, out of the Inbox',
+    backToChat: 'Back to chat',
     /** In the box at the bottom: {name} is who it answers. */
     placeholder: 'Message {name}',
     send: 'Send',
@@ -1108,6 +1109,17 @@ export const en = {
     showAll: 'Show the whole message',
     showLess: 'Show less',
     removePicture: 'Remove the picture',
+    /** Under a bubble: the whole message, in the reader. */
+    viewMessage: 'View message',
+  },
+  chats: {
+    /** The Chat tab (#131): every account's chats. */
+    title: 'Chats',
+    empty: 'No chats yet. Open a conversation in your Inbox and choose Chat: it moves here, out of the Inbox.',
+    none: 'Choose a chat.',
+    end: 'End chat',
+    endTitle: 'Its messages go back to the Inbox as ordinary mail',
+    ended: 'Back in the Inbox',
   },
   /** The strip with the sender at the top of a message, once its header has scrolled away. */
   whoStrip: {

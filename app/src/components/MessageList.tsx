@@ -61,6 +61,8 @@ import {
   setPicked,
   multiPicked,
   type QuickFilter,
+  chatPeek,
+  openChat,
 } from '../state';
 import { platform } from '../lib/platform';
 import { ChevronIcon, ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, ShieldAlertIcon, StarFilledIcon, TrashIcon } from './Icons';
@@ -449,7 +451,19 @@ export function MessageList(props: {
    *  opened from the list already matched it, so every page and the groups agree on the rows
    *  whenever they were fetched. One opened from elsewhere (not in the rows) reloads them. */
   const kept = new Set<number>();
-  const filterArg = () => (filtered ? { ...quick, keep: [...kept] } : undefined);
+  /** The Inbox leaves out its chats (#131): they're in the Chat tab. But for one of their
+   *  messages opened from there ("View message"), while it's read. */
+  const noChats = !search && props.folder.role === 'inbox';
+  const peeked = (): number[] => {
+    const p = noChats ? chatPeek() : null;
+    return p && p.folderId === folderId ? [threaded ? p.threadId : p.messageId] : [];
+  };
+  const filterArg = () =>
+    filtered
+      ? { ...quick, keep: [...kept, ...peeked()], ...(noChats ? { chats: false } : {}) }
+      : noChats
+        ? { chats: false, keep: peeked() }
+        : undefined;
   if (filtered) {
     const first = untrack(selectedId);
     if (first != null) kept.add(first);
@@ -463,6 +477,19 @@ export function MessageList(props: {
             model.invalidate();
             refreshGroups();
           }
+        },
+        { defer: true },
+      ),
+    );
+  }
+  // A chat's message opened from the Chat tab, or back to it: the rows again.
+  if (noChats) {
+    createEffect(
+      on(
+        () => peeked().join(),
+        () => {
+          model.invalidate();
+          refreshGroups();
         },
         { defer: true },
       ),
@@ -1131,6 +1158,14 @@ export function MessageList(props: {
       .then(async (idx) => {
         if (disposed) return;
         if (idx == null) {
+          // Asked for (a notification's message) but part of a chat (#131): the Chat tab, at it.
+          const chat =
+            asked && noChats ? await api.locateMessage(folderId, asked.id, true, 'received', { chats: true }).catch(() => null) : null;
+          if (disposed) return;
+          if (chat) {
+            openChat({ threadId: chat.id, folderId });
+            return;
+          }
           if (!force) rememberSelection(folderId, threaded, null);
           else if (asked && filtered && (await api.locateMessage(folderId, asked.id, threaded, sort, undefined).catch(() => null))) {
             // Asked for (a notification's message) but hidden by the quick filter: the filter goes,

@@ -3283,7 +3283,7 @@ pub(crate) fn queue_action(
     let account = store.accounts()?.into_iter().find(|a| a.id == account_id).ok_or_else(|| anyhow!("no such account"))?;
     // Exchange keeps no keywords; with Graph allowed, tags and snooze go there instead.
     if action.needs_keywords() && account.keywords == Some(false) && !account.graph {
-        bail!("This account's mail server doesn't keep tags or snooze times.");
+        bail!("This account's mail server doesn't keep tags, snooze times or chats (keywords on messages), so they'd be lost.");
     }
     let gmail = account.provider == Provider::Gmail;
     let snooze = matches!(action, actions::Action::Snooze { .. } | actions::Action::Unsnooze | actions::Action::Wake);

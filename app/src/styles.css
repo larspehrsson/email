@@ -345,6 +345,11 @@ body.resizing iframe {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-3);
+  /* It gives way to the buttons beside it (Mail, Address book, Chats, Collapse) in a narrow sidebar. */
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .icon-btn {
@@ -1730,9 +1735,6 @@ body.resizing iframe {
   font-variant-numeric: tabular-nums;
 }
 /* A conversation as a chat (#131): bubbles, the user's on the right; a box at the bottom. */
-.chat-hidden {
-  display: none;
-}
 .chat-toggle {
   display: inline-flex;
   align-items: center;
@@ -1750,11 +1752,6 @@ body.resizing iframe {
 }
 .chat-toggle:hover {
   background: var(--bg-hover);
-}
-.chat-toggle.on {
-  background: var(--accent-soft);
-  border-color: transparent;
-  color: var(--accent);
 }
 .chat-view {
   display: flex;
@@ -1820,6 +1817,11 @@ body.resizing iframe {
 }
 .chat-loading {
   color: var(--text-3);
+}
+.chat-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
 }
 .chat-more {
   display: block;
@@ -3800,6 +3802,7 @@ body.resizing .app {
 }
 .sidebar-top-btns {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 2px;
 }
@@ -8324,4 +8327,112 @@ body.dragging-message iframe {
 .st-stack .st-status {
   flex: none;
   align-self: stretch;
+}
+
+/* The Chat tab (#131): the chats, newest first, beside the one open. */
+.chats {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) 1fr;
+  height: 100%;
+  min-height: 0;
+}
+.chats-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  background: var(--bg-list, var(--bg-reader));
+}
+.chats-head {
+  padding: 14px 16px 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.chats-empty,
+.chats-none {
+  padding: 16px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.chats-none {
+  margin: auto;
+}
+.chats-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.chats-row:hover {
+  background: var(--bg-hover);
+}
+.chats-row.on {
+  background: var(--accent-soft);
+}
+.chats-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.chats-name,
+.chats-snippet {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chats-name {
+  font-size: 13px;
+}
+.chats-row.unread .chats-name {
+  font-weight: 600;
+}
+.chats-snippet {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.chats-date {
+  align-self: start;
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.chats-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.chats-pane-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+}
+.chats-pane-title {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.chats-pane-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.chats-end {
+  flex: none;
+  align-self: center;
 }

@@ -4477,39 +4477,120 @@ describe('sender check', () => {
 });
 
 describe('chat view', () => {
-  // A conversation as a chat (#131): the Chat switch in a conversation's header (and the
-  // single-message reader's), bubbles with only what's new, a box at the bottom that replies.
+  // A conversation as a chat (#131): the Chat button in a conversation's header (and the
+  // single-message reader's) moves it out of the Inbox into the Chat tab, as bubbles with only
+  // what's new and a box at the bottom that replies.
   const bubbles = (page) => page.locator('.chat-bubble');
   /** Opens "Following up on our call" (a conversation with the user's own reply in it) as a chat. */
   const openChat = async (page, where) => {
     await page.locator('.folder-layer .row', { hasText: 'Following up on our call' }).first().click();
     await page.locator(`${where} .chat-toggle:not([disabled])`).click();
-    await page.locator('.chat-bubble .chat-text').first().waitFor();
+    await page.locator('.chats-pane .chat-bubble .chat-text').first().waitFor();
   };
+  const tab = (page, name) => page.locator(`.sidebar-top-btns button[aria-label="${name}"]`);
 
-  test('a conversation shows as a chat: each message only what\'s new, the user\'s on the right; remembered', async () => {
+  test('Chat: out of the Inbox into the Chat tab, each message only what\'s new; View message and back; End chat', async () => {
     const { page, errors, close } = await open({ threaded: true });
     try {
+      const row = page.locator('.folder-layer .row', { hasText: 'Following up on our call' });
       await openChat(page, '.conv-head');
-      assert.equal(await page.locator('.conv-scroll.chat-hidden').count(), 1, 'the cards make way');
+      await page.locator('.chats-row.on').waitFor();
       assert.ok((await bubbles(page).count()) >= 2);
       assert.ok((await page.locator('.chat-row.mine .chat-bubble').count()) >= 1, 'the user\'s own, from Sent');
       assert.ok((await page.locator('.chat-row:not(.mine) .chat-bubble').count()) >= 1, 'the other side\'s');
       // No quote of the earlier messages; the whole message a click away.
       const texts = await page.locator('.chat-text').allTextContents();
       assert.ok(texts.every((x) => !/wrote:\s*$/m.test(x) && !/^>/m.test(x)), texts.join(' | '));
-      const more = page.locator('.chat-more').first();
+      const more = page.locator('.chat-more:not(.chat-view-msg)').first();
       await more.click();
       assert.equal((await more.textContent()).trim(), 'Show less');
-      // Remembered for that conversation.
+      // Out of the Inbox.
+      await tab(page, 'Mail').click();
+      await page.locator('.folder-layer .row').first().waitFor();
+      await page.waitForFunction(() => ![...document.querySelectorAll('.folder-layer .row')].some((r) => r.textContent.includes('Following up on our call')));
+      // A notification for one of its messages opens the chat. (The mock keeps the ids of the
+      // messages with the chat keyword.)
+      assert.ok(await page.evaluate(() => window.__clickNotification(JSON.parse(localStorage.getItem('mock.chats'))[0])));
+      await page.locator('.chats-pane .chat-bubble').first().waitFor();
+      await tab(page, 'Mail').click();
+      await page.locator('.folder-layer .row').first().waitFor();
+      // View message: in the reader (the Inbox shows it while it's read), and back to the chat.
+      await tab(page, 'Chats').click();
+      await page.locator('.chat-row:not(.mine) .chat-view-msg').first().click();
+      const back = page.locator('.conv-head .chat-toggle', { hasText: 'Back to chat' });
+      await back.waitFor();
+      await row.first().waitFor({ timeout: 5000 });
+      await back.click();
+      await page.locator('.chats-pane .chat-bubble').first().waitFor();
+      // Kept by the server (the keyword): still a chat after a reload.
       await page.reload();
-      await page.locator('.folder-layer .row', { hasText: 'Following up on our call' }).first().click();
-      await page.locator('.conv-head .chat-toggle.on').waitFor();
-      await page.locator('.chat-bubble').first().waitFor();
-      // Off again: the cards.
-      await page.locator('.conv-head .chat-toggle').click();
-      await page.locator('.chat-view').waitFor({ state: 'detached' });
-      assert.equal(await page.locator('.conv-scroll.chat-hidden').count(), 0);
+      await page.locator('.folder-layer .row').first().waitFor();
+      assert.equal(await row.count(), 0);
+      // End chat: back in the Inbox as ordinary mail.
+      await tab(page, 'Chats').click();
+      await page.locator('.chats-end').click();
+      await page.locator('.toast', { hasText: 'Back in the Inbox' }).waitFor();
+      await page.locator('.chats-empty').waitFor();
+      await tab(page, 'Mail').click();
+      await row.first().waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the user is the chat\'s account: mail from their other account is the other side', async () => {
+    const { page, errors, close } = await open({ threaded: true });
+    try {
+      await openChat(page, '.conv-head');
+      const id = await page.evaluate(() => JSON.parse(localStorage.getItem('mock.chats'))[0]);
+      const others = page.locator('.chats-pane .chat-row:not(.mine)');
+      const before = await others.count();
+      // From the user's other account (john@example.org): still the other side, and answered.
+      assert.ok(await page.evaluate((x) => window.__setSender(x, 'John Doe', 'john@example.org'), id));
+      await page.waitForTimeout(400);
+      assert.equal(await others.count(), before, 'the other account is the other side');
+      assert.match(await page.locator('.chat-input').getAttribute('placeholder'), /^Message \S/);
+      // From the chat's own account (john.doe@example.com): the user's.
+      assert.ok(await page.evaluate((x) => window.__setSender(x, 'John Doe', 'john.doe@example.com'), id));
+      await page.waitForFunction((n) => document.querySelectorAll('.chats-pane .chat-row:not(.mine)').length === n - 1, before);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('its times follow the system\'s clock: 24-hour, no am/pm', async () => {
+    const { page, errors, close } = await open({ threaded: true, init: () => (window.__MAIL_HOUR_CYCLE__ = 'h23') });
+    try {
+      await openChat(page, '.conv-head');
+      const times = await page.locator('.chats-pane .chat-time').allTextContents();
+      assert.ok(times.length > 0 && times.every((x) => /^\d\d?:\d\d$/.test(x.trim())), times.join(', '));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a signature\'s picture isn\'t in the bubble; one above it is', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const got = await page.evaluate(async () => {
+        const { htmlPictures } = await import('/src/lib/chat.ts');
+        const pic = (n) => `data:image/png;base64,${n}`;
+        // A picture, then the signature (its text cut from the bubble) with a logo.
+        const html = `<div>Here's the photo</div><div><img src="${pic('A')}" width="400"></div>
+          <div>Jane Doe<br>Example Corp<br><img src="${pic('LOGO')}" width="120"></div>`;
+        return {
+          cut: htmlPictures(html, false, "Here's the photo"),
+          whole: htmlPictures(html, false),
+          // Gmail's marked signature, whatever is kept.
+          gmail: htmlPictures(`<div>Hi</div><div class="gmail_signature"><img src="${pic('G')}"></div>`, false, 'Hi'),
+        };
+      });
+      assert.deepEqual(got.cut, ['data:image/png;base64,A']);
+      assert.deepEqual(got.whole, ['data:image/png;base64,A', 'data:image/png;base64,LOGO']);
+      assert.deepEqual(got.gmail, []);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -4584,20 +4665,26 @@ describe('chat view', () => {
   test('a message\'s attached pictures show in its bubble', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
-      // (The demo's attachments are random: the first message with a picture.)
+      // (The demo's attachments are random: the first message with a picture, in the Inbox, which a
+      // chat is made of.)
       await page.fill('.search-field input', 'has:attachment');
-      await page.keyboard.press('Enter');
-      // (The results, not the folder's list they replace.)
-      await page.getByText(/^[\d,]+ results?$/).waitFor();
-      await page.waitForTimeout(300);
+      await page.waitForSelector('.search-layer .row');
+      const menu = await searchOptions(page);
+      await menu.getByRole('menuitemradio', { name: 'Inbox' }).click();
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(400);
+      const results = page.locator('.search-layer .row');
       let found = false;
-      for (let i = 0; i < 20 && !found; i++) {
-        await page.locator('.row:visible').nth(i).click();
-        const toggle = page.locator('.reader .chat-toggle:not([disabled])');
-        await toggle.waitFor();
-        if (!(await page.locator('.reader .chat-toggle.on').count())) await toggle.click();
-        found = await page.locator('.chat-bubble .chat-pic.file').first().waitFor({ timeout: 2500 }).then(() => true, () => false);
+      for (let i = 0; i < (await results.count()) && !found; i++) {
+        await results.nth(i).click();
+        found = await page
+          .locator('.reader', { hasText: /\.(jpe?g|png|gif|webp)\b/i })
+          .waitFor({ timeout: 1000 })
+          .then(() => true, () => false);
       }
+      assert.ok(found, 'a picture in the Inbox');
+      await page.locator('.reader .chat-toggle:not([disabled])').click();
+      found = await page.locator('.chats-pane .chat-pic.file').first().waitFor().then(() => true, () => false);
       assert.ok(found, 'a picture in a bubble');
       const pic = page.locator('.chat-pic.file').first();
       assert.match(await pic.getAttribute('src'), /^data:image\//);

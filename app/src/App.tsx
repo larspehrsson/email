@@ -64,6 +64,7 @@ import { ConversationReader } from './components/Conversation';
 import { Resizer } from './components/Resizer';
 import { SenderPane } from './components/SenderPane';
 import { ContactsView } from './components/ContactsView';
+import { ChatsView } from './components/ChatView';
 import { CompactHost } from './components/Compact';
 import { GraphOfferHost, offerGraph } from './components/GraphOffer';
 import { AddAccountModal, Onboarding } from './components/AddAccount';
@@ -408,6 +409,11 @@ export function App() {
           <Show when={mainView() === 'contacts'}>
             <div class="contacts-layer">
               <ContactsView />
+            </div>
+          </Show>
+          <Show when={mainView() === 'chats'}>
+            <div class="contacts-layer">
+              <ChatsView />
             </div>
           </Show>
           <ViewMenuPopover />

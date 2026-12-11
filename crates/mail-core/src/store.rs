@@ -1550,11 +1550,18 @@ impl Store {
 
     pub fn folders(&self, account_id: i64) -> Result<Vec<Folder>> {
         let db = self.rdb();
-        let mut stmt = db.prepare(
-            "SELECT f.id, f.account_id, f.raw_name, f.path, f.role, f.selectable, f.total, f.unread,
+        // The Inbox's unread count leaves out its chats' (#131), which the Chat tab counts. (Taken
+        // off here, not in `local_counts`: sync compares those with the server's.)
+        let mut stmt = db.prepare(&format!(
+            "SELECT f.id, f.account_id, f.raw_name, f.path, f.role, f.selectable, f.total,
+                    max(0, f.unread - CASE WHEN f.role = 'inbox' THEN
+                        (SELECT count(*) FROM entries e JOIN messages m ON m.id = e.message_id
+                         WHERE e.folder_id = f.id AND (m.flags & 1) = 0 AND {})
+                    ELSE 0 END),
                     (SELECT count(*) FROM entries e WHERE e.folder_id = f.id)
              FROM folders f WHERE f.account_id=?1 ORDER BY f.raw_name",
-        )?;
+            crate::sort::IN_CHAT
+        ))?;
         let rows = stmt.query_map([account_id], |r| {
             let path: Vec<String> = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();
             let role = r.get::<_, Option<String>>(4)?.and_then(|s| FolderRole::parse(&s));
@@ -4809,6 +4816,30 @@ impl Store {
                                 WHERE f.role = 'junk')",
         )?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A conversation's messages in a folder, with whether each has `tags::CHAT` (#131).
+    pub fn thread_chat_marks(&self, folder_id: i64, thread_id: i64) -> Result<Vec<(i64, bool)>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare(
+            "SELECT e.message_id, m.keywords LIKE '% $chat %' FROM entries e JOIN messages m ON m.id = e.message_id
+             WHERE e.folder_id=?1 AND e.thread_id=?2",
+        )?;
+        let rows = stmt.query_map([folder_id, thread_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Messages in a folder (the Inbox) without `tags::CHAT` whose conversation is a chat there:
+    /// mail that came in, or came back, since it became one.
+    pub fn chat_strays(&self, folder_id: i64) -> Result<Vec<i64>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare(&format!(
+            "SELECT e.message_id FROM entries e JOIN messages m ON m.id = e.message_id
+             WHERE e.folder_id=?1 AND m.keywords NOT LIKE '% $chat %' AND {}",
+            crate::sort::IN_CHAT
+        ))?;
+        let rows = stmt.query_map([folder_id], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
