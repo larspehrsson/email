@@ -7850,15 +7850,15 @@ describe('answering inline', () => {
       const texts = () => blocks.evaluateAll((els) => els.map((e) => e.querySelector('iframe').contentDocument.body.innerText.replace(/\s+/g, ' ').trim()));
       const shape = async () => (await w.locator('.cmp-editor .ProseMirror > :not(.qb-fold)').evaluateAll((els) => els.map((e) => (e.classList.contains('qb') ? 'Q' : e.textContent.trim() ? 'T' : '_')))).filter((k) => k !== '_').join('');
       const all = await texts();
-      // The line at `y` down the block, then a click on one of its buttons. (Again if the line went
-      // before the click: it can, while the frames settle after an answer.)
+      // The line at `y` down the block, then a click on one of its buttons. (Again if the line
+      // didn't come or went before the click: either can, while the frames settle after an answer.)
       const atLine = async (block, y, button) => {
         for (let tries = 0; ; tries++) {
           await block.scrollIntoViewIfNeeded();
           const box = await block.locator('iframe').boundingBox();
           await w.mouse.move(box.x + 120, box.y + y);
-          await block.locator('.qb-cut:not([hidden])').waitFor();
           try {
+            await block.locator('.qb-cut:not([hidden])').waitFor({ timeout: 2000 });
             return await block.locator(button).click({ timeout: 2000 });
           } catch (e) {
             if (tries === 4) throw e;
