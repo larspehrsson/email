@@ -270,6 +270,32 @@ async fn changes_made_elsewhere_arrive() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn new_mail_is_announced_once_it_can_be_shown() {
+    let Some(s) = servers() else { return };
+    let user = new_user("announced");
+    let mut other = other_client(&s, &user).await;
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Before", 1), None).await;
+    // Bodies only when asked for: new mail's comes down at once by itself.
+    let a = app_with(&s, &user, false).await;
+    folders_listed(&a).await;
+    until("the first message", 30, || a.messages(FolderRole::Inbox).len() == 1).await;
+    let mut events = a.core.subscribe();
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Lunch?", 2), None).await;
+    let end = Instant::now() + Duration::from_secs(30);
+    let announced = loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match tokio::time::timeout(left, events.recv()).await {
+            Ok(Ok(CoreEvent::NewMail { messages, .. })) => break messages,
+            Ok(_) => continue,
+            Err(_) => panic!("no notification for the new mail"),
+        }
+    };
+    assert_eq!(announced.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), ["Lunch?"]);
+    // Announced with its text there to show.
+    assert!(a.core.store.body(announced[0].id).unwrap().is_some(), "the body stored before the notification");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn actions_reach_the_server_and_undo_stops_them() {
     let Some(s) = servers() else { return };
     let user = new_user("actions");

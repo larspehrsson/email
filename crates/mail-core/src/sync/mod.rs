@@ -176,6 +176,9 @@ struct Shared {
     auth_failed: std::sync::atomic::AtomicBool,
     /// Bodies currently being downloaded by some worker.
     inflight: Mutex<HashSet<i64>>,
+    /// New mail not announced yet, by message id (with its folder): announced once its body is
+    /// stored, so a notification always opens on a message that can be shown.
+    announce: Mutex<HashMap<i64, i64>>,
     /// Background download failures per message this session; after
     /// `MAX_BODY_FAILURES` a message is skipped so it can't block the queue.
     body_failures: Mutex<HashMap<i64, u32>>,
@@ -242,7 +245,9 @@ impl Shared {
         }
     }
 
-    /// New mail arrived: download it now, and announce the unread messages.
+    /// New mail arrived: download it now, and announce the unread messages once they can be
+    /// shown (their bodies stored, `announce_stored`). Nobody knows when mail reached the server:
+    /// announced when it can be read, it's on time.
     fn new_mail(&self, folder_id: i64, at: &[Address]) {
         let uids: Vec<u32> = at.iter().filter_map(|a| if let Address::Uid(u) = a { Some(*u) } else { None }).collect();
         let remote: Vec<&str> = at.iter().filter_map(|a| if let Address::Remote(id) = a { Some(id.as_str()) } else { None }).collect();
@@ -254,15 +259,40 @@ impl Shared {
             Ok(ids)
         })();
         let Ok(ids) = found else { return };
+        // Waiting first, then the check: a body stored in between is announced by one side only.
+        self.announce.lock().unwrap().extend(ids.iter().map(|&id| (id, folder_id)));
+        let stored: HashSet<i64> = ids.iter().copied().filter(|&id| self.store.body(id).ok().flatten().is_some()).collect();
+        self.announce_stored(&stored);
         for &id in &ids {
-            let _ = self.urgent.send(Job::Body(id));
-        }
-        match self.store.unread_new_messages(&ids) {
-            Ok(messages) if !messages.is_empty() => {
-                self.emit(CoreEvent::NewMail { account_id: self.account.id, folder_id, messages })
+            if !stored.contains(&id) {
+                let _ = self.urgent.send(Job::Body(id));
             }
-            Ok(_) => {}
-            Err(e) => tracing::warn!("reading new mail for notifications: {e:#}"),
+        }
+    }
+
+    /// Bodies stored: announce those of new mail waiting for them (still unread), a notification
+    /// a folder.
+    fn announce_stored(&self, stored: &HashSet<i64>) {
+        let mut by_folder: HashMap<i64, Vec<i64>> = HashMap::new();
+        {
+            let mut waiting = self.announce.lock().unwrap();
+            if waiting.is_empty() {
+                return;
+            }
+            for id in stored {
+                if let Some(folder_id) = waiting.remove(id) {
+                    by_folder.entry(folder_id).or_default().push(*id);
+                }
+            }
+        }
+        for (folder_id, ids) in by_folder {
+            match self.store.unread_new_messages(&ids) {
+                Ok(messages) if !messages.is_empty() => {
+                    self.emit(CoreEvent::NewMail { account_id: self.account.id, folder_id, messages })
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("reading new mail for notifications: {e:#}"),
+            }
         }
     }
 
@@ -454,6 +484,7 @@ impl AccountSync {
             gmail: Mutex::new(false),
             auth_failed: std::sync::atomic::AtomicBool::new(false),
             inflight: Mutex::new(HashSet::new()),
+            announce: Mutex::new(HashMap::new()),
             body_failures: Mutex::new(HashMap::new()),
             new_headers: Notify::new(),
             progress_dirty: std::sync::atomic::AtomicBool::new(true),
@@ -1370,6 +1401,7 @@ async fn download(
     }
     if !stored.is_empty() {
         shared.progress_dirty.store(true, std::sync::atomic::Ordering::SeqCst);
+        shared.announce_stored(&stored);
     }
     if !changed.is_empty() {
         shared.emit(CoreEvent::MessagesChanged { folder_ids: changed.into_iter().collect() });
