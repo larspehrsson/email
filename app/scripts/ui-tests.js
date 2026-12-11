@@ -849,6 +849,39 @@ describe('reader', () => {
     }
   });
 
+  test('a quote with the signature under it still folds, the signature shown under the pill (#20)', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&quotes' });
+    try {
+      // HTML (Gmail): the quote folded, the marked signature after it.
+      await page.locator('.folder-layer .row', { hasText: '(j) Gmail top-post' }).first().click();
+      const frame = page.frameLocator('.reader iframe').first();
+      await frame.locator('details.mail-quote').waitFor();
+      assert.equal(await frame.locator('details.mail-quote').getAttribute('open'), null, 'folded');
+      assert.equal(await frame.locator('details.mail-quote .gmail_quote, details.mail-quote blockquote').count() > 0, true);
+      await frame.locator('details.mail-quote ~ .gmail_signature, details.mail-quote ~ * .gmail_signature').first().waitFor();
+      // Plain text: folded with the whole attribution (broken in two), the "-- " signature under it.
+      await page.locator('.folder-layer .row', { hasText: '(k) plain top-post' }).first().click();
+      const plain = page.locator('.reader .plain');
+      await plain.locator('details.mail-quote').waitFor();
+      const shown = await plain.evaluate((el) => {
+        const d = el.querySelector('details.mail-quote');
+        const before = [];
+        const after = [];
+        let past = false;
+        for (const n of el.childNodes) {
+          if (n === d) past = true;
+          else (past ? after : before).push(n.textContent ?? '');
+        }
+        return { before: before.join(''), after: after.join('') };
+      });
+      assert.match(shown.before, /^\s*\+1\s+Jim\s*$/, 'only the reply above the pill');
+      assert.match(shown.after, /Jim Doe \| jim\.doe@example\.net/, 'the signature under it');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('pointing at a link shows where it goes, and text that pretends to be another site is called out', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&picture' });
     try {

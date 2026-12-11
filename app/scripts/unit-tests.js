@@ -12,6 +12,7 @@ import { monthGrid, parseTime, stepTime } from '../src/lib/clock.ts';
 import { declaredSize, rescueHttpImages } from '../src/lib/images.ts';
 import { autoLinks, fencedParts } from '../src/lib/textParts.ts';
 import { folderLayout } from '../src/lib/folderLayout.ts';
+import { analyzePlain } from '../src/lib/quotes.ts';
 import { EMOJI, searchEmoji } from '../src/lib/emoji.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
@@ -586,4 +587,27 @@ test("emoji: each once in its category, found by a word's start, the name's matc
   // In two categories, found once.
   assert.equal(searchEmoji('christmas').length, 1);
   assert.deepEqual(searchEmoji('zzzzqq'), []);
+});
+
+test('quotes: a "-- " signature under the quote still folds it, shown under the pill; writing there does not (#20)', () => {
+  const quote = '> Please vote on releasing Example Widgets 2.0.\n>\n> The vote is open for at least 72 hours.\n>\n> Jane';
+  let r = analyzePlain(`+1\n\nJim\n\nOn Tue, Dec 8, 2026 at 4:47 PM Jane Doe <jane.doe@example.com> wrote:\n${quote}\n\n\n-- \nJim Doe | jim.doe@example.net\n`);
+  assert.ok(r.collapsed, r.reason);
+  assert.deepEqual(r.tail.map((n) => n.text), ['-- \nJim Doe | jim.doe@example.net']);
+  // A mailing list's footer under the quote (a rule, a few lines): folds too, the footer shown.
+  r = analyzePlain(`+1\n\nOn Tue Jane Doe wrote:\n${quote}\n\n${'-'.repeat(69)}\nTo unsubscribe, e-mail: dev-unsubscribe@lists.example.org\nFor additional commands, e-mail: dev-help@lists.example.org\n`);
+  assert.ok(r.collapsed, r.reason);
+  // A rule, then a long answer: writing, never folded.
+  r = analyzePlain(`See below.\n\nOn Tue Jane Doe wrote:\n${quote}\n\n${'-'.repeat(30)}\n${'My answer, at length. '.repeat(8)}\n`);
+  assert.equal(r.collapsed, null);
+  // Written under the quote, then signed: an answer below it, never folded.
+  r = analyzePlain(`See below.\n\nOn Tue Jane Doe wrote:\n${quote}\n\nAgreed, ship it.\n\n-- \nJim\n`);
+  assert.equal(r.collapsed, null);
+  // An attribution broken in two inside the address: all of it goes behind the pill.
+  r = analyzePlain(`+1\n\nOn Tue, Dec 8, 2026 at 4:47 PM Jane Doe via dev <\ndev@lists.example.org> wrote:\n\n${quote}\n`);
+  assert.equal(r.collapsed[0].text, 'On Tue, Dec 8, 2026 at 4:47 PM Jane Doe via dev <\ndev@lists.example.org> wrote:');
+  assert.equal(r.head.map((n) => n.text).join('').trim(), '+1');
+  // A line ending a sentence above an attribution stays with the reply.
+  r = analyzePlain(`Thanks, that helps.\nOn Tue Jane Doe wrote:\n${quote}\n`);
+  assert.equal(r.collapsed[0].text, 'On Tue Jane Doe wrote:');
 });

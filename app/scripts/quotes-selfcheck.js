@@ -31,8 +31,14 @@ check('short quote (<3 lines) never collapses', r.collapsed === null, r.reason);
 r = analyzePlain(`Thanks!\n\n> one\n> two\n> three\n\n   \n`);
 check('trailing blank lines allowed', r.collapsed !== null, r.reason);
 
-r = analyzePlain(`Thanks!\n\n> one\n> two\n> three\n--\nsig after quote\n`);
-check('anything after quote (even a signature) blocks collapse', r.collapsed === null, r.reason);
+r = analyzePlain(`Thanks!\n\n> one\n> two\n> three\n\n-- \nJohn Doe | Example Corp\n`);
+check('a "-- " signature after the quote: collapses, the signature shown under it', r.collapsed !== null && r.tail?.[0]?.t === 'text' && /John Doe/.test(r.tail[0].text), r.reason);
+
+r = analyzePlain(`Thanks!\n\n> one\n> two\n> three\n\nMore below.\n-- \nJohn\n`);
+check('writing after the quote (then a signature) blocks collapse', r.collapsed === null, r.reason);
+
+r = analyzePlain(`+1\n\nOn Tue, Dec 8, 2026 at 4:47 PM Jane Doe <\njane.doe@example.com> wrote:\n> one\n> two\n> three\n`);
+check('an attribution broken in two goes whole into the collapsed part', r.collapsed?.[0]?.t === 'text' && /^On Tue.*\n.*wrote:$/.test(r.collapsed[0].text) && !/On Tue/.test(r.head.map((n) => n.text ?? '').join('')), r.reason);
 
 r = analyzePlain(`No quotes here.\nJust text.`);
 check('no quote: untouched', r.collapsed === null && r.head.length === 1);

@@ -1,7 +1,9 @@
 // Conservative detection of quoted reply history.
 //
 // The one hard rule: NEVER collapse when the author wrote inline (interleaved with the quote)
-// or below it. When in doubt, leave the message alone. Pure functions; the HTML part needs a
+// or below it. A signature below it isn't writing: many mail programs put the sender's "-- "
+// signature (or their marked signature block) under the quote of a reply written on top; it
+// stays shown, under the folded quote. When in doubt, leave the message alone. Pure functions; the HTML part needs a
 // DOMParser (browser), the plain-text part runs anywhere (see scripts/quotes-selfcheck.js).
 
 /** Minimum size of a quote worth collapsing. */
@@ -109,6 +111,28 @@ function isBlock(el: Element) {
   return BLOCKS.has(el.tagName);
 }
 
+/** Signature blocks as mail programs mark them (Gmail, Thunderbird, Apple Mail's id). */
+const SIGNATURE_SEL = '.gmail_signature, [data-smartmail="gmail_signature"], .moz-signature, #signature, #Signature';
+
+/** What comes after the quote is only a signature: marked as one by the mail program, or text
+ *  starting with the standard "-- " line (a picture in it, a logo, too). */
+function onlySignatureAfter(doc: Document, region: Element): boolean {
+  const r = doc.createRange();
+  r.setStartAfter(region);
+  r.setEnd(doc.body, doc.body.childNodes.length);
+  const frag = r.cloneContents();
+  frag.querySelectorAll('style, script, template, title, meta, link').forEach((e) => e.remove());
+  frag.querySelectorAll(SIGNATURE_SEL).forEach((e) => e.remove());
+  // The rest as lines (a <br> or a block ends one).
+  frag.querySelectorAll('br').forEach((b) => b.replaceWith('\n'));
+  frag.querySelectorAll('p, div, li, tr, pre').forEach((b) => b.append('\n'));
+  const lines = (frag.textContent ?? '').replace(ZW, '').split('\n');
+  const first = lines.findIndex((l) => !isBlank(l));
+  // Only marked signatures: fine, unless a picture is left outside them (one sent below the quote).
+  if (first < 0) return !frag.querySelector('img, video, iframe, object, embed, svg, canvas');
+  return SIG_LINE.test(lines[first]!);
+}
+
 export interface HtmlQuoteDecision {
   collapse: boolean;
   reason: string;
@@ -132,7 +156,7 @@ export function decideHtml(doc: Document): HtmlQuoteDecision & { region?: Elemen
   const region = regions[0]!;
   const attribution = findAttribution(region);
   const first = attribution[0] ?? region;
-  if (rangeHasContent(doc, (r) => { r.setStartAfter(region); r.setEnd(body, body.childNodes.length); })) {
+  if (rangeHasContent(doc, (r) => { r.setStartAfter(region); r.setEnd(body, body.childNodes.length); }) && !onlySignatureAfter(doc, region)) {
     return { collapse: false, reason: 'content after quote (bottom/inline reply)' };
   }
   if (!rangeHasContent(doc, (r) => { r.setStart(body, 0); r.setEndBefore(first); })) {
@@ -181,6 +205,8 @@ export interface PlainQuoteResult {
   head: QNode[];
   /** collapsed behind the pill (attribution + quote), or null */
   collapsed: QNode[] | null;
+  /** shown under the pill: the sender's signature, when it comes after the quote */
+  tail?: QNode[];
   reason: string;
 }
 
@@ -190,6 +216,20 @@ interface Line {
 }
 
 const QUOTE_PREFIX = /^(?:[ \t]*>)+[ \t]?/;
+/** The standard signature line, "-- " (often sent without its space). */
+const SIG_LINE = /^[ \t]*--[ \t]?$/;
+/** A mailing list's footer starts with a long rule ("-----…" or "_____…"); a few short lines
+ *  after it end the message. */
+const FOOTER_RULE = /^[ \t]*(?:-{20,}|_{20,})[ \t]*$/;
+const MAX_FOOTER_LINES = 6;
+/** Lines `after` (what follows a quote, from its first non-blank line) are only what the
+ *  sender's mail program or list adds: a signature, or a list's footer. */
+function onlyAdded(after: Line[]): boolean {
+  if (SIG_LINE.test(after[0]!.text)) return true;
+  if (!FOOTER_RULE.test(after[0]!.text)) return false;
+  const rest = after.slice(1).filter((l) => !isBlank(l.text));
+  return rest.length <= MAX_FOOTER_LINES && rest.every((l) => l.level === 0 && l.text.length <= 120);
+}
 
 export function parseLines(text: string): Line[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n').map((raw) => {
@@ -246,20 +286,33 @@ export function analyzePlain(text: string): PlainQuoteResult {
   if (blocks.length === 0) return all('no quote');
   if (blocks.length > 1) return all('several quotes (inline reply)');
   const [qs, qe] = blocks[0]!;
-  if (lines.slice(qe).some((l) => !isBlank(l.text))) return all('content after quote (bottom/inline reply)');
+  // After the quote: nothing, or a signature (from its "-- " line on) or a list's footer,
+  // shown under the pill.
+  const after = lines.slice(qe);
+  const sigAt = after.findIndex((l) => !isBlank(l.text));
+  const signature = sigAt >= 0 && onlyAdded(after.slice(sigAt)) ? trimTrailingBlank(after.slice(sigAt)) : null;
+  if (sigAt >= 0 && !signature) return all('content after quote (bottom/inline reply)');
   const quoted = lines.slice(qs, qe).filter((l) => !isBlank(l.text)).length;
-  // Attribution: the last non-blank line before the quote, if it ends with ":".
+  // Attribution: the last non-blank line before the quote, if it ends with ":"; with the line
+  // above it when a mail program broke it in two inside the address ("On …, Jane Doe <" /
+  // "jane@example.com> wrote:"), the two fitting an attribution's length.
   let a = qs - 1;
   while (a >= 0 && isBlank(lines[a]!.text)) a--;
   const hasAttr = a >= 0 && looksLikeAttribution(lines[a]!.text);
-  const headEnd = hasAttr ? a : qs;
+  let attrStart = a;
+  if (hasAttr && a > 0) {
+    const above = lines[a - 1]!.text;
+    const broken = /<\s*$/.test(above) || /^\s*[^\s<>@]+@[^\s<>]+>/.test(lines[a]!.text);
+    if (!isBlank(above) && broken && (above + lines[a]!.text).length < MAX_ATTRIBUTION_CHARS) attrStart = a - 1;
+  }
+  const headEnd = hasAttr ? attrStart : qs;
   if (!lines.slice(0, headEnd).some((l) => !isBlank(l.text))) return all('nothing written before quote');
   if (quoted < MIN_QUOTE_LINES) return all('quote too short');
   const headLines = trimTrailingBlank(lines.slice(0, headEnd));
   const collapsed: QNode[] = [];
-  if (hasAttr) collapsed.push({ t: 'text', text: lines[a]!.text });
+  if (hasAttr) collapsed.push({ t: 'text', text: lines.slice(attrStart, a + 1).map((l) => l.text).join('\n') });
   collapsed.push(...buildTree(lines.slice(qs, qe)));
-  return { head: buildTree(headLines), collapsed, reason: 'top-post with trailing history' };
+  return { head: buildTree(headLines), collapsed, tail: signature ? buildTree(signature) : [], reason: 'top-post with trailing history' };
 }
 
 function trimTrailingBlank(lines: Line[]): Line[] {

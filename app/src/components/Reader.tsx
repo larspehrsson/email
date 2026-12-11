@@ -246,6 +246,8 @@ export function PlainBody(props: { text: string; sender?: string; messageId?: nu
           </details>
         )}
       </Show>
+      {/* A signature under the quote: under the pill. */}
+      <QuoteNodes nodes={res().tail ?? []} />
     </div>
   );
 }

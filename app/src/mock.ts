@@ -612,6 +612,38 @@ Zoe
   },
   PICTURE_SAMPLE,
   FULL_WIDTH_SAMPLE,
+  {
+    // A reply on top, the quote, and the sender's signature block under the quote (#20).
+    label: '(j) Gmail top-post, signature under the quote',
+    from: { name: 'Jane Doe', addr: 'jane.doe@example.com' },
+    html: `<div dir="ltr">+1, tested the release candidate on Linux.</div><br>
+<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Tue, Dec 8, 2026 at 4:47 PM Jim Doe &lt;jim.doe@example.net&gt; wrote:<br></div>
+<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><div dir="ltr">Please vote on releasing Example Widgets 2.0.<div><br></div><div>The vote is open for at least 72 hours.</div><div><br></div><div>[ ] +1 Release it<br>[ ] -1 Don't, because…</div><div><br></div><div>Jim</div></div></blockquote></div>
+<br clear="all"><div><br></div><span class="gmail_signature_prefix">-- </span><br><div dir="ltr" class="gmail_signature">Jane Doe | Example Corp | www.example.com</div>`,
+  },
+  {
+    // The same in plain text, as a mailing list carries it: a "-- " signature under the quote,
+    // the attribution broken in two inside the address.
+    label: '(k) plain top-post, signature under the quote',
+    from: { name: 'Jim Doe', addr: 'jim.doe@example.net' },
+    text: `+1
+
+Jim
+
+On Tue, Dec 8, 2026 at 4:47 PM Jane Doe via dev <
+dev@lists.example.org> wrote:
+
+> Please vote on releasing Example Widgets 2.0.
+>
+> The vote is open for at least 72 hours.
+>
+> Jane
+
+
+-- 
+Jim Doe | jim.doe@example.net
+`,
+  },
 ];
 
 // ---------------------------------------------------------------- backend state
@@ -1598,7 +1630,9 @@ export function createMockBackend(): Backend {
       const inbox = [...folders.values()].find((f) => f.accountId === g.id && f.role === 'inbox');
       const list = inbox ? folderMsgs.get(inbox.id) ?? [] : [];
       const free = list.filter((m, i) => i >= 6 && !threads.has(threadOf(m)) && meta.get(m.id)?.kind === 'person');
-      const samples = demo ? (new URLSearchParams(location.search).has('picture') ? [PICTURE_SAMPLE, FULL_WIDTH_SAMPLE] : []) : QUOTE_SAMPLES;
+      // (In the demo, `?picture` and `?quotes` ask for them.)
+      const ask = new URLSearchParams(location.search);
+      const samples = demo ? (ask.has('quotes') ? QUOTE_SAMPLES : ask.has('picture') ? [PICTURE_SAMPLE, FULL_WIDTH_SAMPLE] : []) : QUOTE_SAMPLES;
       samples.forEach((qs, i) => {
         const m = free[i];
         if (!m) return;
