@@ -239,6 +239,8 @@ export const da = {
       undoOff: 'Fra: sendes med det samme',
       undoSeconds: '{n} sekunder',
       undoNote: 'Hvor længe en sendt besked venter, før den sendes, så Fortryd kan tage den tilbage.',
+      chatUndoSend: 'Fortryd i en chat',
+      chatUndoNote: 'Det samme for det, du skriver i en samtale vist som chat.',
       emailLinks: 'Maillinks',
       defaultApp: 'Standardprogram til mail',
       inSystemSettings: 'Vælg det i systemets indstillinger.',

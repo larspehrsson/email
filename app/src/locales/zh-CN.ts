@@ -236,6 +236,8 @@ export const zhCN = {
       undoOff: '关闭：立即发送',
       undoSeconds: '{n} 秒',
       undoNote: '已发送的邮件在发出前等待的时间，以便“撤销”将其收回。',
+      chatUndoSend: '聊天中的撤销',
+      chatUndoNote: '在以聊天方式显示的对话中所写内容的同样设置。',
       emailLinks: '邮件链接',
       defaultApp: '默认邮件应用',
       inSystemSettings: '请在系统设置中设置。',

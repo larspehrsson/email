@@ -244,6 +244,8 @@ export const en = {
       undoOff: 'Off: sent at once',
       undoSeconds: '{n} seconds',
       undoNote: 'How long a sent message waits before it goes out, so Undo can take it back.',
+      chatUndoSend: 'Undo, in a chat',
+      chatUndoNote: 'The same for what you write in a conversation shown as a chat.',
       emailLinks: 'Email links',
       defaultApp: 'Default mail app',
       inSystemSettings: 'Set it in your system’s settings.',

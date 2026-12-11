@@ -63,9 +63,10 @@ let keySeq = 0;
 /** How long a sent message waits so Undo can take it back (Settings › General › Sending): 0
  *  sends at once. */
 export const UNDO_SECONDS = [0, 5, 10, 20, 30] as const;
-export const [undoSeconds, setUndoSeconds] = localSetting<number>('send.undoSeconds', (raw) =>
-  UNDO_SECONDS.includes(raw as (typeof UNDO_SECONDS)[number]) ? (raw as number) : 10,
-);
+const undoChoice = (fallback: number) => (raw: unknown) => (UNDO_SECONDS.includes(raw as (typeof UNDO_SECONDS)[number]) ? (raw as number) : fallback);
+export const [undoSeconds, setUndoSeconds] = localSetting<number>('send.undoSeconds', undoChoice(10));
+/** The same for a chat's replies (#131): Off unless chosen, as a chat message goes at once. */
+export const [chatUndoSeconds, setChatUndoSeconds] = localSetting<number>('send.chatUndoSeconds', undoChoice(0));
 
 /** What the core needs to build (save or send) the message this state describes. */
 function request(c: ComposeState, draftId: number | null): SendRequest {

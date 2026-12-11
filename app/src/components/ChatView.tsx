@@ -5,7 +5,7 @@ import { createMessageBody } from '../lib/body';
 import { chatText, commonTail, htmlPictures, htmlText, signatureLines, withoutTail } from '../lib/chat';
 import { pastedPictures, scalePicture } from '../lib/pictures';
 import { loadSignatures } from '../lib/signatures';
-import { sendingToast, type ComposeState } from '../lib/compose';
+import { chatUndoSeconds, sendingToast, type ComposeState } from '../lib/compose';
 import { longDate } from '../lib/format';
 import { showToast } from './Toast';
 import { LinkifiedText } from './Reader';
@@ -223,6 +223,7 @@ export function ChatView(props: { messages: MessageSummary[]; folderId: number }
         draftId: null,
         listed: true,
         replaces: null,
+        delaySecs: chatUndoSeconds(),
       };
       const q = await api.sendMessage(request);
       setText('');

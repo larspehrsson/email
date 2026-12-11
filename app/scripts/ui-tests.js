@@ -4529,9 +4529,13 @@ describe('chat view', () => {
       await box.press('Shift+Enter');
       await box.type('Ten minutes');
       await box.press('Enter');
-      await page.getByText('Sending…').waitFor();
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > 0);
       assert.equal(await box.inputValue(), '', 'emptied');
-      const sent = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft));
+      const queued = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')));
+      // A chat's reply goes at once by default: no wait, no "Sending…" with Undo.
+      assert.ok(queued[queued.length - 1].sendAt <= Date.now() + 500, 'sent at once');
+      assert.equal(await page.locator('.toast', { hasText: 'Sending…' }).count(), 0);
+      const sent = queued.map((x) => x.draft);
       const last = sent[sent.length - 1];
       assert.match(last.html, /<p>On my way<br>Ten minutes<\/p>/);
       assert.equal(last.mode, 'reply');
@@ -4558,6 +4562,19 @@ describe('chat view', () => {
         return all[all.length - 1];
       });
       assert.match(html, /^<p><img src="data:image\/png;base64,[^"]+" width="40" height="30"><\/p>$/);
+      // Its own Undo, in Settings › General › Sending: 10 seconds, and "Sending…" with Undo.
+      await box.blur();
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      await page.locator('.st-chat-undo-send').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      assert.equal((await page.locator('.st-chat-undo-send').textContent()).trim(), 'Off: sent at once');
+      assert.equal((await page.locator('.st-undo-send').textContent()).trim(), '10 seconds', "mail's own stays");
+      await choose(page.locator('.st-chat-undo-send'), '10 seconds');
+      await page.keyboard.press('Escape');
+      await box.fill('One more thing');
+      await box.press('Enter');
+      await page.locator('.toast', { hasText: 'Sending…' }).getByRole('button', { name: 'Undo' }).waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await close();

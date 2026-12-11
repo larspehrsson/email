@@ -239,6 +239,8 @@ export const de = {
       undoOff: 'Aus: sofort gesendet',
       undoSeconds: '{n} Sekunden',
       undoNote: 'Wie lange eine gesendete Nachricht wartet, bevor sie hinausgeht, damit Rückgängig sie zurückholen kann.',
+      chatUndoSend: 'Rückgängig im Chat',
+      chatUndoNote: 'Dasselbe für das, was du in einer als Chat angezeigten Unterhaltung schreibst.',
       emailLinks: 'E-Mail-Links',
       defaultApp: 'Standard-E-Mail-Programm',
       inSystemSettings: 'Stellen Sie es in den Einstellungen Ihres Systems ein.',
