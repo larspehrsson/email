@@ -1101,7 +1101,7 @@ export const en = {
   chatView: {
     /** The conversation header's switch between the messages and the chat (#131). */
     toggle: 'Chat',
-    showAsChat: 'Show as a chat: in the Chat tab, out of the Inbox',
+    showAsChat: 'Show as a chat, in the Chat tab; it stays in the Inbox',
     backToChat: 'Back to chat',
     /** In the box at the bottom: {name} is who it answers. */
     placeholder: 'Message {name}',
@@ -1116,11 +1116,11 @@ export const en = {
   chats: {
     /** The Chat tab (#131): every account's chats. */
     title: 'Chats',
-    empty: 'No chats yet. Open a conversation in your Inbox and choose Chat: it moves here, out of the Inbox.',
+    empty: 'No chats yet. Open a conversation in your Inbox and choose Chat: it shows here too, and stays in the Inbox.',
     none: 'Choose a chat.',
     end: 'End chat',
-    endTitle: 'Its messages go back to the Inbox as ordinary mail',
-    ended: 'Back in the Inbox',
+    endTitle: 'Show it only as mail again; it stays in the Inbox',
+    ended: 'Chat ended',
   },
   /** The strip with the sender at the top of a message, once its header has scrolled away. */
   whoStrip: {

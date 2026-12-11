@@ -1253,10 +1253,8 @@ export function createMockBackend(): Backend {
     const list = folderMsgs.get(f.id) ?? [];
     f.total = list.length;
     f.syncedCount = list.length;
-    // The Inbox's count leaves out its chats' (#131).
-    const chats = f.role === 'inbox' ? chatThreadsIn(f.id) : new Set<number>();
     let u = 0;
-    for (const m of list) if (m.unread && !chats.has(threadOf(m))) u++;
+    for (const m of list) if (m.unread) u++;
     f.unread = u;
   }
   /** The conversations that are chats in a folder (the Inbox): one of their messages there has `$chat`. */
@@ -1908,7 +1906,7 @@ export function createMockBackend(): Backend {
   /** The folder's messages its list filter lets through (the core's ListFilter), newest first. */
   function filteredIn(folderId: number, f: ListFilter | undefined, threaded: boolean): MessageSummary[] {
     let list = folderMsgs.get(folderId) ?? [];
-    // The Inbox without its chats, or only them (#131); one opened from the Chat tab kept.
+    // Only the Inbox's chats (#131, the Chat tab), or the Inbox without them.
     if (f?.chats != null) {
       const chats = chatThreadsIn(folderId);
       const keep = f.keep ?? [];

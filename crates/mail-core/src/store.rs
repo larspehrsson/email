@@ -1550,18 +1550,11 @@ impl Store {
 
     pub fn folders(&self, account_id: i64) -> Result<Vec<Folder>> {
         let db = self.rdb();
-        // The Inbox's unread count leaves out its chats' (#131), which the Chat tab counts. (Taken
-        // off here, not in `local_counts`: sync compares those with the server's.)
-        let mut stmt = db.prepare(&format!(
-            "SELECT f.id, f.account_id, f.raw_name, f.path, f.role, f.selectable, f.total,
-                    max(0, f.unread - CASE WHEN f.role = 'inbox' THEN
-                        (SELECT count(*) FROM entries e JOIN messages m ON m.id = e.message_id
-                         WHERE e.folder_id = f.id AND (m.flags & 1) = 0 AND {})
-                    ELSE 0 END),
+        let mut stmt = db.prepare(
+            "SELECT f.id, f.account_id, f.raw_name, f.path, f.role, f.selectable, f.total, f.unread,
                     (SELECT count(*) FROM entries e WHERE e.folder_id = f.id)
              FROM folders f WHERE f.account_id=?1 ORDER BY f.raw_name",
-            crate::sort::IN_CHAT
-        ))?;
+        )?;
         let rows = stmt.query_map([account_id], |r| {
             let path: Vec<String> = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();
             let role = r.get::<_, Option<String>>(4)?.and_then(|s| FolderRole::parse(&s));

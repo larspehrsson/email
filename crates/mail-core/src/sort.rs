@@ -73,9 +73,9 @@ pub struct ListFilter {
     /// it, `MessagePage::hidden_trash`). Not a folder's: one shows all of its own.
     pub hide_trash: bool,
     /// The Inbox's chats (#131), every conversation one of whose messages here has `tags::CHAT`
-    /// (so a reply that has just come in goes with its chat at once): Some(false) leaves them
-    /// out (the Inbox), Some(true) shows only them (the Chat tab). Not for a search (it has no
-    /// folder's entries to look at).
+    /// (so a reply that has just come in goes with its chat at once): Some(true) shows only them
+    /// (the Chat tab), Some(false) leaves them out (the Inbox itself shows them too, so mail is
+    /// never only in the Chat tab). Not for a search (it has no folder's entries to look at).
     pub chats: Option<bool>,
 }
 

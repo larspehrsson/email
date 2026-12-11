@@ -1519,7 +1519,7 @@ mod tests {
         assert_eq!(listed(Some(false)), [c], "the Inbox without it");
         assert_eq!(listed(Some(true)), [a, b], "the Chat tab");
         assert_eq!(listed(None).len(), 3);
-        assert_eq!(unread(), 1, "its unread mail isn't the Inbox's");
+        assert_eq!(unread(), 3, "a chat's mail is in the Inbox too, and counted there");
         assert!(!crate::tags::is_tag("$chat"), "not shown as a tag");
 
         // Archived: out of the chat first (the keyword goes before the move), then moved.

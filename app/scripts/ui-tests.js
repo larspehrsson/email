@@ -4478,8 +4478,8 @@ describe('sender check', () => {
 
 describe('chat view', () => {
   // A conversation as a chat (#131): the Chat button in a conversation's header (and the
-  // single-message reader's) moves it out of the Inbox into the Chat tab, as bubbles with only
-  // what's new and a box at the bottom that replies.
+  // single-message reader's) shows it in the Chat tab too, as bubbles with only what's new and a
+  // box at the bottom that replies. It stays in the Inbox.
   const bubbles = (page) => page.locator('.chat-bubble');
   /** Opens "Following up on our call" (a conversation with the user's own reply in it) as a chat. */
   const openChat = async (page, where) => {
@@ -4489,7 +4489,7 @@ describe('chat view', () => {
   };
   const tab = (page, name) => page.locator(`.sidebar-top-btns button[aria-label="${name}"]`);
 
-  test('Chat: out of the Inbox into the Chat tab, each message only what\'s new; View message and back; End chat', async () => {
+  test('Chat: in the Chat tab and still in the Inbox, each message only what\'s new; View message and back; End chat', async () => {
     const { page, errors, close } = await open({ threaded: true });
     try {
       const row = page.locator('.folder-layer .row', { hasText: 'Following up on our call' });
@@ -4504,17 +4504,14 @@ describe('chat view', () => {
       const more = page.locator('.chat-more:not(.chat-view-msg)').first();
       await more.click();
       assert.equal((await more.textContent()).trim(), 'Show less');
-      // Out of the Inbox.
+      // Still in the Inbox, its unread mail counted there.
       await tab(page, 'Mail').click();
-      await page.locator('.folder-layer .row').first().waitFor();
-      await page.waitForFunction(() => ![...document.querySelectorAll('.folder-layer .row')].some((r) => r.textContent.includes('Following up on our call')));
-      // A notification for one of its messages opens the chat. (The mock keeps the ids of the
-      // messages with the chat keyword.)
+      await row.first().waitFor();
+      // A notification for one of its messages opens it in the Inbox, as any other. (The mock
+      // keeps the ids of the messages with the chat keyword.)
       assert.ok(await page.evaluate(() => window.__clickNotification(JSON.parse(localStorage.getItem('mock.chats'))[0])));
-      await page.locator('.chats-pane .chat-bubble').first().waitFor();
-      await tab(page, 'Mail').click();
-      await page.locator('.folder-layer .row').first().waitFor();
-      // View message: in the reader (the Inbox shows it while it's read), and back to the chat.
+      await page.locator('.folder-layer .row.selected', { hasText: 'Following up on our call' }).waitFor();
+      // View message: in the reader, and back to the chat.
       await tab(page, 'Chats').click();
       await page.locator('.chat-row:not(.mine) .chat-view-msg').first().click();
       const back = page.locator('.conv-head .chat-toggle', { hasText: 'Back to chat' });
@@ -4524,12 +4521,12 @@ describe('chat view', () => {
       await page.locator('.chats-pane .chat-bubble').first().waitFor();
       // Kept by the server (the keyword): still a chat after a reload.
       await page.reload();
-      await page.locator('.folder-layer .row').first().waitFor();
-      assert.equal(await row.count(), 0);
-      // End chat: back in the Inbox as ordinary mail.
+      await row.first().waitFor();
       await tab(page, 'Chats').click();
+      await page.locator('.chats-row').first().waitFor();
+      // End chat: ordinary mail again, still in the Inbox.
       await page.locator('.chats-end').click();
-      await page.locator('.toast', { hasText: 'Back in the Inbox' }).waitFor();
+      await page.locator('.toast', { hasText: 'Chat ended' }).waitFor();
       await page.locator('.chats-empty').waitFor();
       await tab(page, 'Mail').click();
       await row.first().waitFor();

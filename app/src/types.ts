@@ -262,7 +262,8 @@ export interface ListFilter {
   keep?: number[];
   /** A search of every folder: without what's only in Trash or Spam (see MessagePage.hiddenTrash) */
   hideTrash?: boolean;
-  /** The Inbox's chats (#131): false leaves them out (the Inbox), true shows only them (the Chat tab) */
+  /** The Inbox's chats (#131): true shows only them (the Chat tab), false leaves them out. The
+   *  Inbox itself shows them too, so mail is never only in the Chat tab. */
   chats?: boolean | null;
 }
 

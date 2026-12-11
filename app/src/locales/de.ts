@@ -969,7 +969,7 @@ export const de = {
   },
   chatView: {
     toggle: 'Chat',
-    showAsChat: 'Als Chat zeigen: unter Chat, aus dem Posteingang',
+    showAsChat: 'Als Chat zeigen, unter Chats; sie bleibt im Posteingang',
     backToChat: 'Zurück zum Chat',
     placeholder: 'Nachricht an {name}',
     send: 'Senden',
@@ -980,11 +980,11 @@ export const de = {
   },
   chats: {
     title: 'Chats',
-    empty: 'Noch keine Chats. Öffne eine Unterhaltung im Posteingang und wähle Chat: Sie kommt hierher, aus dem Posteingang.',
+    empty: 'Noch keine Chats. Öffne eine Unterhaltung im Posteingang und wähle Chat: Sie erscheint auch hier und bleibt im Posteingang.',
     none: 'Wähle einen Chat.',
     end: 'Chat beenden',
-    endTitle: 'Seine Nachrichten kommen als normale Mail zurück in den Posteingang',
-    ended: 'Zurück im Posteingang',
+    endTitle: 'Wieder nur als Mail zeigen; sie bleibt im Posteingang',
+    ended: 'Chat beendet',
   },
   whoStrip: {
     showHeader: 'Den ganzen Kopf zeigen',

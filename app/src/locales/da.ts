@@ -969,7 +969,7 @@ export const da = {
   },
   chatView: {
     toggle: 'Chat',
-    showAsChat: 'Vis som chat: under Chat, ude af indbakken',
+    showAsChat: 'Vis som chat, under Chats; den bliver i indbakken',
     backToChat: 'Tilbage til chatten',
     placeholder: 'Skriv til {name}',
     send: 'Send',
@@ -980,11 +980,11 @@ export const da = {
   },
   chats: {
     title: 'Chats',
-    empty: 'Ingen chats endnu. Åbn en samtale i indbakken, og vælg Chat: den flytter herhen, ud af indbakken.',
+    empty: 'Ingen chats endnu. Åbn en samtale i indbakken, og vælg Chat: den vises også her og bliver i indbakken.',
     none: 'Vælg en chat.',
     end: 'Afslut chat',
-    endTitle: 'Dens beskeder kommer tilbage i indbakken som almindelig mail',
-    ended: 'Tilbage i indbakken',
+    endTitle: 'Vis den kun som mail igen; den bliver i indbakken',
+    ended: 'Chat afsluttet',
   },
   whoStrip: {
     showHeader: 'Vis hele brevhovedet',

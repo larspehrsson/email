@@ -966,7 +966,7 @@ export const zhCN = {
   },
   chatView: {
     toggle: '聊天',
-    showAsChat: '以聊天显示：移到“聊天”，移出收件箱',
+    showAsChat: '以聊天形式显示在“聊天”中；它仍保留在收件箱中',
     backToChat: '返回聊天',
     placeholder: '发消息给 {name}',
     send: '发送',
@@ -977,11 +977,11 @@ export const zhCN = {
   },
   chats: {
     title: '聊天',
-    empty: '还没有聊天。在收件箱中打开一个对话并选择“聊天”：它会移到这里，移出收件箱。',
+    empty: '还没有聊天。在收件箱中打开一个对话并选择“聊天”：它也会显示在这里，并保留在收件箱中。',
     none: '选择一个聊天。',
     end: '结束聊天',
-    endTitle: '其邮件作为普通邮件回到收件箱',
-    ended: '已回到收件箱',
+    endTitle: '重新只作为邮件显示；它仍保留在收件箱中',
+    ended: '聊天已结束',
   },
   whoStrip: {
     showHeader: '显示完整邮件头',
