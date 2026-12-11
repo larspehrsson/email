@@ -1,0 +1,672 @@
+import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from 'solid-js';
+import { createStore } from 'solid-js/store';
+import { api, errorMessage, type FileInfo, type FolderRole, type MessageSummary } from '../api';
+import { createMessageBody } from '../lib/body';
+import { commonTail, newText, PICTURE, pictureLine, withoutTail } from '../lib/chat';
+import { GMAIL_LIMIT, sendingToast, sendReplyNow } from '../lib/compose';
+import { onFileDropOn, pickFiles } from '../lib/windows';
+import { dayLabel, fmtSize, longDate, timeOfDay } from '../lib/format';
+import { localSetting } from '../lib/settings';
+import { accountMark, accounts, accountTitle, folderById, readChangeCount } from '../state';
+import { accountLogo } from '../lib/accountLogos';
+import { t } from '../locales';
+import { showToast } from './Toast';
+import { ArrowUpIcon, ChevronIcon, CloseIcon, PaperclipIcon, RoleIcon, SmileIcon } from './Icons';
+import { EmojiPicker } from './EmojiPicker';
+import { CardActions, type ActionTarget } from './Actions';
+import { bodyMenu } from './BodyMenu';
+import { AttachmentChips, Avatar, LinkifiedText } from './Reader';
+import { SendState } from './MessageList';
+
+// A conversation as a chat (#131): the same messages, drawn as bubbles with only what each one
+// adds, and a box at the bottom that sends an ordinary reply. Nothing about the mail changes:
+// it's how this conversation is shown here, remembered on this computer.
+
+/** The conversations shown as a chat, by thread id (the newest 500). */
+const [chatThreads, setChatThreads] = localSetting<number[]>('chat.threads', (v) =>
+  Array.isArray(v) ? v.filter((x): x is number => Number.isInteger(x)).slice(-500) : [],
+);
+export const isChat = (threadId: number) => chatThreads().includes(threadId);
+export function setChat(threadId: number, on: boolean): void {
+  const rest = chatThreads().filter((x) => x !== threadId);
+  setChatThreads(on ? [...rest, threadId].slice(-500) : rest);
+}
+
+// ------------------------------------------------------------- a message's text
+
+const BLOCK = new Set(['p', 'div', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'table', 'ul', 'ol', 'section', 'article', 'header', 'footer', 'dl', 'dt', 'dd', 'hr']);
+
+/** The pictures the chat has read, by their lines' names (see `pictureLine`). */
+const pictures = new Map<string, string>();
+
+/** An HTML message's text: paragraphs apart (a blank line), line breaks and other blocks as
+ *  lines, quotes (<blockquote>) as "> " lines, an inline picture (one the message carries, as a
+ *  data: URL) as a line naming it, styles left out. Outlook writes each
+ *  line as a paragraph of its own (`MsoNormal`, no margin), with an empty one between
+ *  paragraphs: those are lines. */
+function htmlText(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('style, script, title, head').forEach((e) => e.remove());
+  const walk = (node: Node): string => {
+    let s = '';
+    node.childNodes.forEach((c) => {
+      if (c.nodeType === Node.TEXT_NODE) s += (c.textContent ?? '').replace(/\s+/g, ' ');
+      else if (c.nodeType === Node.ELEMENT_NODE) {
+        const tag = (c as Element).tagName.toLowerCase();
+        if (tag === 'br') s += '\n';
+        else if (tag === 'img') {
+          // Its own, not one from the web (those aren't loaded), and not a 1×1 tracking pixel.
+          const img = c as HTMLImageElement;
+          const src = img.getAttribute('src') ?? '';
+          const tiny = ['width', 'height'].some((a) => Number(img.getAttribute(a) || 99) <= 2);
+          if (/^data:image\//i.test(src) && !tiny) {
+            const line = pictureLine(src);
+            pictures.set(line.match(PICTURE)![1]!, src);
+            s += `\n${line}\n`;
+          }
+        } else if (tag === 'blockquote') {
+          const inner = walk(c).replace(/\n{3,}/g, '\n\n').trim();
+          s += `\n${inner.split('\n').map((l) => `> ${l.trim()}`).join('\n')}\n`;
+        } else if (tag === 'p' && !(c as Element).classList.contains('MsoNormal')) s += `\n${walk(c)}\n\n`;
+        else if (BLOCK.has(tag)) s += `\n${walk(c)}\n`;
+        else s += walk(c);
+      }
+    });
+    return s;
+  };
+  return walk(doc.body)
+    .split('\n')
+    .map((l) => l.replace(/^ +| +$/g, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** A paragraph: its text, and its pictures where they are. */
+function Para(props: { text: string }) {
+  const runs = createMemo(() => {
+    const out: { pic?: string; text?: string }[] = [];
+    for (const line of props.text.split('\n')) {
+      const m = line.trim().match(PICTURE);
+      const last = out[out.length - 1];
+      if (m) out.push({ pic: pictures.get(m[1]!) });
+      else if (last && last.text != null) last.text += `\n${line}`;
+      else out.push({ text: line });
+    }
+    return out.filter((r) => r.pic || r.text?.trim());
+  });
+  return (
+    <p class="chat-p">
+      <For each={runs()}>
+        {(r) => (r.pic ? <img class="chat-pic" src={r.pic} alt="" draggable={false} /> : <LinkifiedText text={r.text!.replace(/^\n+|\n+$/g, '')} />)}
+      </For>
+    </p>
+  );
+}
+
+/** Text as shown in a bubble: its paragraphs (a little apart; a line break within one stays a
+ *  line break), and lines marked with ">" (a reply written between the lines it answers) as a
+ *  quote. */
+function BubbleText(props: { text: string }) {
+  const parts = createMemo(() => {
+    const out: { quote: boolean; text: string }[] = [];
+    for (const line of props.text.split('\n')) {
+      const quote = /^\s*>/.test(line);
+      const text = quote ? line.replace(/^\s*>\s?/, '').replace(/^(\s*>\s?)+/, '') : line;
+      const last = out[out.length - 1];
+      if (last && last.quote === quote) last.text += `\n${text}`;
+      else out.push({ quote, text });
+    }
+    return out
+      .map((p) => ({ quote: p.quote, paras: p.text.split(/\n\s*\n/).map((x) => x.replace(/^\n+|\n+$/g, '')).filter((x) => x.trim()) }))
+      .filter((p) => p.paras.length);
+  });
+  return (
+    <For each={parts()}>
+      {(p) => (
+        <div class={p.quote ? 'chat-quote' : 'chat-text'}>
+          <For each={p.paras}>{(para) => <Para text={para} />}</For>
+        </div>
+      )}
+    </For>
+  );
+}
+
+// ------------------------------------------------------------- the chat
+
+type Me = { name: string; email: string } | undefined;
+
+/** What each message's bubble shows, worked out from the whole conversation. */
+/** The folder a message is in, named as the cards' rows name it. */
+type Where = { name: string; role: FolderRole | null };
+
+interface Shown {
+  text: string;
+  full: string;
+  cut: boolean;
+}
+
+export function ChatView(props: {
+  threadId: number;
+  messages: MessageSummary[];
+  me: Me;
+  /** The folder it was opened from: a message elsewhere says where it is. */
+  here: number;
+  /** A message's own actions, as its card has them. */
+  actions: (m: MessageSummary) => ActionTarget;
+  /** Something was sent: the conversation looks again (the reply's copy in Sent joins it). */
+  onSent: () => void;
+  ref?: (el: HTMLElement) => void;
+}) {
+  /** Each message's whole text, once its body is in. */
+  const [texts, setTexts] = createStore<Record<number, string>>({});
+  const mine = (m: MessageSummary) =>
+    folderById(m.folderId)?.role === 'sent' || (!!props.me && m.fromAddr.toLowerCase() === props.me.email.toLowerCase());
+  /** Where a message is, when not in the folder the chat was opened from (a single one archived
+   *  or moved stays in the chat, so it says where it went). Not the user's own in Sent: that's
+   *  where they always are. */
+  const whereOf = (m: MessageSummary): Where | null => {
+    if (m.folderId === props.here) return null;
+    const f = folderById(m.folderId);
+    if (f?.role === 'sent' && mine(m)) return null;
+    return { name: f?.displayName ?? t('conversationView.anotherFolder'), role: f?.role ?? null };
+  };
+
+  /** Every bubble's text: what's new against the messages before it, then without the closing
+   *  lines all of a sender's messages share (their signature, learned from what they wrote above
+   *  each quote). A message waits for the texts of those before it. */
+  const shown = createMemo(() => {
+    const out = new Map<number, Shown>();
+    const own = new Map<number, string>();
+    const earlier: string[] = [];
+    const bySender = new Map<string, number[]>();
+    for (const m of props.messages) {
+      const full = texts[m.id];
+      if (full == null) break;
+      const n = newText(full, earlier);
+      out.set(m.id, { text: n.text, full, cut: n.cut });
+      own.set(m.id, n.own);
+      earlier.push(full);
+      const k = m.fromAddr.toLowerCase();
+      bySender.set(k, [...(bySender.get(k) ?? []), m.id]);
+    }
+    for (const ids of bySender.values()) {
+      const tail = commonTail(ids.map((id) => own.get(id)!));
+      if (!tail.length) continue;
+      for (const id of ids) {
+        const s = out.get(id)!;
+        const text = withoutTail(s.text, tail);
+        if (text !== s.text) out.set(id, { ...s, text, cut: true });
+      }
+    }
+    return out;
+  });
+
+  const people = createMemo(() => new Set(props.messages.filter((m) => !mine(m)).map((m) => m.fromAddr.toLowerCase())).size);
+  /** The message the box answers: the newest from someone else (else the newest). */
+  const replyTo = createMemo(() => {
+    const list = props.messages;
+    return [...list].reverse().find((m) => !mine(m)) ?? list[list.length - 1] ?? null;
+  });
+  /** The account the reply goes from (the conversation's): its marker by the box, as in the rail. */
+  const account = createMemo(() => {
+    const id = folderById(replyTo()?.folderId ?? -1)?.accountId;
+    return accounts()?.find((a) => a.id === id);
+  });
+  const firstName = (m: MessageSummary) => (m.fromName || m.fromAddr).split(/[\s@]/)[0];
+
+  // Laid out: a divider before each new day, and messages from one person within a few minutes
+  // of each other as one group (one avatar, one time, their corners joined).
+  const layout = createMemo(() => {
+    const out = new Map<number, { day: string | null; first: boolean; last: boolean }>();
+    const list = props.messages;
+    const dayOf = (m: MessageSummary) => new Date(m.date * 1000).toDateString();
+    const together = (a: MessageSummary | undefined, b: MessageSummary | undefined) =>
+      !!a && !!b && a.fromAddr.toLowerCase() === b.fromAddr.toLowerCase() && Math.abs(b.date - a.date) < 5 * 60 && dayOf(a) === dayOf(b);
+    list.forEach((m, i) => {
+      const prev = list[i - 1];
+      const newDay = !prev || dayOf(prev) !== dayOf(m);
+      out.set(m.id, { day: newDay ? dayLabel(m.date) : null, first: newDay || !together(prev, m), last: !together(m, list[i + 1]) });
+    });
+    return out;
+  });
+  const at = (id: number) => layout().get(id) ?? { day: null, first: true, last: true };
+  // The groups (runs), each in a box of its own: its bubbles all as wide as its widest, one block.
+  const runs = createMemo(() => {
+    const out: MessageSummary[][] = [];
+    for (const m of props.messages) {
+      if (at(m.id).first || !out.length) out.push([m]);
+      else out[out.length - 1]!.push(m);
+    }
+    return out;
+  });
+
+  // ---- scrolling: opened at the newest; kept there while it is, as bodies load and replies come
+  let scrollEl!: HTMLDivElement;
+  let inner!: HTMLDivElement;
+  let stick = true;
+  // Followed until the user moves up, and again once they're back at the end. (Not told by the
+  // distance alone: a scroll event comes a moment after the scroll, and a bubble filled in
+  // meanwhile would look like the user leaving the end.)
+  let lastTop = 0;
+  const onScroll = () => {
+    const top = scrollEl.scrollTop;
+    if (scrollEl.scrollHeight - top - scrollEl.clientHeight < 48) stick = true;
+    else if (top < lastTop) stick = false;
+    lastTop = top;
+  };
+  const toBottom = () => {
+    if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+  };
+  // A bubble acted on (archived, tagged…) stays where it was on screen while the change lands,
+  // whatever grows around it (its folder's mark), rather than the end being followed.
+  let anchor: { el: HTMLElement; top: number; until: number } | null = null;
+  const holdPlace = (el: HTMLElement) => {
+    anchor = { el, top: el.getBoundingClientRect().top, until: performance.now() + 5000 };
+  };
+  const ro = new ResizeObserver(() => {
+    if (anchor && anchor.el.isConnected && performance.now() < anchor.until) {
+      scrollEl.scrollTop += anchor.el.getBoundingClientRect().top - anchor.top;
+      return;
+    }
+    anchor = null;
+    if (stick) toBottom();
+  });
+  onCleanup(() => ro.disconnect());
+  /** Shown once: from then on, a message that comes in slides in. */
+  const [live, setLive] = createSignal(false);
+  const settle = setTimeout(() => setLive(true), 600);
+  onCleanup(() => clearTimeout(settle));
+
+  // ---- the box
+  const [draft, setDraft] = createSignal('');
+  // Files to send with the reply: from the paperclip, or dropped on the chat. Over the limit
+  // most servers take, it says so and doesn't send.
+  const [files, setFiles] = createSignal<FileInfo[]>([]);
+  const addFiles = (fs: FileInfo[]) => {
+    const fresh = fs.filter((f) => !files().some((x) => x.path === f.path));
+    if (fresh.length) setFiles([...files(), ...fresh]);
+    box?.focus();
+  };
+  const filesBytes = () => files().reduce((n, f) => n + f.size, 0);
+  const tooLarge = () => filesBytes() > GMAIL_LIMIT;
+  const canSend = () => (!!draft().trim() || files().length > 0) && !tooLarge() && !busy();
+  const [dropping, setDropping] = createSignal(false);
+  // The emoji picker, over the box: a pick goes in where the cursor was; a click outside or Esc
+  // closes it, back in the box.
+  const [emojiOpen, setEmojiOpen] = createSignal(false);
+  let emojiEl: HTMLDivElement | undefined;
+  const closeEmoji = () => {
+    setEmojiOpen(false);
+    box.focus();
+  };
+  createEffect(() => {
+    if (!emojiOpen()) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Element;
+      if (!emojiEl?.contains(t) && !t.closest?.('.chat-emoji')) setEmojiOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeEmoji();
+      }
+    };
+    document.addEventListener('mousedown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    onCleanup(() => {
+      document.removeEventListener('mousedown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+    });
+  });
+  const insertEmoji = (e: string) => {
+    box.setRangeText(e, box.selectionStart, box.selectionEnd, 'end');
+    setDraft(box.value);
+    closeEmoji();
+  };
+  const [busy, setBusy] = createSignal(false);
+  let box!: HTMLTextAreaElement;
+  /** The box as tall as its text (up to about seven lines, then it scrolls). */
+  const grow = () => {
+    box.style.height = 'auto';
+    const borders = box.offsetHeight - box.clientHeight;
+    const want = box.scrollHeight + borders;
+    box.style.height = `${Math.min(want, 160)}px`;
+    box.style.overflowY = want > 160 ? 'auto' : 'hidden';
+  };
+  createEffect(on(draft, () => queueMicrotask(grow)));
+
+  // Each line a paragraph, as Enter makes one in the compose window: the reply looks the same
+  // wherever it's read (blank lines in between add nothing).
+  const html = (text: string) =>
+    text
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`)
+      .join('');
+
+  async function send() {
+    const text = draft();
+    const sending = files();
+    const to = replyTo();
+    if (!canSend() || !to) return;
+    setBusy(true);
+    try {
+      const q = await sendReplyNow(to.id, people() > 1, html(text), sending);
+      setDraft('');
+      setFiles([]);
+      stick = true;
+      props.onSent();
+      // Undo: what was written, and the files, come back into the box (unless something else
+      // is in it now).
+      sendingToast(q.id, q.sendAt, () => {
+        if (!draft().trim() && !files().length) {
+          setDraft(text);
+          setFiles(sending);
+        }
+        props.onSent();
+        box?.focus();
+      });
+    } catch (e) {
+      showToast({ kind: 'error', text: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  let chatEl!: HTMLDivElement;
+  onMount(() => onCleanup(onFileDropOn(chatEl, setDropping, addFiles)));
+
+  return (
+    <div class="chat" classList={{ dropping: dropping() }} ref={chatEl} data-drop={t('composer.dropFiles')}>
+      <div
+        class="chat-scroll"
+        ref={(el) => {
+          scrollEl = el;
+          props.ref?.(el);
+          // (The pane changing height, as the box grows, keeps the newest in sight too.)
+          ro.observe(el);
+        }}
+        tabIndex={-1}
+        onScroll={onScroll}
+      >
+        <div
+          class="chat-log"
+          classList={{ live: live() }}
+          ref={(el) => {
+            inner = el;
+            ro.observe(inner);
+          }}
+        >
+          {/* By position, each run's bubbles by message: a bubble stays as its run grows. */}
+          <Index each={runs()}>
+            {(run) => (
+              <>
+                <Show when={at(run()[0]!.id).day}>
+                  {(label) => (
+                    <div class="chat-day" role="separator">
+                      <span>{label()}</span>
+                    </div>
+                  )}
+                </Show>
+                <div class="chat-run" classList={{ mine: mine(run()[0]!) }}>
+                  <For each={run()}>
+                    {(m) => (
+                      <Bubble
+                        m={m}
+                        mine={mine(m)}
+                        first={at(m.id).first}
+                        last={at(m.id).last}
+                        group={people() > 1}
+                        shown={shown().get(m.id)}
+                        where={whereOf(m)}
+                        actions={props.actions(m)}
+                        onAct={holdPlace}
+                        onText={(full) => setTexts(m.id, full)}
+                      />
+                    )}
+                  </For>
+                </div>
+              </>
+            )}
+          </Index>
+        </div>
+      </div>
+      {/* The files going with the reply, over the box (their size; over the limit, said so). */}
+      <Show when={files().length > 0}>
+        <div class="chat-files" aria-label={t('composer.attachments')}>
+          <For each={files()}>
+            {(f) => (
+              <span class="cmp-att" title={f.path}>
+                <PaperclipIcon size={12} />
+                <span class="cmp-att-name">{f.name}</span>
+                <span class="cmp-att-size">{fmtSize(f.size)}</span>
+                <button
+                  type="button"
+                  class="addr-x"
+                  aria-label={t('composer.removeNamed', { name: f.name })}
+                  title={t('composer.remove')}
+                  onClick={() => setFiles(files().filter((x) => x.path !== f.path))}
+                >
+                  <CloseIcon size={9} />
+                </button>
+              </span>
+            )}
+          </For>
+          <Show when={tooLarge()}>
+            <span class="chat-too-large" role="alert">
+              {t('composer.tooLarge', { size: fmtSize(filesBytes()) })}
+            </span>
+          </Show>
+        </div>
+      </Show>
+      <form
+        class="chat-box"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+      >
+        <Show when={account()}>
+          {(a) => (
+            <span
+              class="chat-me rail-letter"
+              classList={{ 'has-logo': !!accountLogo(a().id) }}
+              style={{ background: accountLogo(a().id) ? '#fff' : accountMark(a()).color }}
+              role="img"
+              aria-label={t('chat.from', { account: accountTitle(a()) })}
+              title={t('chat.from', { account: accountTitle(a()) })}
+            >
+              <Show when={accountLogo(a().id)} fallback={accountMark(a()).letter}>
+                {(src) => <img src={src()} alt="" draggable={false} />}
+              </Show>
+            </span>
+          )}
+        </Show>
+        {/* The field: the text and, inside its border, the emoji button. */}
+        <div class="chat-field">
+          <textarea
+            ref={box}
+            rows={1}
+            value={draft()}
+            placeholder={replyTo() ? (people() > 1 ? t('chat.replyAll') : t('chat.replyTo', { name: firstName(replyTo()!) ?? '' })) : ''}
+            aria-label={t('chat.box')}
+            onInput={(e) => setDraft(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              // Enter sends; Shift+Enter is a new line. (Not while an input method is composing.)
+              if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing) {
+                e.preventDefault();
+                void send();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                scrollEl.focus({ preventScroll: true });
+              }
+            }}
+          />
+          <button
+            type="button"
+            class="chat-emoji-btn chat-attach-btn"
+            title={t('composer.toolbar.attach')}
+            aria-label={t('composer.toolbar.attach')}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void pickFiles().then(addFiles)}
+          >
+            <PaperclipIcon size={17} />
+          </button>
+          <span class="chat-emoji">
+            <button
+              type="button"
+              class="chat-emoji-btn"
+              classList={{ on: emojiOpen() }}
+              title={t('composer.toolbar.emoji')}
+              aria-label={t('composer.toolbar.emoji')}
+              aria-haspopup="dialog"
+              aria-expanded={emojiOpen()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => (emojiOpen() ? closeEmoji() : setEmojiOpen(true))}
+            >
+              <SmileIcon size={18} />
+            </button>
+            <Show when={emojiOpen()}>
+              <EmojiPicker ref={(el) => (emojiEl = el)} onPick={insertEmoji} />
+            </Show>
+          </span>
+        </div>
+        <button class="chat-send" type="submit" disabled={!canSend()} title={t('chat.send')} aria-label={t('chat.send')}>
+          <ArrowUpIcon size={16} />
+        </button>
+      </form>
+    </div>
+  );
+}
+
+/** One message as a bubble: theirs on the left (with an avatar at the end of their group, and
+ *  their name over it when more than one other person writes), the user's own on the right. */
+function Bubble(props: {
+  m: MessageSummary;
+  mine: boolean;
+  first: boolean;
+  last: boolean;
+  group: boolean;
+  shown: Shown | undefined;
+  where: Where | null;
+  actions: ActionTarget;
+  /** One of its actions was chosen: its bubble is kept in place. */
+  onAct: (bubble: HTMLElement) => void;
+  onText: (full: string) => void;
+}) {
+  const id = props.m.id;
+  const body = createMessageBody(id);
+  const [whole, setWhole] = createSignal(false);
+  createEffect(() => {
+    const s = body.shown();
+    if (!s) return;
+    // The HTML, as the writer saw it, when there is one: a plain-text part may have lost its
+    // paragraphs (one made from HTML often has a line break where a paragraph ended).
+    props.onText(s.d.html ? htmlText(s.d.html) : (s.d.text ?? ''));
+  });
+  // Read once it's shown (unless marked read or unread meanwhile, as a card does).
+  const readAt = readChangeCount();
+  let marked = false;
+  createEffect(() => {
+    if (marked || !props.shown) return;
+    marked = true;
+    if (untrack(() => props.m.unread) && readChangeCount() === readAt) api.setRead(id, true).catch(() => {});
+  });
+  const attachments = () => body.shown()?.d.attachments ?? [];
+
+  return (
+    <div class="chat-row" classList={{ mine: props.mine, first: props.first, last: props.last }} data-mid={id}>
+      <Show when={!props.mine}>
+        <div class="chat-avatar" />
+      </Show>
+      <div class="chat-stack">
+        <Show when={props.group && props.first && !props.mine}>
+          <div class="chat-name">{props.m.fromName || props.m.fromAddr}</div>
+        </Show>
+        <div class="chat-line">
+          {/* Theirs: the avatar, at the group's last bubble, tucked into its bottom corner (beside
+              the bubble, not in it: not part of its text). */}
+          <Show when={!props.mine && props.last}>
+            <span class="chat-face" aria-hidden="true">
+              <Avatar name={props.m.fromName} addr={props.m.fromAddr} vouched={props.m.fromVouched} size={28} />
+            </span>
+          </Show>
+          <div
+            class="chat-bubble"
+            classList={{ loading: !props.shown, whole: whole() }}
+            title={longDate(props.m.date)}
+            onContextMenu={(e) => {
+              // The menu a card's body has: copy, a link's, a picture's, Show source. Copy is
+              // there without a selection too, for the bubble's whole text (not its folder's mark).
+              e.preventDefault();
+              const shownText = [...e.currentTarget.children]
+                .filter((c) => !c.classList.contains('chat-where'))
+                .map((c) => (c as HTMLElement).innerText)
+                .join('\n')
+                .trim();
+              bodyMenu(e, id, shownText);
+            }}
+          >
+            <Show when={props.shown} fallback={<div class="chat-skel" aria-hidden="true" />}>
+              {(s) => <BubbleText text={whole() ? s().full : s().text} />}
+            </Show>
+            {/* Where it is, when not here: in the bubble, so a run stays one block. */}
+            <Show when={props.where}>
+              {(w) => (
+                <div class="chat-where" title={t('chat.inFolder', { folder: w().name })}>
+                  <RoleIcon role={w().role} size={12} />
+                  {w().name}
+                </div>
+              )}
+            </Show>
+          </div>
+          {/* What was left out (the quote, the signature): on hover, its room always kept. */}
+          <button
+            class="chat-more"
+            classList={{ on: whole() }}
+            disabled={!props.shown?.cut}
+            aria-pressed={whole()}
+            title={whole() ? t('chat.showLess') : t('chat.showAll')}
+            aria-label={whole() ? t('chat.showLess') : t('chat.showAll')}
+            onClick={(e) => {
+              // The button stays where it was on screen, the message growing or shrinking around it.
+              const btn = e.currentTarget;
+              const scroller = btn.closest<HTMLElement>('.chat-scroll');
+              const before = btn.getBoundingClientRect().top;
+              setWhole((v) => !v);
+              if (scroller) scroller.scrollTop += btn.getBoundingClientRect().top - before;
+            }}
+          >
+            <ChevronIcon size={14} />
+          </button>
+          {/* Theirs: the message's own actions, as on its card, on hover, beside it, over nothing.
+              Not the user's own: archiving one of those may do nothing (Gmail: only in Sent). */}
+          <Show when={!props.mine}>
+            <span
+              class="chat-acts"
+              onPointerDown={(e) => {
+                const b = e.currentTarget.closest<HTMLElement>('.chat-line')?.querySelector<HTMLElement>('.chat-bubble');
+                if (b) props.onAct(b);
+              }}
+            >
+              <CardActions target={props.actions} />
+            </span>
+          </Show>
+        </div>
+        <Show when={attachments().length > 0}>
+          <div class="chat-att">
+            <AttachmentChips messageId={id} list={attachments()} />
+          </div>
+        </Show>
+        <Show when={props.last || props.m.sending || props.m.sendFailed}>
+          <div class="chat-meta">
+            <SendState m={props.m} class="chat-time" fallback={<time class="chat-time" dateTime={new Date(props.m.date * 1000).toISOString()}>{timeOfDay(props.m.date)}</time>} />
+          </div>
+        </Show>
+      </div>
+    </div>
+  );
+}

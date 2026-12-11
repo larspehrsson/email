@@ -14,6 +14,7 @@ import { autoLinks, fencedParts } from '../src/lib/textParts.ts';
 import { folderLayout } from '../src/lib/folderLayout.ts';
 import { analyzePlain } from '../src/lib/quotes.ts';
 import { EMOJI, searchEmoji } from '../src/lib/emoji.ts';
+import { chatLike, commonTail, newText, PICTURE, pictureLine, withoutTail } from '../src/lib/chat.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
 import { translator } from '../src/lib/i18n.ts';
@@ -610,4 +611,74 @@ test('quotes: a "-- " signature under the quote still folds it, shown under the 
   // A line ending a sentence above an attribution stays with the reply.
   r = analyzePlain(`Thanks, that helps.\nOn Tue Jane Doe wrote:\n${quote}\n`);
   assert.equal(r.collapsed[0].text, 'On Tue Jane Doe wrote:');
+});
+
+// ------------------------------------------------------------- a conversation as a chat (#131)
+
+test('chat: a reply shows only what it adds, its quote found by comparing it with the conversation', () => {
+  const first = 'Are you still up for the farmers market on Saturday?\n\nJane';
+  // Plain text, "> " quotes under "On … wrote:".
+  const plain = `How about 9?\n\nJane\n\nOn Thu, Dec 9, 2026, John Doe <john.doe@example.com> wrote:\n> Absolutely! What time?\n>\n> ${first.split('\n').join('\n> ')}`;
+  assert.deepEqual(newText(plain, [first, 'Absolutely! What time?']), { text: 'How about 9?', own: 'How about 9?\n\nJane', cut: true });
+  // An attribution broken over two lines, in another language: told by its shape, not its words.
+  const two = `Ja, gerne!\n\nAm Do., 9. Dez. 2026 um 10:12 schrieb Jane Doe <\njane.doe@example.com>:\n> ${first.split('\n').join('\n> ')}`;
+  assert.equal(newText(two, [first]).text, 'Ja, gerne!');
+  // Outlook: a rule, the header block, the earlier text unmarked.
+  const outlook = `Sounds good.\n\n________________________________\nFrom: Jane Doe <jane.doe@example.com>\nSent: Thursday, December 9, 2026 10:12 AM\nTo: John Doe\nSubject: Saturday\n\n${first}`;
+  assert.equal(newText(outlook, [first]).text, 'Sounds good.');
+  // A "-- " signature.
+  assert.equal(newText('See you then.\n\n-- \nJohn Doe\nDoe Works', []).text, 'See you then.');
+  // Nothing quoted: as it is; a short line said before ("Thanks!") isn't taken for a quote.
+  assert.deepEqual(newText('Thanks!', ['Thanks!']), { text: 'Thanks!', own: 'Thanks!', cut: false });
+  // Written between the quoted lines: those stay (they're what it answers); the rest goes.
+  const inline = `> Can we start early?\nYes, 7:30.\n> And bring snacks?\nOf course.\n\n> I need to be back by 2.\n> Jane`;
+  assert.equal(newText(inline, ['Can we start early?\nAnd bring snacks?\nI need to be back by 2.\nJane']).text, '> Can we start early?\nYes, 7:30.\n> And bring snacks?\nOf course.');
+  // Only a quote: the whole text rather than nothing.
+  assert.equal(newText('> Are you still up for the farmers market on Saturday?', [first]).text, '> Are you still up for the farmers market on Saturday?');
+});
+
+test('chat: a sender’s signature is what all their messages end with', () => {
+  const tail = commonTail(['How about 9?\n\nJane', 'Deal!\nJane', 'Hi John,\n\nAre you up for it?\n\nJane']);
+  assert.deepEqual(tail, ['Jane']);
+  assert.equal(withoutTail('Hi John,\n\nAre you up for it?\n\nJane', tail), 'Hi John,\n\nAre you up for it?');
+  // Never all of a message, and nothing from a single one.
+  assert.equal(withoutTail('Jane', tail), 'Jane');
+  assert.deepEqual(commonTail(['Only one\nJane']), []);
+  assert.deepEqual(commonTail(['Yes\nJane', 'No\nJ.']), []);
+});
+
+test('chat: a signature under the quote is set aside first, and a reply said before is still the reply', () => {
+  const call = 'Please vote on releasing Example Widgets 2.0. The vote is open for 72 hours.\n\nJane';
+  const jim = `+1\n\nJim\n\nOn Tue, Dec 8, 2026 at 4:47 PM Jane Doe <jane.doe@example.com> wrote:\n> ${call.split('\n').join('\n> ')}`;
+  // A reply on top, the quote, and the "-- " signature at the very bottom (a mailing list's usual).
+  const john = `+1, tested on Linux.\n\nJohn\n\nOn Wed, Dec 9, 2026 at 9:02 AM Jim Doe <jim.doe@example.net> wrote:\n> ${jim.split('\n').join('\n> ')}\n\n\n-- \nJohn Doe | Example Corp | www.example.com`;
+  assert.equal(newText(john, [call, jim]).text, '+1, tested on Linux.\n\nJohn');
+  // "+1" and the name both said before: the reply is still "+1" (only the sign-off under it goes).
+  const again = `+1\n\nJim\n\nOn Thu, Dec 10, 2026 at 8:00 AM John Doe <john.doe@example.com> wrote:\n> ${john.split('\n').join('\n> ')}\n\n-- \nJim Doe | jim.doe@example.net`;
+  assert.equal(newText(again, [call, jim, john]).text, '+1');
+});
+
+test('chat: pictures stay where they were written, go with a quote, and a logo every message ends with is a signature', () => {
+  const pic = pictureLine('data:image/png;base64,AAAA');
+  const logo = pictureLine('data:image/png;base64,LOGO');
+  assert.match(pic, PICTURE);
+  assert.equal(pictureLine('data:image/png;base64,AAAA'), pic, 'the same picture, the same line');
+  assert.notEqual(logo, pic);
+  const first = 'Here is the trail we talked about, it starts at the lake';
+  // Its own picture kept; the quote's copy of the earlier one left out with the quote.
+  const reply = `Looks great!\n${pic}\n\nOn Sun, Jim Doe <jim.doe@example.net> wrote:\n> ${first}\n> ${pic}`;
+  assert.equal(newText(reply, [`${first}\n${pic}`]).text, `Looks great!\n${pic}`);
+  // A picture alone at the end, nothing quoted: kept.
+  assert.equal(newText(`Sunset:\n\n${pic}`, [first]).text, `Sunset:\n\n${pic}`);
+  // The same logo under every message: the sender's signature.
+  const tail = commonTail([`Hi\n\nJim\n${logo}`, `Bye\n\nJim\n${logo}`]);
+  assert.deepEqual(tail, ['Jim', logo]);
+  assert.equal(withoutTail(`Hi\n\nJim\n${logo}`, tail), 'Hi');
+});
+
+test('chat: a conversation reads like a chat between two to four people taking turns', () => {
+  assert.equal(chatLike(['jane@example.com', 'john@example.com', 'jane@example.com']), true);
+  assert.equal(chatLike(['jane@example.com', 'john@example.com']), false, 'too short');
+  assert.equal(chatLike(['news@example.com', 'news@example.com', 'news@example.com']), false, 'one person');
+  assert.equal(chatLike(['a@example.com', 'b@example.com', 'c@example.com', 'd@example.com', 'e@example.com']), false, 'too many');
 });
