@@ -250,6 +250,14 @@ export const LockIcon = (p: P) => (
     <path d="M5.25 7V5a2.75 2.75 0 0 1 5.5 0v2" />
   </Svg>
 );
+/** A muted account (#110). */
+export const BellOffIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M6.5 13.5a1.6 1.6 0 0 0 3 0" />
+    <path d="M4.3 6.2A3.7 3.7 0 0 0 4.3 7v2.6L3 11.5h8.5M6 2.9a3.7 3.7 0 0 1 5.7 3.1v2.4" />
+    <path d="M2.5 2.5l11 11" />
+  </Svg>
+);
 export const AlertIcon = (p: P) => (
   <Svg {...p}>
     <circle cx="8" cy="8" r="6" />

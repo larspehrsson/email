@@ -23,6 +23,8 @@ export interface Account {
    *  user; null: its address. Apart from `displayName`, the name its mail is sent under. */
   nickname: string | null;
   markColor: string | null;
+  /** muted (#110, its Notifications tab): its counts subdued, Next unread passes it by */
+  muted: boolean;
 }
 
 /** What exporting an account involves (its dialog). */
@@ -641,6 +643,8 @@ export interface AccountNotifications {
   details: boolean;
   /** they ask for a sound; off: silent */
   sound: boolean;
+  /** muted (#110): nothing notifies, snoozed mail neither; its counts subdued, Next unread passes it by */
+  muted: boolean;
 }
 
 /** An account's messages with attachments (Settings › Accounts › Offline); sizes on the server. */

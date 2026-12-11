@@ -121,9 +121,10 @@ pub fn new_mail(app: &tauri::AppHandle, core: &Core, account_id: i64, folder_id:
 /// How an account's notification shows, Settings › Notifications' `details` and the account's
 /// own (its Notifications tab) together: (with who it's from and the subject, with a sound).
 /// None: not at all, for new mail in an account that doesn't notify of it. A snoozed message
-/// coming back shows either way: a reminder the user asked for.
+/// coming back shows either way (a reminder the user asked for), unless the account is muted
+/// (#110): then nothing does.
 fn shown(details: bool, own: AccountNotifications, snoozed: bool) -> Option<(bool, bool)> {
-    (own.new_mail || snoozed).then_some((details && own.details, own.sound))
+    (!own.muted && (own.new_mail || snoozed)).then_some((details && own.details, own.sound))
 }
 
 /// Settings › Notifications › Send a test notification: one now, whatever the window. A click
@@ -599,9 +600,13 @@ mod tests {
         let silent = AccountNotifications { sound: false, ..usual };
         assert_eq!(shown(true, silent, true), Some((true, false)), "snoozed mail too");
         // No new mail: none of it, but snoozed mail still comes back, as the account says.
-        let watched = AccountNotifications { new_mail: false, details: true, sound: false };
+        let watched = AccountNotifications { new_mail: false, details: true, sound: false, muted: false };
         assert_eq!(shown(true, watched, false), None);
         assert_eq!(shown(true, watched, true), Some((true, false)));
+        // Muted: nothing, snoozed mail neither (it comes back quietly), whatever else it says.
+        let muted = AccountNotifications { muted: true, ..usual };
+        assert_eq!(shown(true, muted, false), None);
+        assert_eq!(shown(true, muted, true), None);
     }
 
     #[cfg(target_os = "macos")]

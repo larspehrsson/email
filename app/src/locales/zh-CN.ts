@@ -286,6 +286,7 @@ export const zhCN = {
     matches: { other: '{count} 封邮件' },
     matchesUnread: { other: '{count} 封邮件，{unread} 封未读' },
     connectionLimit: '已达连接上限 · 正在重试',
+    muted: '已静音：不显示通知，未读数显示为灰色',
   },
   sync: {
     connecting: '正在连接…',
@@ -798,11 +799,14 @@ export const zhCN = {
   },
   accountNotifications: {
     tab: '通知',
+    mute: '静音',
+    muteThis: '将此账户静音：不显示通知，未读数显示为灰色',
     newMail: '新邮件',
     notify: '收件箱收到邮件时显示通知',
     details: '显示发件人和主题',
     sound: '播放声音',
     note: {
+      muted: '已静音：不会有任何通知，稍后提醒的邮件回来时也不会。“下一封未读”会跳过它。',
       allOff: '“设置 › 通知”已为所有账户关闭通知。',
       detailsOff: '“设置 › 通知”已为所有账户隐藏发件人。',
       snoozed: '稍后提醒的邮件到时仍会按上方的设置通知。',

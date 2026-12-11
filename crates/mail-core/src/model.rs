@@ -69,6 +69,9 @@ pub struct Account {
     /// The address of the account it's opened through (`shared_of`): who signs in to send.
     #[serde(skip)]
     pub shared_via: Option<String>,
+    /// Muted (#110, `AccountNotifications::muted`): the sidebar and rail show its counts
+    /// subdued, and Next unread passes it by.
+    pub muted: bool,
 }
 
 /// How an account signs in.
@@ -530,11 +533,15 @@ pub struct AccountNotifications {
     pub details: bool,
     /// They ask for a sound (the system's settings decide whether one plays); off: silent.
     pub sound: bool,
+    /// Muted (#110): an account only kept an eye on. Nothing notifies, snoozed mail coming back
+    /// neither (it comes back quietly), and the UI shows its unread counts subdued and lets Next
+    /// unread pass it by. The other three stay as set, for when it's unmuted.
+    pub muted: bool,
 }
 
 impl Default for AccountNotifications {
     fn default() -> Self {
-        AccountNotifications { new_mail: true, details: true, sound: true }
+        AccountNotifications { new_mail: true, details: true, sound: true, muted: false }
     }
 }
 

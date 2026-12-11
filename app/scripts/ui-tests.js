@@ -6393,6 +6393,81 @@ describe('language', () => {
 });
 
 describe('notifications of each account', () => {
+  test('a muted account: its counts gray, a mark by its name, the rest of its notifications off; Next unread passes it by from another account', async () => {
+    // (Tags and snooze already offered for john@example.net: see GraphOffer's tests.)
+    const { page, errors, close } = await open({
+      threaded: false,
+      query: '&shared',
+      init: () => localStorage.setItem('graph.offered', JSON.stringify(['john@example.net'])),
+    });
+    try {
+      const acct = (email) => page.locator('.sidebar .account').filter({ has: page.locator('.account-name', { hasText: email }) });
+      const mine = acct('john@example.net');
+      const team = acct('team@example.net');
+      // In john@example.net's Trash, all read: N offers team@example.net's mail, next on the rail.
+      const trash = mine.locator('button.folder', { hasText: /^Trash$/ });
+      await trash.click();
+      await trash.click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Mark all as read' }).click();
+      await page.locator('.toast', { hasText: /as read|Nothing unread/ }).waitFor();
+      await page.locator('.folder-layer .list-scroll').focus();
+      await page.keyboard.press('n');
+      await page.locator('.toast-text', { hasText: /^No more unread here\. N again for team@example\.net › Inbox/ }).waitFor();
+      // team@example.net muted, on its Notifications tab: the other choices kept, but off meanwhile.
+      await page.keyboard.press('ControlOrMeta+,');
+      const card = await accountCard(page, 'team@example.net', 'Notifications');
+      await card.locator('input[name="notify-muted"]').check();
+      await card.locator('.st-tab-panel .st-muted').getByText('Muted: nothing notifies').waitFor();
+      for (const n of ['notify-new-mail', 'notify-details', 'notify-sound']) assert.equal(await card.locator(`input[name="${n}"]`).isEnabled(), false, n);
+      await page.keyboard.press('Escape');
+      // In the sidebar: marked, its counts gray; another account's as before.
+      await team.locator('.acct-muted').waitFor();
+      assert.equal(await mine.locator('.acct-muted').count(), 0);
+      const grays = (a) => a.locator('.badge').evaluateAll((els) => els.map((e) => e.classList.contains('muted')));
+      const teamGray = await grays(team);
+      assert.ok(teamGray.length > 0 && teamGray.every(Boolean), `gray: ${teamGray}`);
+      assert.ok((await grays(acct('john.doe@example.com'))).every((g) => !g), 'the other accounts not');
+      // N from another account passes it by.
+      await page.locator('.folder-layer .list-scroll').focus();
+      await page.keyboard.press('n');
+      await page.locator('.toast-text', { hasText: /^No more unread here\. N again for john\.doe@example\.com › / }).waitFor();
+      // On the rail: its marker's tooltip says so. Folded, the corner shows its Inbox's count in
+      // gray, or the crossed-out bell once that's all read; unfolded, neither.
+      const marker = page.locator('.rail-marker[title^="team@example.net"]');
+      const corner = async () => ({ gray: await marker.locator('.rail-badge.muted').count(), bell: await marker.locator('.rail-muted').count() });
+      await page.keyboard.press('ControlOrMeta+1');
+      assert.match(await marker.getAttribute('title'), /\nMuted: no notifications/);
+      assert.deepEqual(await corner(), { gray: 0, bell: 0 });
+      await marker.click();
+      await marker.locator('.rail-badge.muted').waitFor();
+      assert.deepEqual(await corner(), { gray: 1, bell: 0 });
+      await marker.click();
+      await page.keyboard.press('ControlOrMeta+1');
+      const inbox = team.locator('button.folder', { hasText: /^Inbox/ }).first();
+      await inbox.click();
+      await inbox.click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Mark all as read' }).click();
+      await page.locator('.toast', { hasText: /as read/ }).waitFor();
+      await page.keyboard.press('ControlOrMeta+1');
+      await marker.click();
+      await marker.locator('.rail-muted').waitFor();
+      assert.deepEqual(await corner(), { gray: 0, bell: 1 });
+      await marker.click();
+      await page.keyboard.press('ControlOrMeta+1');
+      // Kept: Settings again shows it muted; unmuted, its counts are as before.
+      await page.keyboard.press('ControlOrMeta+,');
+      await accountCard(page, 'team@example.net', 'Notifications');
+      assert.equal(await card.locator('input[name="notify-muted"]').isChecked(), true);
+      await card.locator('input[name="notify-muted"]').uncheck();
+      await page.keyboard.press('Escape');
+      await team.locator('.acct-muted').waitFor({ state: 'detached' });
+      assert.ok((await grays(team)).every((g) => !g));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('an account can stop notifying of new mail, hide its details or be silent, shown as saved; Settings › Notifications still goes for all', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

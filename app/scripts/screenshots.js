@@ -26,6 +26,19 @@ const SIZE = { width: 1280, height: 800 };
 
 // ------------------------------------------------------------- scenes
 
+/** Settings › Accounts › team@example.net › Notifications: Mute (left open). */
+async function muteTeam(page) {
+  // (tags and snooze already asked about: no offer over the shot)
+  await page.evaluate(() => localStorage.setItem('graph.offered', JSON.stringify(['john@example.net', 'team@example.net'])));
+  await page.reload();
+  await page.waitForSelector('.row');
+  await page.keyboard.press('Control+Comma');
+  await page.click('.st-nav-acct:has-text("team@example.net")');
+  await page.click('.st-acct .st-tab:has-text("Notifications")');
+  await page.check('input[name="notify-muted"]');
+  await page.waitForTimeout(300);
+}
+
 /** name → what to do before the shot; `shot` takes the page, or a compose window. */
 const SCENES = [
   {
@@ -294,6 +307,29 @@ const SCENES = [
       await page.click('.st-nav-acct:has-text("john@example.net")');
       await page.waitForSelector('.sa-list');
       await page.waitForTimeout(300);
+      await shot(page);
+    },
+  },
+  {
+    // A muted account (#110): the crossed-out bell by its name, its unread counts in gray.
+    name: 'mute',
+    query: '&shared',
+    async run({ page, shot }) {
+      await muteTeam(page);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.acct-muted');
+      // The first two accounts folded (their Inbox counts on their headers): the muted one in sight.
+      for (const email of ['john.doe@example.com', 'john@example.org']) await page.click(`.account-head:has(.account-name:text-is("${email}"))`);
+      await page.waitForTimeout(300);
+      await shot(page);
+    },
+  },
+  {
+    // Its Notifications tab, muted: the other choices kept, but off meanwhile.
+    name: 'mute-settings',
+    query: '&shared',
+    async run({ page, shot }) {
+      await muteTeam(page);
       await shot(page);
     },
   },

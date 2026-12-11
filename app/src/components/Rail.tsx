@@ -5,8 +5,8 @@ import { hint } from '../lib/shortcuts';
 import type { Account, Folder } from '../api';
 import { flyout, setFlyout, toggleSidebar } from '../lib/layout';
 import { DRAG } from '../lib/platform';
-import { accountMark, accounts, folderById, foldersByAccount, mainView, selectedFolderId, selectFolder, setMainView, accountName, accountTitle } from '../state';
-import { FoldersIcon, PeopleIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
+import { accountMark, accounts, folderById, foldersByAccount, mainView, selectedFolderId, selectFolder, setMainView, accountName, accountTitle, mutedAccount } from '../state';
+import { BellOffIcon, FoldersIcon, PeopleIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
 import { favorites, openSavedSearch, openSavedSearchId, pinFavorites, savedSearchCount, savedSearchWhere, tagOf, type SavedSearch } from '../lib/favorites';
 import { tagInfo } from '../lib/tags';
 import { SavedSearchIcon } from './SaveSearch';
@@ -40,7 +40,9 @@ function RailFolder(props: { f: Folder; acct?: string }) {
     >
       <RoleIcon role={props.f.role ?? (isInboxPath(props.f) ? 'inbox' : null)} size={17} />
       <Show when={n() > 0}>
-        <span class="rail-badge">{compact(n())}</span>
+        <span class="rail-badge" classList={{ muted: mutedAccount(props.f.accountId) }}>
+          {compact(n())}
+        </span>
       </Show>
     </button>
   );
@@ -90,7 +92,8 @@ function RailAccount(props: { account: Account }) {
   // the marker is selected if the open folder is in this account.
   const inboxUnread = () => roles().find((f) => f.role === 'inbox' || isInboxPath(f))?.unread ?? 0;
   const holdsSelection = () => folderById(selectedFolderId())?.accountId === props.account.id;
-  const tip = () => `${accountTitle(props.account)}\n${collapsed() ? t('rail.showFolders') : t('rail.hideFolders')}`;
+  const tip = () =>
+    `${accountTitle(props.account)}${props.account.muted ? `\n${t('sidebar.muted')}` : ''}\n${collapsed() ? t('rail.showFolders') : t('rail.hideFolders')}`;
   return (
     <div class="rail-acct">
       <button
@@ -110,8 +113,20 @@ function RailAccount(props: { account: Account }) {
             {(src) => <img src={src()} alt="" draggable={false} />}
           </Show>
         </span>
-        <Show when={collapsed() && inboxUnread() > 0}>
-          <span class="rail-badge">{compact(inboxUnread())}</span>
+        {/* Folded and muted: the corner shows the gray count when there is one, otherwise the crossed-out bell. */}
+        <Show
+          when={collapsed() && inboxUnread() > 0}
+          fallback={
+            <Show when={collapsed() && props.account.muted}>
+              <span class="rail-muted">
+                <BellOffIcon size={9} />
+              </span>
+            </Show>
+          }
+        >
+          <span class="rail-badge" classList={{ muted: props.account.muted }}>
+            {compact(inboxUnread())}
+          </span>
         </Show>
       </button>
       <Show when={!collapsed()}>

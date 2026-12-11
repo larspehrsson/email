@@ -50,6 +50,7 @@ import {
   listFilter,
   setListFilter,
   setSearchFilter,
+  mutedAccount,
   searchTrash,
   searchTrashOnce,
   setSearchTrashOnce,
@@ -965,11 +966,13 @@ export function MessageList(props: {
     }
     // Nothing else unread here: on to the next folder with unread mail, in the rail's order
     // (across accounts, wrapping), after a second press, like Thunderbird's "Advance to…?".
+    // A muted account's folders are passed by (#110), unless it's the one this folder is in.
     const order = railOrder();
     const at = order.findIndex((f) => f.id === folderId);
     let next: Folder | undefined;
     for (let s = 1; s < order.length; s++) {
       const f = order[(at + (back ? -s : s) + order.length * 2) % order.length]!;
+      if (f.accountId !== props.folder.accountId && mutedAccount(f.accountId)) continue;
       if (f.id !== folderId && f.role !== 'drafts' && badgeFor(f) > 0) {
         next = f;
         break;

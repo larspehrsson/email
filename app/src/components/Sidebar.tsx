@@ -4,11 +4,11 @@ import { accountMenu, folderMenu, savedSearchMenu } from './ContextMenu';
 import { hint } from '../lib/shortcuts';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Account, type Folder, type FolderRole, type SyncStatus } from '../api';
-import { checkNow, checking, folderById, foldersByAccount, moveAccount, selectedFolderId, selectFolder, syncByAccount, accounts, mainView, setMainView, accountName, accountTitle } from '../state';
+import { checkNow, checking, folderById, foldersByAccount, moveAccount, selectedFolderId, selectFolder, syncByAccount, accounts, mainView, setMainView, accountName, accountTitle, mutedAccount } from '../state';
 import { AccountDot } from './FolderSwitcher';
 import { cancelExport, exportLabel, exportNow } from '../lib/exports';
 import { fmtNum, loadPref, savePref } from '../lib/format';
-import { AlertIcon, CheckIcon, ChevronIcon, FolderIcon, LockIcon, MailIcon, PeopleIcon, RefreshIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
+import { AlertIcon, BellOffIcon, CheckIcon, ChevronIcon, FolderIcon, LockIcon, MailIcon, PeopleIcon, RefreshIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
 import { tagInfo } from '../lib/tags';
 import { SavedSearchIcon } from './SaveSearch';
 import { ContactSources } from './ContactSources';
@@ -433,10 +433,13 @@ export function SyncFooter(props: { compact?: boolean }) {
   );
 }
 
-function Badge(props: { n: number }) {
+/** `muted`: its account is muted (#110), so it's there but doesn't ask for attention. */
+function Badge(props: { n: number; muted?: boolean }) {
   return (
     <Show when={props.n > 0}>
-      <span class="badge">{props.n > 99_999 ? '99k+' : fmtNum(props.n)}</span>
+      <span class="badge" classList={{ muted: props.muted }}>
+        {props.n > 99_999 ? '99k+' : fmtNum(props.n)}
+      </span>
     </Show>
   );
 }
@@ -511,7 +514,7 @@ function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?:
             not the name mail goes out under, often the same for all of one person's accounts). */}
         <span class="folder-sub">{acct() ? accountName(acct()!) : ''}</span>
       </Show>
-      <Badge n={badgeFor(props.folder)} />
+      <Badge n={badgeFor(props.folder)} muted={mutedAccount(props.folder.accountId)} />
     </button>
   );
 }
@@ -614,7 +617,7 @@ function TreeItem(props: { node: TreeNode }) {
           <FolderIcon />
         </span>
         <span class="folder-name">{n().name}</span>
-        <Show when={n().folder}>{(f) => <Badge n={badgeFor(f())} />}</Show>
+        <Show when={n().folder}>{(f) => <Badge n={badgeFor(f())} muted={mutedAccount(f().accountId)} />}</Show>
       </div>
       <Show when={hasKids() && open()}>
         <div role="group">
@@ -849,6 +852,11 @@ function AccountSection(props: { account: Account; index: number }) {
         </span>
         <AccountDot account={props.account} size={16} />
         <span class="account-name">{accountName(props.account)}</span>
+        <Show when={props.account.muted}>
+          <span class="acct-muted" title={t('sidebar.muted')} aria-label={t('sidebar.muted')}>
+            <BellOffIcon size={12} />
+          </span>
+        </Show>
         {/* Always-reserved slot so the header never shifts when a problem appears. */}
         <span class="acct-flag" aria-hidden={!isAttention(status()?.phase)}>
           <Show when={status()?.phase === 'auth'}>
@@ -864,7 +872,9 @@ function AccountSection(props: { account: Account; index: number }) {
           </Show>
         </span>
         <Show when={collapsed() && totalUnread() > 0}>
-          <span class="badge">{fmtNum(totalUnread())}</span>
+          <span class="badge" classList={{ muted: props.account.muted }}>
+            {fmtNum(totalUnread())}
+          </span>
         </Show>
       </button>
       <Show when={!collapsed()}>

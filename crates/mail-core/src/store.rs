@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     notify_mail    INTEGER NOT NULL DEFAULT 1, -- notifications of new mail in its Inbox (its Notifications tab)
     notify_details INTEGER NOT NULL DEFAULT 1, -- its notifications say who from and the subject
     notify_sound   INTEGER NOT NULL DEFAULT 1, -- its notifications ask for a sound (0: silent)
+    notify_muted   INTEGER NOT NULL DEFAULT 0, -- muted (#110): no notifications, its counts subdued
     mail_graph     INTEGER NOT NULL DEFAULT 0  -- Microsoft: its mail through Graph (1), not IMAP
 );
 
@@ -626,6 +627,14 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
         let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='list_id'")?.exists([])?;
         if !has {
             db.execute_batch("ALTER TABLE messages ADD COLUMN list_id TEXT;")?;
+        }
+        Ok(())
+    },
+    // 25: an account muted (#110, its Notifications tab)
+    |db| {
+        let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name='notify_muted'")?.exists([])?;
+        if !has {
+            db.execute_batch("ALTER TABLE accounts ADD COLUMN notify_muted INTEGER NOT NULL DEFAULT 0;")?;
         }
         Ok(())
     },
@@ -1315,12 +1324,12 @@ impl Store {
             params![email, display_name, provider.as_str(), host, port],
         )?;
         let id: i64 = db.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0))?;
-        let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph, nickname, shared_of, shared_via, mail_graph) = db.query_row(
+        let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph, nickname, shared_of, shared_via, mail_graph, muted) = db.query_row(
             "SELECT smtp_host, smtp_port, auth, CASE keywords WHEN 2 THEN 0 ELSE keywords END, mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of,
-                    (SELECT p.email FROM accounts p WHERE p.id = accounts.shared_of), mail_graph
+                    (SELECT p.email FROM accounts p WHERE p.id = accounts.shared_of), mail_graph, notify_muted
              FROM accounts WHERE id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, AuthKind::parse(&r.get::<_, String>(2)?), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, AuthKind::parse(&r.get::<_, String>(2)?), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?)),
         )?;
         Ok(Account {
             id,
@@ -1340,6 +1349,7 @@ impl Store {
             nickname,
             shared_of,
             shared_via,
+            muted,
         })
     }
 
@@ -1364,7 +1374,7 @@ impl Store {
         let mut stmt = db.prepare(
             "SELECT id, email, display_name, provider, imap_host, imap_port, smtp_host, smtp_port, auth,
                     CASE keywords WHEN 2 THEN 0 ELSE keywords END, mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of,
-                    (SELECT p.email FROM accounts p WHERE p.id = accounts.shared_of), mail_graph
+                    (SELECT p.email FROM accounts p WHERE p.id = accounts.shared_of), mail_graph, notify_muted
              FROM accounts ORDER BY position IS NULL, position, id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1386,6 +1396,7 @@ impl Store {
                 shared_of: r.get(14)?,
                 shared_via: r.get(15)?,
                 mail_graph: r.get(16)?,
+                muted: r.get(17)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -3584,9 +3595,9 @@ impl Store {
         Ok(self
             .rdb()
             .query_row(
-                "SELECT notify_mail, notify_details, notify_sound FROM accounts WHERE id=?1",
+                "SELECT notify_mail, notify_details, notify_sound, notify_muted FROM accounts WHERE id=?1",
                 [account_id],
-                |r| Ok(AccountNotifications { new_mail: r.get(0)?, details: r.get(1)?, sound: r.get(2)? }),
+                |r| Ok(AccountNotifications { new_mail: r.get(0)?, details: r.get(1)?, sound: r.get(2)?, muted: r.get(3)? }),
             )
             .optional()?
             .unwrap_or_default())
@@ -3594,8 +3605,8 @@ impl Store {
 
     pub fn set_account_notifications(&self, account_id: i64, n: AccountNotifications) -> Result<()> {
         self.db().execute(
-            "UPDATE accounts SET notify_mail=?2, notify_details=?3, notify_sound=?4 WHERE id=?1",
-            params![account_id, n.new_mail, n.details, n.sound],
+            "UPDATE accounts SET notify_mail=?2, notify_details=?3, notify_sound=?4, notify_muted=?5 WHERE id=?1",
+            params![account_id, n.new_mail, n.details, n.sound, n.muted],
         )?;
         Ok(())
     }
@@ -6000,7 +6011,7 @@ mod tests {
         let b = store.insert_account("team@example.net", "Team", Provider::Imap, "mail.example.net", 993).unwrap();
         // New accounts notify as Settings › Notifications says.
         assert_eq!(store.account_notifications(a.id).unwrap(), AccountNotifications::default());
-        let quiet = AccountNotifications { new_mail: false, details: false, sound: false };
+        let quiet = AccountNotifications { new_mail: false, details: false, sound: false, muted: true };
         store.set_account_notifications(b.id, quiet).unwrap();
         assert_eq!(store.account_notifications(b.id).unwrap(), quiet);
         assert_eq!(store.account_notifications(a.id).unwrap(), AccountNotifications::default(), "only that account");
@@ -7811,14 +7822,40 @@ mod tests {
              PRAGMA user_version={};",
             // before the nickname step, which is followed by the ones for shared mailboxes, for
             // search in headers, for remote ids, for the waiting copies' index, for vouched
-            // senders, for each account's notifications, for mail through Graph and for List-Ids
-            SCHEMA_VERSION - 9
+            // senders, for each account's notifications, for mail through Graph, for List-Ids and
+            // for muted accounts
+            SCHEMA_VERSION - 10
         ))
         .unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         assert_eq!(store.accounts().unwrap()[0].nickname.as_deref(), Some("Home mail"));
         assert!(!table_exists(&store.db(), "account_names").unwrap(), "the table goes");
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_database_from_before_muting_gets_its_column_unmuted() {
+        let dir = std::env::temp_dir().join(format!("mail-core-muted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let id = {
+            let store = Store::open(&dir).unwrap();
+            let id = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap().id;
+            let quiet = AccountNotifications { new_mail: false, ..AccountNotifications::default() };
+            store.set_account_notifications(id, quiet).unwrap();
+            id
+        };
+        // As version 24 left it: no column for muting.
+        let db = Connection::open(dir.join("mail.db")).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 1)).unwrap();
+        drop(db);
+        let store = Store::open(&dir).unwrap();
+        // Added, not muted; what was set before is kept.
+        assert_eq!(store.account_notifications(id).unwrap(), AccountNotifications { new_mail: false, ..AccountNotifications::default() });
+        let muted = AccountNotifications { muted: true, ..AccountNotifications::default() };
+        store.set_account_notifications(id, muted).unwrap();
+        assert_eq!(store.account_notifications(id).unwrap(), muted);
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -7837,8 +7874,9 @@ mod tests {
             "ALTER TABLE accounts DROP COLUMN notify_mail; ALTER TABLE accounts DROP COLUMN notify_details;
              ALTER TABLE accounts DROP COLUMN notify_sound;
              PRAGMA user_version={};",
-            // at 22, before the Graph step (23) and the one for List-Ids (24)
-            SCHEMA_VERSION - 2
+            // at 22, before the Graph step (23), the one for List-Ids (24) and the one for muted
+            // accounts (25)
+            SCHEMA_VERSION - 3
         ))
         .unwrap();
         drop(db);

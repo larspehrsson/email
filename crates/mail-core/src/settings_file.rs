@@ -632,7 +632,7 @@ mod tests {
         let team = s.insert_shared_account("team@example.net", m.id, "outlook.office365.com", 993).unwrap().unwrap();
         s.set_account_nickname(team, Some("Team")).unwrap();
         // Watched, not worked in: no new-mail notifications, and silent.
-        s.set_account_notifications(team, AccountNotifications { new_mail: false, details: true, sound: false }).unwrap();
+        s.set_account_notifications(team, AccountNotifications { new_mail: false, details: true, sound: false, muted: true }).unwrap();
         (s, dir)
     }
 
@@ -690,7 +690,7 @@ mod tests {
         assert!(fresh.keeps_attachments(o.id).unwrap());
         let team = accounts.iter().find(|a| a.email == "team@example.net").unwrap();
         assert_eq!((team.shared_of, team.nickname.as_deref()), (Some(m.id), Some("Team")), "under its account");
-        assert_eq!(fresh.account_notifications(team.id).unwrap(), AccountNotifications { new_mail: false, details: true, sound: false });
+        assert_eq!(fresh.account_notifications(team.id).unwrap(), AccountNotifications { new_mail: false, details: true, sound: false, muted: true });
         assert_eq!(fresh.account_notifications(g.id).unwrap(), AccountNotifications::default());
         // Set up the same: the file it makes is the one it took in.
         let again = export(&fresh, ui(), false, 1).unwrap();

@@ -297,6 +297,8 @@ export const en = {
     matchesUnread: { one: '{count} message, {unread} unread', other: '{count} messages, {unread} unread' },
     /** Beside an account's name. */
     connectionLimit: 'Connection limit reached · retrying',
+    /** Beside a muted account's name. */
+    muted: 'Muted: no notifications, unread counts in gray',
   },
   /** The sync status at the foot of the sidebar (and the rail), and its popover. */
   sync: {
@@ -895,12 +897,15 @@ export const en = {
   /** An account's Notifications tab (Settings › Accounts › its page). */
   accountNotifications: {
     tab: 'Notifications',
+    mute: 'Mute',
+    muteThis: 'Mute this account: no notifications, and its unread counts in gray',
     newMail: 'New mail',
     notify: 'Show a notification when mail arrives in its Inbox',
     details: 'Show who it’s from and the subject',
     sound: 'Play a sound',
     /** One line under them, what applies now. */
     note: {
+      muted: 'Muted: nothing notifies, not even snoozed mail coming back. Next unread passes it by.',
       allOff: 'Settings › Notifications turns them off for every account.',
       detailsOff: 'Settings › Notifications hides who it’s from for every account.',
       snoozed: 'Snoozed messages still show when they come back, as set above.',

@@ -289,6 +289,7 @@ export const de = {
     matches: { one: '{count} Nachricht', other: '{count} Nachrichten' },
     matchesUnread: { one: '{count} Nachricht, {unread} ungelesen', other: '{count} Nachrichten, {unread} ungelesen' },
     connectionLimit: 'Verbindungslimit erreicht · neuer Versuch',
+    muted: 'Stumm: keine Benachrichtigungen, ungelesene Zahlen in Grau',
   },
   sync: {
     connecting: 'Verbindung wird hergestellt…',
@@ -801,11 +802,14 @@ export const de = {
   },
   accountNotifications: {
     tab: 'Benachrichtigungen',
+    mute: 'Stumm',
+    muteThis: 'Dieses Konto stummschalten: keine Benachrichtigungen, ungelesene Zahlen in Grau',
     newMail: 'Neue E-Mails',
     notify: 'Eine Benachrichtigung zeigen, wenn E-Mails in seinem Posteingang ankommen',
     details: 'Absender und Betreff zeigen',
     sound: 'Einen Ton abspielen',
     note: {
+      muted: 'Stumm: nichts benachrichtigt, auch zurückkommende zurückgestellte Nachrichten nicht. Nächste ungelesene überspringt es.',
       allOff: 'Einstellungen › Benachrichtigungen schaltet sie für alle Konten aus.',
       detailsOff: 'Einstellungen › Benachrichtigungen blendet den Absender für alle Konten aus.',
       snoozed: 'Zurückgestellte Nachrichten erscheinen trotzdem, wenn sie zurückkommen, wie oben eingestellt.',

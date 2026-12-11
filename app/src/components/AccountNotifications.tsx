@@ -1,6 +1,6 @@
 import { createSignal, type JSX } from 'solid-js';
 import { api, errorMessage, type AccountDetails, type AccountNotifications } from '../api';
-import { notifyDetails, notifyNewMail } from '../state';
+import { notifyDetails, notifyNewMail, reloadAccounts } from '../state';
 import { t } from '../locales';
 import { accountDetailsChanged } from '../lib/accountDetails';
 
@@ -18,7 +18,11 @@ export function AccountNotificationsTab(props: { d: AccountDetails; onError: (te
     const next = { ...before, ...patch };
     setOwn(next);
     api.setAccountNotifications(props.d.id, next).then(
-      () => accountDetailsChanged(),
+      () => {
+        accountDetailsChanged();
+        // Muting shows in the sidebar and rail (the accounts' list carries it), here and in the other windows.
+        if (next.muted !== before.muted) void reloadAccounts();
+      },
       (err) => {
         setOwn(before);
         props.onError(errorMessage(err));
@@ -26,7 +30,9 @@ export function AccountNotificationsTab(props: { d: AccountDetails; onError: (te
     );
   };
   const note = () =>
-    !notifyNewMail()
+    own().muted
+      ? t('accountNotifications.note.muted')
+      : !notifyNewMail()
       ? t('accountNotifications.note.allOff')
       : !notifyDetails()
         ? t('accountNotifications.note.detailsOff')
@@ -39,15 +45,23 @@ export function AccountNotificationsTab(props: { d: AccountDetails; onError: (te
       <span class="st-field-value">{body()}</span>
     </div>
   );
+  // Muted: the others are kept as set, for when it's unmuted, but don't apply meanwhile.
+  const off = () => own().muted;
   return (
     <>
+      {row(t('accountNotifications.mute'), () => (
+        <label class="st-check">
+          <input type="checkbox" name="notify-muted" checked={own().muted} onChange={(e) => change({ muted: e.currentTarget.checked })} />
+          {t('accountNotifications.muteThis')}
+        </label>
+      ))}
       {row(t('accountNotifications.newMail'), () => (
         <label class="st-check">
           <input
             type="checkbox"
             name="notify-new-mail"
             checked={notifyNewMail() && own().newMail}
-            disabled={!notifyNewMail()}
+            disabled={!notifyNewMail() || off()}
             onChange={(e) => change({ newMail: e.currentTarget.checked })}
           />
           {t('accountNotifications.notify')}
@@ -59,7 +73,7 @@ export function AccountNotificationsTab(props: { d: AccountDetails; onError: (te
             type="checkbox"
             name="notify-details"
             checked={notifyNewMail() && notifyDetails() && own().details}
-            disabled={!notifyNewMail() || !notifyDetails()}
+            disabled={!notifyNewMail() || !notifyDetails() || off()}
             onChange={(e) => change({ details: e.currentTarget.checked })}
           />
           {t('accountNotifications.details')}
@@ -71,7 +85,7 @@ export function AccountNotificationsTab(props: { d: AccountDetails; onError: (te
             type="checkbox"
             name="notify-sound"
             checked={notifyNewMail() && own().sound}
-            disabled={!notifyNewMail()}
+            disabled={!notifyNewMail() || off()}
             onChange={(e) => change({ sound: e.currentTarget.checked })}
           />
           {t('accountNotifications.sound')}

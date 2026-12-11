@@ -786,6 +786,8 @@ export function createMockBackend(): Backend {
   const keepAttachments = new Set<number>();
   /** Each account's Notifications tab, for those changed. */
   const accountNotifications = new Map<number, AccountNotifications>();
+  /** Muted accounts (#110), in localStorage: Settings is a page of its own. */
+  const mutedAccounts = (): number[] => JSON.parse(localStorage.getItem('mock.mutedAccounts') ?? '[]');
   /** per account, messages still stored without their attachments (unset: all of them) */
   const attachmentsMissing = new Map<number, number>();
   const attachmentTimers = new Map<number, ReturnType<typeof setInterval>>();
@@ -924,6 +926,7 @@ export function createMockBackend(): Backend {
       markColor: null,
       graph: false,
       sharedOf: null,
+      muted: false,
     };
     accounts.push(acc);
     const me: Person = { name: displayName, addr: email };
@@ -2112,7 +2115,9 @@ export function createMockBackend(): Backend {
       // Imported in another page: here too.
       const imported = localStorage.getItem(MOCK_IMPORTED);
       if (imported) importSettings(JSON.parse(imported) as string[]);
-      return accounts.map((a) => ({ ...a }));
+      // Muted in another page (Settings' window) too: kept where every page sees it.
+      const muted = mutedAccounts();
+      return accounts.map((a) => ({ ...a, muted: muted.includes(a.id) }));
     },
     async add_account(a: AddAccountArgs) {
       await sleep(1100);
@@ -3335,7 +3340,7 @@ export function createMockBackend(): Backend {
           smtpDefault: !smtpOf.has(a.id),
           smtpUsual: usual ? usual.join(':') : null,
           keepAttachments: keepAttachments.has(a.id),
-          notifications: { ...(accountNotifications.get(a.id) ?? { newMail: true, details: true, sound: true }) },
+          notifications: { ...(accountNotifications.get(a.id) ?? { newMail: true, details: true, sound: true }), muted: mutedAccounts().includes(a.id) },
         };
       });
     },
@@ -3505,6 +3510,8 @@ export function createMockBackend(): Backend {
     async set_account_notifications({ accountId, notifications }) {
       await sleep(3);
       accountNotifications.set(accountId, { ...notifications });
+      const others = mutedAccounts().filter((id) => id !== accountId);
+      localStorage.setItem('mock.mutedAccounts', JSON.stringify(notifications.muted ? [...others, accountId] : others));
     },
     async set_keep_attachments({ accountId, keep }) {
       await sleep(3);

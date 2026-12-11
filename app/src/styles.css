@@ -3606,6 +3606,23 @@ html.macos .rail-top {
 .rail-btn.on {
   background: var(--sidebar-sel);
 }
+/* A muted account's counts (#110): there, but not asking for attention. The gray is laid on the
+   sidebar's color so it stays solid where a folded account's count sits over its letter. */
+.badge.muted,
+.rail-badge.muted {
+  background: linear-gradient(var(--bg-active), var(--bg-active)), var(--bg-sidebar);
+  color: var(--text-3);
+}
+/* The rail's count is smaller: one step darker to stay legible. */
+.rail-badge.muted {
+  color: var(--text-2);
+}
+.acct-muted {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+}
 .rail-badge {
   position: absolute;
   top: 2px;
@@ -3621,6 +3638,20 @@ html.macos .rail-top {
   line-height: 13px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1.5px var(--bg-sidebar);
+}
+/* A folded, muted account with no unread mail in its Inbox: the crossed-out bell where the count would be. */
+.rail-muted {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  width: 13px;
+  height: 13px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(var(--bg-active), var(--bg-active)), var(--bg-sidebar);
+  color: var(--text-2);
   box-shadow: 0 0 0 1.5px var(--bg-sidebar);
 }
 .sync-footer.compact {

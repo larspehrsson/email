@@ -289,6 +289,7 @@ export const da = {
     matches: { one: '{count} besked', other: '{count} beskeder' },
     matchesUnread: { one: '{count} besked, {unread} ulæst', other: '{count} beskeder, {unread} ulæste' },
     connectionLimit: 'Forbindelsesgrænsen er nået · prøver igen',
+    muted: 'Lydløs: ingen notifikationer, antal ulæste i gråt',
   },
   sync: {
     connecting: 'Opretter forbindelse…',
@@ -801,11 +802,14 @@ export const da = {
   },
   accountNotifications: {
     tab: 'Notifikationer',
+    mute: 'Lydløs',
+    muteThis: 'Gør denne konto lydløs: ingen notifikationer, og antal ulæste i gråt',
     newMail: 'Ny mail',
     notify: 'Vis en notifikation, når der kommer mail i dens indbakke',
     details: 'Vis, hvem den er fra, og emnet',
     sound: 'Afspil en lyd',
     note: {
+      muted: 'Lydløs: intet giver notifikationer, heller ikke udsatte beskeder, der vender tilbage. Næste ulæste springer den over.',
       allOff: 'Indstillinger › Notifikationer slår dem fra for alle konti.',
       detailsOff: 'Indstillinger › Notifikationer skjuler, hvem mailen er fra, for alle konti.',
       snoozed: 'Udsatte beskeder vises stadig, når de vender tilbage, som valgt ovenfor.',
