@@ -121,9 +121,11 @@ pub struct InlineImage {
     pub data: Vec<u8>,
 }
 
-/// The plain-text version of a message's HTML: as the parser makes it, except code and lines.
-/// A code block keeps its lines and indentation, fenced with ``` (as in Markdown, and as the
-/// composer takes it), inline code is in backticks, and a horizontal line is `---`.
+/// The plain-text version of a message's HTML: as the parser makes it, except paragraphs, code
+/// and lines. Paragraphs are a blank line apart (the parser ends each with a line break alone,
+/// which runs them together), and never more than one; a code block keeps its lines and
+/// indentation (blank ones too), fenced with ``` (as in Markdown, and as the composer takes
+/// it), inline code is in backticks, and a horizontal line is `---`.
 pub fn plain_text(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
     let mut blocks: Vec<String> = Vec::new();
@@ -144,12 +146,42 @@ pub fn plain_text(html: &str) -> String {
         at = close + "</pre>".len();
     }
     out.push_str(&inline_code_marks(&html[at..], &lower[at..]));
-    let out = quotes_marked(&rules_as_dashes(&out));
-    let mut text = mail_parser::decoders::html::html_to_text(&out);
+    let out = quotes_marked(&rules_as_dashes(&paragraphs_apart(&out)));
+    let mut text = one_blank_line(&mail_parser::decoders::html::html_to_text(&out));
     for (i, code) in blocks.iter().enumerate() {
         text = text.replace(&format!("\u{1}CODEBLOCK{i}\u{1}"), &format!("```\n{}\n```", code.trim_end_matches('\n')));
     }
     quotes_as_marks(&text)
+}
+
+/// A line break after each paragraph's end, which the parser makes a line break too: a blank
+/// line between paragraphs.
+fn paragraphs_apart(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len() + html.len() / 16);
+    let mut at = 0;
+    while let Some(i) = lower[at..].find("</p>").map(|i| at + i) {
+        out.push_str(&html[at..i + 4]);
+        out.push_str("<br>");
+        at = i + 4;
+    }
+    out.push_str(&html[at..]);
+    out
+}
+
+/// At most one blank line in a row, none at either end.
+fn one_blank_line(text: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for line in text.split('\n').map(|l| if l.trim().is_empty() { "" } else { l }) {
+        if line.is_empty() && out.last().is_none_or(|l| l.is_empty()) {
+            continue;
+        }
+        out.push(line);
+    }
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    out.join("\n")
 }
 
 const QUOTE_OPEN: &str = "\u{2}QUOTE\u{2}";
@@ -223,6 +255,12 @@ fn quotes_as_marks(text: &str) -> String {
             if !(prev_quoted && next_quoted) {
                 continue;
             }
+            // Between a nested quote and its outer one: the outer one's depth.
+            let level = |l: &str| l.chars().take_while(|&c| c == '>' || c == ' ').filter(|&c| c == '>').count();
+            let prev = cleaned.last().map_or(0, |p| level(p));
+            let next = out[i + 1..].iter().find(|n| !n.chars().all(|c| c == '>')).map_or(0, |n| level(n));
+            cleaned.push(">".repeat(prev.min(next).max(1)));
+            continue;
         }
         cleaned.push(l.clone());
     }
@@ -646,13 +684,21 @@ mod tests {
         assert!(ruled.contains("Above") && ruled.contains("---") && ruled.find("---") < ruled.find("Below"), "{ruled}");
         // A code block written with line breaks (<br>) and nothing else.
         assert_eq!(plain_text("<pre>a<br>  b</pre>").trim(), "```\na\n  b\n```");
-        // Quotes: their lines marked "> ", one a level.
+        // Quotes: their lines marked "> ", one a level, their paragraphs apart too.
         let quoted = plain_text("<p>Yes.</p><blockquote style=\"x\"><p>Lunch?</p><blockquote><p>Earlier</p></blockquote><p>Or dinner.</p></blockquote><p>Bye</p>");
         let lines: Vec<&str> = quoted.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect();
-        assert_eq!(lines, ["Yes.", "> Lunch?", "> > Earlier", "> Or dinner.", "Bye"], "{quoted}");
-        // No code: as the parser makes it.
-        let plain = "<p>Hi &amp; bye</p><ul><li>one</li></ul>";
-        assert_eq!(plain_text(plain), mail_parser::decoders::html::html_to_text(plain));
+        assert_eq!(lines, ["Yes.", "> Lunch?", ">", "> > Earlier", ">", "> Or dinner.", "Bye"], "{quoted}");
+    }
+
+    #[test]
+    fn plain_text_keeps_paragraphs_apart() {
+        // A blank line between paragraphs (the parser alone ends each with a line break, which
+        // runs them together); a line break within one stays a line break.
+        assert_eq!(plain_text("<p>One.</p><p>Two,<br>and a line.</p><p>Three.</p>"), "One.\n\nTwo,\nand a line.\n\nThree.");
+        // Empty paragraphs (blank lines typed in the composer): still one blank line.
+        assert_eq!(plain_text("<p>One.</p><p></p><p></p><p>Two.</p><p></p>"), "One.\n\nTwo.");
+        // A code block's own blank lines are kept.
+        assert_eq!(plain_text("<p>Run:</p><pre><code>a\n\n\nb</code></pre><p>Done.</p>"), "Run:\n\n```\na\n\n\nb\n```\n\nDone.");
     }
     use mail_parser::MimeHeaders;
 
