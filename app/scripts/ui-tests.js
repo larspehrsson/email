@@ -8488,7 +8488,7 @@ describe('a conversation as a chat', () => {
     }
   });
 
-  test('signatures that aren\'t learned go: one under a sign-off and the sender\'s name, and one in a signature container', async () => {
+  test('signatures that aren\'t learned go: one under a sign-off and the sender\'s name, and one in a signature container; a quote header without colons too', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
       await openChat(page, 'Seed library');
@@ -8499,6 +8499,8 @@ describe('a conversation as a chat', () => {
           ['them', 'Hi John, The seed library opens on Thursday. Could you bring the tomato seeds?'],
           ['me', 'Sure, I’ll bring two packets.'],
           ['them', 'Perfect, thanks!'],
+          // eM Client's quote header (no colons, under a rule) goes with the quote; the P.S. stays.
+          ['them', 'One more thing. P.S. The library is in the old barn.'],
         ],
       );
       assert.deepEqual(errors, []);

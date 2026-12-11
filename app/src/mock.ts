@@ -1151,6 +1151,20 @@ export function createMockBackend(): Backend {
       { from: jim, to: [me], ago: 6.5 * 3600, text: s1, snippet: 'The seed library opens on Thursday.' },
       { from: me, to: [jim], ago: 6.4 * 3600, html: `${html(s2)}<div class="signature">John Doe<br>Example Garden Club</div>` + gmail(jim, 6.5 * 3600, html(s1)), snippet: s2 },
       { from: jim, to: [me], ago: 6.3 * 3600, text: `Perfect, thanks!\n\nJim\n\n${plain(me, 6.4 * 3600, s2)}`, snippet: 'Perfect, thanks!' },
+      // As eM Client writes a reply: a P.S. and no name, then its quote header without colons
+      // under a rule, then the quote.
+      {
+        from: jim,
+        to: [me],
+        ago: 6.2 * 3600,
+        html:
+          '<div>One more thing.</div><div><br></div><div>P.S. The library is in the old barn.</div><div><br></div>' +
+          '<div x-em-replyforwardheader=""><br></div><div><div>------ Original Message ------</div>' +
+          `<div>From "John Doe" &lt;${me.addr}&gt;</div><div>To "Jim Doe" &lt;${jim.addr}&gt;</div>` +
+          `<div>Date 12/10/2026 09:26:21</div><div>Subject Re: ${sl}</div></div>` +
+          `<div x-em-quote=""><br></div><blockquote>${html(s2)}</blockquote>`,
+        snippet: 'One more thing.',
+      },
     ]);
     for (const f of [folders.get(inboxId), sent]) if (f) recount(f);
   }

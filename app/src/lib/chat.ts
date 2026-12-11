@@ -28,6 +28,9 @@ const SUBSTANTIAL = 20;
 /** Ends a reply's own text: "On … wrote:", "Le … a écrit :", or Outlook's "From: … Subject: …"
  *  block. Told by its shape (a short line ending with a colon, or "Name: value" lines), right
  *  above what's quoted, never by its words. */
+/** A rule line: "----- Original Message -----", "________________". */
+const RULE = /^\s*[-_=]{2,}.{0,40}[-_=]{2,}\s*$|^\s*[-_=]{5,}\s*$/;
+
 function attributionAbove(lines: string[], at: number): number {
   let i = at;
   while (i > 0 && !lines[i - 1]!.trim()) i--;
@@ -36,8 +39,20 @@ function attributionAbove(lines: string[], at: number): number {
   while (h > 0 && i - h < 6 && /^\s*[^\s:>][^:>]{0,24}:\s+\S/.test(lines[h - 1]!)) h--;
   if (i - h >= 2) {
     let top = h;
-    if (top > 0 && /^\s*[-_=]{2,}.{0,40}[-_=]{2,}\s*$|^\s*[-_=]{5,}\s*$/.test(lines[top - 1]!)) top--;
+    if (top > 0 && RULE.test(lines[top - 1]!)) top--;
     return top;
+  }
+  // A header block without colons under a rule (eM Client: "------ Original Message ------",
+  // then "From "Jane" <…>", "To …", "Date …", "Subject …"): two to six short lines.
+  for (let r = i, n = 0; r > 0 && n <= 6; r--) {
+    const l = lines[r - 1]!;
+    if (RULE.test(l)) {
+      if (n >= 2) return r - 1;
+      break;
+    }
+    if (!l.trim()) continue;
+    if (l.length > 120) break;
+    n++;
   }
   // "On … wrote:", on one line or broken over two.
   if (i > 0 && /:\s*$/.test(lines[i - 1]!) && lines[i - 1]!.length <= 200) {
@@ -172,10 +187,15 @@ export function withoutSignOff(text: string, name: string | null | undefined): s
     const at = filled[k]!;
     const under = filled.slice(k + 1).map((i) => lines[i]!);
     if (!isName(lines[at]!) || under.some((l) => l.trim().length > 200)) continue;
-    let cut = at;
+    // Only a name closing the message: under a sign-off, or its last line. A name on a line of
+    // its own elsewhere (in a list, as an answer) is what was written.
     const above = lines[filled[k - 1]!]!.trim();
-    if (k > 1 && (SIGN_OFF.test(above) || (above.length <= 30 && /,$/.test(above)))) cut = filled[k - 1]!;
-    return tidy(lines.slice(0, cut)) || text;
+    const signedOff = k > 1 && (SIGN_OFF.test(above) || (above.length <= 30 && /,$/.test(above)));
+    if (!signedOff && k < filled.length - 1) continue;
+    const cut = signedOff ? filled[k - 1]! : at;
+    // A P.S. under the signature is written too: kept.
+    const ps = filled.slice(k + 1).find((i) => /^\s*p\.?\s?s\b/i.test(lines[i]!));
+    return tidy([...lines.slice(0, cut), ...(ps != null ? ['', ...lines.slice(ps)] : [])]) || text;
   }
   return text;
 }
