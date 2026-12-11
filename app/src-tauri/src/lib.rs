@@ -1328,6 +1328,15 @@ fn cannot_open(app: &tauri::AppHandle, e: &anyhow::Error) {
         let _ = w.destroy();
     }
     let (title, text) = match e.downcast_ref::<mail_core::store::NewerDatabase>() {
+        Some(newer) if newer.step.is_some() => (
+            "Email needs updating",
+            format!(
+                "The mail on this computer was last opened by a newer version of Email, or by a test build with \
+                 changes this one doesn't have ({} is too old for it).\n\n\
+                 Install the latest version of Email to open it. Nothing has been changed.",
+                version_label()
+            ),
+        ),
         Some(_) => (
             "Email needs updating",
             format!(

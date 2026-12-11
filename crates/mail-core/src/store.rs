@@ -360,6 +360,13 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 );
 
+-- The schema steps the database has had, by name (`MIGRATIONS`; made by `Store::open` before
+-- the steps run).
+CREATE TABLE IF NOT EXISTS migrations (
+    name    TEXT PRIMARY KEY,
+    applied INTEGER NOT NULL
+);
+
 -- Sender pictures by domain (crate::icons): mime + data, or both NULL for "has none"; when.
 CREATE TABLE IF NOT EXISTS sender_icons (
     domain  TEXT PRIMARY KEY,
@@ -469,49 +476,54 @@ END;
 /// A new message's id, in an INSERT: past every id used before (see `message_id_floor`).
 const NEXT_MESSAGE_ID: &str = "(SELECT id + 1 FROM message_id_floor)";
 
-/// Schema versions (`PRAGMA user_version`). `SCHEMA` is always the current schema, whole:
-/// a new database gets it directly. A database at `BASE_VERSION` or later is brought up to
-/// date by the steps in `MIGRATIONS` it hasn't had (step i takes BASE_VERSION + i to the next).
-/// One older than the base isn't upgraded: it's deleted, with its bodies, and its accounts sync
-/// from scratch; one newer than this build is refused.
+/// Schema versions. `SCHEMA` is always the current schema, whole: a new database gets it
+/// directly. A database at `BASE_VERSION` or later is brought up to date by the steps in
+/// `MIGRATIONS` it hasn't had, found by name in its `migrations` table. One older than the base
+/// isn't upgraded: it's deleted, with its bodies, and its accounts sync from scratch. One that
+/// has had a step this build doesn't know (a newer build's, or another branch's) is refused.
+///
+/// `PRAGMA user_version` is still kept (the base plus the steps had), so a build from before
+/// the names refuses a database a newer one has changed; and a database from before the names
+/// had the first `user_version - BASE_VERSION` steps, which are recorded by name once.
 ///
 /// While the app has one user, the steps are folded back into `SCHEMA` now and then and the
-/// base moved up, once every machine has run them (the base is 4 since 2026-11-03). With more
-/// users this needs a stricter policy.
+/// base moved up, once every machine has run them (the base is 4 since 2026-11-03); their names
+/// then go to `FOLDED_STEPS`. With more users this needs a stricter policy.
 const BASE_VERSION: i64 = 4;
-/// Schema changes since the base, oldest first. Add one per change (and change `SCHEMA` too).
-/// A change that only adds tables (or indexes) needs no step: `SCHEMA` (all `IF NOT EXISTS`) runs
-/// at every open and adds them, and the version stays, so an older build still opens the
-/// database (it ignores tables it doesn't know). Signatures (`signatures`,
-/// `signature_defaults`) and the address book (`address_book`) came that way.
-const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
-    // 5: an account can keep its attachments for offline use
-    |db| Ok(db.execute_batch("ALTER TABLE accounts ADD COLUMN keep_attachments INTEGER NOT NULL DEFAULT 0;")?),
-    // 6: which stored bodies hold true attachments (filled in by `mark_stored_attachments`)
-    |db| Ok(db.execute_batch("ALTER TABLE messages ADD COLUMN attachments_stored INTEGER;")?),
-    // 7: attachments stored by the whole-message fallback in accounts that don't keep them go
+/// Schema changes since the base, by name, in the order they were added. Add one per change (and
+/// change `SCHEMA` too); never rename one, as databases record the names they've had. Steps
+/// added on different branches can run in either order, so a step must work whichever ran
+/// first, and do nothing to a database that already has its change (`add_column`, or check
+/// first). A change that only adds tables (or indexes) needs no step: `SCHEMA` (all `IF NOT
+/// EXISTS`) runs at every open and adds them, and an older build still opens the database (it
+/// ignores tables it doesn't know). Signatures (`signatures`, `signature_defaults`) and the
+/// address book (`address_book`) came that way.
+const MIGRATIONS: &[(&str, fn(&Connection) -> Result<()>)] = &[
+    // an account can keep its attachments for offline use
+    ("accounts keep attachments", |db| add_column(db, "accounts", "keep_attachments", "INTEGER NOT NULL DEFAULT 0")),
+    // which stored bodies hold true attachments (filled in by `mark_stored_attachments`)
+    ("attachments stored", |db| add_column(db, "messages", "attachments_stored", "INTEGER")),
+    // attachments stored by the whole-message fallback in accounts that don't keep them go
     // (`strip_unwanted_attachments`, once)
-    |db| {
+    ("attachments stored by the fallback", |db| {
         Ok(db.execute_batch(
             "UPDATE messages SET attachments_stored=2 WHERE attachments_stored=1
                AND account_id IN (SELECT id FROM accounts WHERE keep_attachments=0);",
         )?)
-    },
-    // 8: accounts can sign in with Microsoft (OAuth) instead of a password
-    |db| Ok(db.execute_batch("ALTER TABLE accounts ADD COLUMN auth TEXT NOT NULL DEFAULT 'password';")?),
-    // 9: whether the server keeps custom keywords (tags, snooze)
-    |db| Ok(db.execute_batch("ALTER TABLE accounts ADD COLUMN keywords INTEGER;")?),
-    // 10: the accounts' order and markers, set by the user
-    |db| {
-        Ok(db.execute_batch(
-            "ALTER TABLE accounts ADD COLUMN position INTEGER;
-             ALTER TABLE accounts ADD COLUMN mark_letter TEXT;
-             ALTER TABLE accounts ADD COLUMN mark_color TEXT;",
-        )?)
-    },
-    // 11: subjects with HTML character references in the header decoded (`clean_subject`);
+    }),
+    // accounts can sign in with Microsoft (OAuth) instead of a password
+    ("accounts sign in", |db| add_column(db, "accounts", "auth", "TEXT NOT NULL DEFAULT 'password'")),
+    // whether the server keeps custom keywords (tags, snooze)
+    ("accounts keywords", |db| add_column(db, "accounts", "keywords", "INTEGER")),
+    // the accounts' order and markers, set by the user
+    ("accounts order and markers", |db| {
+        add_column(db, "accounts", "position", "INTEGER")?;
+        add_column(db, "accounts", "mark_letter", "TEXT")?;
+        add_column(db, "accounts", "mark_color", "TEXT")
+    }),
+    // subjects with HTML character references in the header decoded (`clean_subject`);
     // addresses removed from the suggestions
-    |db| {
+    ("subjects decoded, addresses forgotten", |db| {
         db.execute_batch("CREATE TABLE IF NOT EXISTS forgotten_addresses (addr TEXT PRIMARY KEY);")?;
         let rows: Vec<(i64, String)> = db
             .prepare("SELECT id, subject FROM messages WHERE subject LIKE '%&%;%'")?
@@ -525,13 +537,13 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
             }
         }
         Ok(())
-    },
-    // 12: Microsoft accounts can keep tags and snooze through Graph
-    |db| Ok(db.execute_batch("ALTER TABLE accounts ADD COLUMN graph INTEGER;")?),
-    // 13: search in the text of messages (body_fts, filled by `index_bodies`)
-    |db| Ok(db.execute_batch("ALTER TABLE messages ADD COLUMN body_indexed INTEGER NOT NULL DEFAULT 0;")?),
-    // 14: settings; rules for a whole domain became opt-in, on for those who already had one
-    |db| {
+    }),
+    // Microsoft accounts can keep tags and snooze through Graph
+    ("accounts through graph", |db| add_column(db, "accounts", "graph", "INTEGER")),
+    // search in the text of messages (body_fts, filled by `index_bodies`)
+    ("search in bodies", |db| add_column(db, "messages", "body_indexed", "INTEGER NOT NULL DEFAULT 0")),
+    // settings; rules for a whole domain became opt-in, on for those who already had one
+    ("settings, domain rules", |db| {
         db.execute_batch("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);")?;
         // `remote_senders` came by `SCHEMA`, which runs after the steps: a database from before
         // it has no such table yet (and so no rules to keep on).
@@ -542,9 +554,9 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
             )?;
         }
         Ok(())
-    },
-    // 15: another address can have no signature (None), not only its own or the account's
-    |db| {
+    }),
+    // another address can have no signature (None), not only its own or the account's
+    ("identities without a signature", |db| {
         // (No table yet: `SCHEMA` makes it with them.)
         let cols: Vec<String> = db.prepare("SELECT name FROM pragma_table_info('identities')")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         for col in ["new_none", "reply_none"] {
@@ -553,10 +565,10 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
             }
         }
         Ok(())
-    },
-    // 16: an account's nickname, how the app names it apart from the sender name (kept for a
+    }),
+    // an account's nickname, how the app names it apart from the sender name (kept for a
     // while in a table of its own, `account_names`, by builds that had it)
-    |db| {
+    ("accounts nickname", |db| {
         let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name='nickname'")?.exists([])?;
         if !has {
             db.execute_batch("ALTER TABLE accounts ADD COLUMN nickname TEXT;")?;
@@ -568,51 +580,51 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
             )?;
         }
         Ok(())
-    },
-    // 17: a shared mailbox is an account opened with another's sign-in
-    |db| {
+    }),
+    // a shared mailbox is an account opened with another's sign-in
+    ("shared mailboxes", |db| {
         let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name='shared_of'")?.exists([])?;
         if !has {
             db.execute_batch("ALTER TABLE accounts ADD COLUMN shared_of INTEGER;")?;
         }
         Ok(())
-    },
-    // 18: search in the headers of messages (head_fts, filled by `index_headers`)
-    |db| {
+    }),
+    // search in the headers of messages (head_fts, filled by `index_headers`)
+    ("search in headers", |db| {
         let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='head_indexed'")?.exists([])?;
         if !has {
             db.execute_batch("ALTER TABLE messages ADD COLUMN head_indexed INTEGER NOT NULL DEFAULT 0;")?;
         }
         Ok(())
-    },
-    // 19: a folder copy's address on a server without IMAP UIDs (entries.remote_id; its index
+    }),
+    // a folder copy's address on a server without IMAP UIDs (entries.remote_id; its index
     // is in SCHEMA). Queued commands saved with `uid` read as before (`actions::Remote`).
-    |db| {
+    ("copies remote id", |db| {
         let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('entries') WHERE name='remote_id'")?.exists([])?;
         if !has {
             db.execute_batch("ALTER TABLE entries ADD COLUMN remote_id TEXT;")?;
         }
         Ok(())
-    },
-    // 20: the copies waiting for an address are those without a remote id too (a copy synced
+    }),
+    // the copies waiting for an address are those without a remote id too (a copy synced
     // through a service has none of the UIDs `entries_waiting` was for)
-    |db| {
+    ("copies waiting index", |db| {
         Ok(db.execute_batch(
             "DROP INDEX IF EXISTS entries_waiting;
              CREATE INDEX entries_waiting ON entries(folder_id) WHERE uid IS NULL AND remote_id IS NULL;",
         )?)
-    },
-    // 21: whether a message's From domain is vouched for, so its domain's picture may show
+    }),
+    // whether a message's From domain is vouched for, so its domain's picture may show
     // (filled in as bodies are stored, and for those stored before by `mark_vouched_senders`)
-    |db| {
+    ("vouched senders", |db| {
         let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='from_vouched'")?.exists([])?;
         if !has {
             db.execute_batch("ALTER TABLE messages ADD COLUMN from_vouched INTEGER;")?;
         }
         Ok(())
-    },
-    // 22: each account's notifications (its Notifications tab): new mail, details, sound
-    |db| {
+    }),
+    // each account's notifications (its Notifications tab): new mail, details, sound
+    ("account notifications", |db| {
         for column in ["notify_mail", "notify_details", "notify_sound"] {
             let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name=?1")?.exists([column])?;
             if !has {
@@ -620,12 +632,12 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
             }
         }
         Ok(())
-    },
-    // 23: an account's mail through Microsoft Graph (accounts.mail_graph), and where each of
+    }),
+    // an account's mail through Microsoft Graph (accounts.mail_graph), and where each of
     // its folders picks up again (folders.delta_link: Graph's delta link). A database that had
     // this step as 22 (builds of the Graph branch before step 22 above) is at 23 without the
     // notification columns, so they're added here too when missing.
-    |db| {
+    ("mail through graph", |db| {
         let has = |table: &str, column: &str| -> Result<bool> {
             Ok(db.prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name=?2")?.exists([table, column])?)
         };
@@ -641,30 +653,30 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
             }
         }
         Ok(())
-    },
-    // 24: a message's List-Id, so its list's mail can be counted for Unsubscribe (#117) (filled
+    }),
+    // a message's List-Id, so its list's mail can be counted for Unsubscribe (#117) (filled
     // in as bodies are stored, and for those stored before by `mark_list_ids`; the lists
     // unsubscribed from are a table of their own, `unsubscribed`, which `SCHEMA` adds)
-    |db| {
+    ("list ids", |db| {
         let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='list_id'")?.exists([])?;
         if !has {
             db.execute_batch("ALTER TABLE messages ADD COLUMN list_id TEXT;")?;
         }
         Ok(())
-    },
-    // 25: an account muted (#110, its Notifications tab)
-    |db| {
+    }),
+    // an account muted (#110, its Notifications tab)
+    ("muted accounts", |db| {
         let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name='notify_muted'")?.exists([])?;
         if !has {
             db.execute_batch("ALTER TABLE accounts ADD COLUMN notify_muted INTEGER NOT NULL DEFAULT 0;")?;
         }
         Ok(())
-    },
-    // 26: a message's sender's check (#104), so the list can mark a forged one (filled in as
+    }),
+    // a message's sender's check (#104), so the list can mark a forged one (filled in as
     // bodies are stored, and for those stored before by `mark_vouched_senders`). A database that
     // had this step as 25 (builds of #104 before step 25 above) is at 25 without the muted
     // accounts' column, so it's added here too when missing.
-    |db| {
+    ("sender checks", |db| {
         let has = |table: &str, column: &str| -> Result<bool> {
             Ok(db.prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name=?2")?.exists([table, column])?)
         };
@@ -675,9 +687,28 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
             db.execute_batch("ALTER TABLE accounts ADD COLUMN notify_muted INTEGER NOT NULL DEFAULT 0;")?;
         }
         Ok(())
-    },
+    }),
 ];
 const SCHEMA_VERSION: i64 = BASE_VERSION + MIGRATIONS.len() as i64;
+/// Steps folded into `SCHEMA` when the base moved up: a database that recorded them has their
+/// changes, so their names aren't unknown.
+const FOLDED_STEPS: &[&str] = &[];
+
+/// The steps a database has had, by name (see `MIGRATIONS`).
+const MIGRATIONS_TABLE: &str =
+    "CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied INTEGER NOT NULL);";
+
+/// Adds a column to `table` unless it's there already (a step may meet a database that has it:
+/// see `MIGRATIONS`).
+fn add_column(db: &Connection, table: &str, column: &str, decl: &str) -> Result<()> {
+    let exists = db
+        .prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name=?1"))?
+        .exists([column])?;
+    if !exists {
+        db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl};"))?;
+    }
+    Ok(())
+}
 
 /// Whether the database has the table `name`. A step that reads a table `SCHEMA` added (rather
 /// than a step) must check: `SCHEMA` runs after the steps, so an older database may not have it.
@@ -1200,23 +1231,34 @@ fn free_space(_dir: &Path) -> Option<u64> {
 }
 
 /// The mail database was last opened by a newer version of the app (its schema is ahead of this
-/// build's): refused, untouched. The app tells the user to update.
+/// build's), or by a build with a schema change this one doesn't have (`step`): refused,
+/// untouched. The app tells the user to update.
 #[derive(Debug)]
 pub struct NewerDatabase {
     pub dir: std::path::PathBuf,
     pub version: i64,
     pub supported: i64,
+    /// A step the database has had that this build doesn't know.
+    pub step: Option<String>,
 }
 
 impl std::fmt::Display for NewerDatabase {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "The mail database in {} is from a newer version of the app (schema {}; this version knows up to {}).",
-            self.dir.display(),
-            self.version,
-            self.supported
-        )
+        match &self.step {
+            Some(step) => write!(
+                f,
+                "The mail database in {} has a schema change this version doesn't know (\"{step}\"): \
+                 it was opened by a newer version of the app, or by a build with changes this one doesn't have.",
+                self.dir.display()
+            ),
+            None => write!(
+                f,
+                "The mail database in {} is from a newer version of the app (schema {}; this version knows up to {}).",
+                self.dir.display(),
+                self.version,
+                self.supported
+            ),
+        }
     }
 }
 
@@ -1242,8 +1284,19 @@ impl Store {
         let mut db = open(&dir.join("mail.db"))?;
         let fresh = !db.prepare("SELECT 1 FROM sqlite_master")?.exists([])?;
         let mut version: i64 = if fresh { SCHEMA_VERSION } else { db.query_row("PRAGMA user_version", [], |r| r.get(0))? };
+        let mut had: Vec<String> = if table_exists(&db, "migrations")? {
+            db.prepare("SELECT name FROM migrations")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        } else {
+            Vec::new()
+        };
+        if let Some(step) = had
+            .iter()
+            .find(|n| !MIGRATIONS.iter().any(|(m, _)| m == n) && !FOLDED_STEPS.contains(&n.as_str()))
+        {
+            return Err(NewerDatabase { dir: dir.to_path_buf(), version, supported: SCHEMA_VERSION, step: Some(step.clone()) }.into());
+        }
         if version > SCHEMA_VERSION {
-            return Err(NewerDatabase { dir: dir.to_path_buf(), version, supported: SCHEMA_VERSION }.into());
+            return Err(NewerDatabase { dir: dir.to_path_buf(), version, supported: SCHEMA_VERSION, step: None }.into());
         }
         if version < BASE_VERSION {
             tracing::warn!(version, "mail database older than the base schema; starting over");
@@ -1256,14 +1309,31 @@ impl Store {
             }
             db = open(&dir.join("mail.db"))?;
             version = SCHEMA_VERSION;
+            had.clear();
         }
-        while version < SCHEMA_VERSION {
+        if had.is_empty() {
+            // New, or from before the steps had names: it has had the first steps, as many as
+            // its version says (all of them, new).
             let tx = db.transaction()?;
-            MIGRATIONS[(version - BASE_VERSION) as usize](&tx)?;
-            version += 1;
+            tx.execute_batch(MIGRATIONS_TABLE)?;
+            for (name, _) in &MIGRATIONS[..(version - BASE_VERSION) as usize] {
+                tx.execute("INSERT INTO migrations (name, applied) VALUES (?1, unixepoch())", [name])?;
+                had.push(name.to_string());
+            }
+            tx.commit()?;
+        }
+        for (name, step) in MIGRATIONS {
+            if had.iter().any(|n| n == name) {
+                continue;
+            }
+            let tx = db.transaction()?;
+            step(&tx)?;
+            tx.execute("INSERT INTO migrations (name, applied) VALUES (?1, unixepoch())", [name])?;
+            had.push(name.to_string());
+            let version = BASE_VERSION + MIGRATIONS.iter().filter(|(m, _)| had.iter().any(|n| n == m)).count() as i64;
             tx.execute_batch(&format!("PRAGMA user_version={version};"))?;
             tx.commit()?;
-            tracing::info!(version, "mail database upgraded");
+            tracing::info!(step = name, "mail database upgraded");
         }
         db.execute_batch(SCHEMA)?;
         db.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
@@ -7698,7 +7768,7 @@ mod tests {
                  CREATE TABLE identities (id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, email TEXT NOT NULL,
                    name TEXT NOT NULL, new_sig INTEGER, reply_sig INTEGER, is_default INTEGER NOT NULL DEFAULT 0);
                  DROP TABLE signature_defaults; DROP TABLE signatures;
-                 DROP TABLE remote_senders; DROP TABLE settings;
+                 DROP TABLE remote_senders; DROP TABLE settings; DROP TABLE migrations;
                  PRAGMA user_version={BASE_VERSION};"
             ))
             .unwrap();
@@ -7714,17 +7784,19 @@ mod tests {
         assert!(waiting.contains("remote_id IS NULL"), "copies with a remote id aren't waiting: {waiting}");
         drop(store);
         assert_eq!(version(&dir), SCHEMA_VERSION);
+        assert_eq!(steps_had(&dir).len(), MIGRATIONS.len(), "each step recorded by name");
         // Someone who had a rule for a domain before they became a setting keeps them working.
         {
             let db = Connection::open(dir.join("mail.db")).unwrap();
             db.execute_batch(&format!(
-                "DROP TABLE settings; INSERT INTO remote_senders (addr) VALUES ('@example.net');
+                "DROP TABLE settings; DROP TABLE migrations; INSERT INTO remote_senders (addr) VALUES ('@example.net');
                  PRAGMA user_version={};",
                 13 // before step 14 (settings)
             ))
             .unwrap();
         }
         assert!(Store::open(&dir).unwrap().domain_rules().unwrap());
+        assert_eq!(steps_had(&dir).len(), MIGRATIONS.len(), "the 9 steps it had by its version, then the rest");
         // From a newer build: refused, untouched.
         set_version(&dir, SCHEMA_VERSION + 1);
         assert!(Store::open(&dir).is_err());
@@ -7735,6 +7807,80 @@ mod tests {
         assert!(store.accounts().unwrap().is_empty());
         drop(store);
         assert_eq!(version(&dir), SCHEMA_VERSION);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The names of the schema steps the database in `dir` has had (see `MIGRATIONS`).
+    fn steps_had(dir: &Path) -> Vec<String> {
+        let db = Connection::open(dir.join("mail.db")).unwrap();
+        let mut q = db.prepare("SELECT name FROM migrations").unwrap();
+        q.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    #[test]
+    fn schema_steps_have_unique_names_and_do_nothing_to_a_database_that_has_them() {
+        let names: std::collections::HashSet<&str> = MIGRATIONS.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names.len(), MIGRATIONS.len(), "each step's name is its own");
+        // Steps from different branches meet databases that already have the other's change:
+        // each one, run again on a database with the whole schema, changes nothing.
+        let dir = std::env::temp_dir().join(format!("mail-core-test-steps-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        drop(Store::open(&dir).unwrap());
+        let db = Connection::open(dir.join("mail.db")).unwrap();
+        let schema = |db: &Connection| -> Vec<String> {
+            let mut q = db.prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name").unwrap();
+            q.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        let before = schema(&db);
+        for (name, step) in MIGRATIONS {
+            step(&db).unwrap_or_else(|e| panic!("step \"{name}\" again: {e:#}"));
+            assert_eq!(schema(&db), before, "step \"{name}\" again changed the schema");
+        }
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_schema_step_from_another_branch_runs_when_the_branches_meet() {
+        // A database that had the steps up to the last but one, then another branch's (the
+        // last), meets a build with both: the one it missed runs, though it came earlier.
+        let dir = std::env::temp_dir().join(format!("mail-core-test-branch-steps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
+        drop(store);
+        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 2];
+        assert_eq!(missed, "muted accounts", "the test drops that step's column");
+        {
+            let db = Connection::open(dir.join("mail.db")).unwrap();
+            db.execute("DELETE FROM migrations WHERE name=?1", [missed]).unwrap();
+            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 1)).unwrap();
+        }
+        let store = Store::open(&dir).unwrap();
+        let id = store.accounts().unwrap()[0].id;
+        assert!(!store.account_notifications(id).unwrap().muted, "the column is back, unmuted");
+        drop(store);
+        assert!(steps_had(&dir).iter().any(|n| n == missed));
+        let version: i64 = Connection::open(dir.join("mail.db")).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_database_with_a_schema_step_this_build_lacks_is_refused_untouched() {
+        let dir = std::env::temp_dir().join(format!("mail-core-test-unknown-step-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        drop(Store::open(&dir).unwrap());
+        // Another branch's step: the version is no higher, but the name is unknown.
+        Connection::open(dir.join("mail.db"))
+            .unwrap()
+            .execute("INSERT INTO migrations (name, applied) VALUES ('a step from elsewhere', 0)", [])
+            .unwrap();
+        let err = Store::open(&dir).err().expect("refused");
+        let newer = err.downcast_ref::<NewerDatabase>().expect("a NewerDatabase");
+        assert_eq!(newer.step.as_deref(), Some("a step from elsewhere"));
+        assert!(err.to_string().contains("a build with changes this one doesn't have"), "{err}");
+        assert_eq!(steps_had(&dir).len(), MIGRATIONS.len() + 1, "untouched");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -7874,7 +8020,7 @@ mod tests {
                  CREATE INDEX entries_waiting ON entries(folder_id) WHERE uid IS NULL;
              CREATE TABLE account_names (account_id INTEGER PRIMARY KEY, name TEXT NOT NULL);
              INSERT INTO account_names VALUES ({id}, 'Home mail');
-             PRAGMA user_version={};",
+             DROP TABLE migrations; PRAGMA user_version={};",
             // before the nickname step, which is followed by the ones for shared mailboxes, for
             // search in headers, for remote ids, for the waiting copies' index, for vouched
             // senders, for each account's notifications, for mail through Graph, for List-Ids and
@@ -7903,7 +8049,7 @@ mod tests {
         };
         // As version 24 left it: no column for muting (the senders' checks step comes after).
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 2)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 2)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         // Added, not muted; what was set before is kept.
@@ -7945,7 +8091,7 @@ mod tests {
         // step adds it, and the background batches fill it in.
         drop(store);
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; PRAGMA user_version={};", SCHEMA_VERSION - 1)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 1)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         let auth = |id: i64| -> Option<i64> { store.rdb().query_row("SELECT sender_auth FROM messages WHERE id=?1", [id], |r| r.get(0)).unwrap() };
@@ -7969,7 +8115,7 @@ mod tests {
         db.execute_batch(&format!(
             "ALTER TABLE accounts DROP COLUMN notify_mail; ALTER TABLE accounts DROP COLUMN notify_details;
              ALTER TABLE accounts DROP COLUMN notify_sound;
-             PRAGMA user_version={};",
+             DROP TABLE migrations; PRAGMA user_version={};",
             // at 22, before the Graph step (23), the one for List-Ids (24), the one for muted
             // accounts (25) and the one for senders' checks (26)
             SCHEMA_VERSION - 4
@@ -7993,7 +8139,7 @@ mod tests {
         // As a build of #104 left it: its step (the sender_auth column) as 25, so at 25 without
         // the muted accounts' column; the step for muted accounts (25) is skipped, as done.
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 1)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 1)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         assert_eq!(store.accounts().unwrap().len(), 1, "the accounts read, the column there");
