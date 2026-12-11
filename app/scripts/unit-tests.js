@@ -651,6 +651,35 @@ test("chat: a signature under its writer's name and a sign-off goes, where it is
   const long = `Hi.\nJane\n${'word '.repeat(50)}`;
   assert.equal(withoutSignOff(long, 'Jane Doe'), long);
   assert.equal(withoutSignOff('Hi.\nJane', ''), 'Hi.\nJane');
+  // A name that doesn't close the message is what was written: in a list, or as an answer.
+  assert.equal(withoutSignOff('Who is coming?\nJane\nJim\nJohn', 'Jane Doe'), 'Who is coming?\nJane\nJim\nJohn');
+  assert.equal(withoutSignOff('Who will drive?\n\nJane\n\nI can take four people.', 'Jane Doe'), 'Who will drive?\n\nJane\n\nI can take four people.');
+  // A P.S. under the signature stays.
+  assert.equal(withoutSignOff('See you Saturday.\n\nThanks,\nJane\nPhone: +1 555 0100\n\nP.S. Bring the tickets!', 'Jane Doe'), 'See you Saturday.\n\nP.S. Bring the tickets!');
+});
+
+test('chat: a quote header without colons, under a rule, goes with the quote', () => {
+  // As eM Client writes it: "------ Original Message ------", then "From", "To", "Date", "Subject".
+  const first = 'Could you bring the tomato seeds on Thursday?';
+  const reply = [
+    'Sure, two packets.',
+    '',
+    '------ Original Message ------',
+    '',
+    'From "Jane Doe" <jane.doe@example.com>',
+    '',
+    'To "John Doe" <john.doe@example.com>',
+    '',
+    'Date 12/10/2026 09:26:21',
+    '',
+    'Subject Seed library',
+    '',
+    `>${first}`,
+  ].join('\n');
+  assert.deepEqual(newText(reply, [first]), { text: 'Sure, two packets.', own: 'Sure, two packets.', cut: true });
+  // A rule in what was written, with lines under it that aren't a header, isn't one.
+  const notes = 'Agenda\n-----\nSeeds\nTools\nCompost\nSoil\nWater\nSun\nRain\n\n> ' + first;
+  assert.equal(newText(notes, [first]).text, 'Agenda\n-----\nSeeds\nTools\nCompost\nSoil\nWater\nSun\nRain');
 });
 
 test('chat: a sender’s signature is what all their messages end with', () => {
