@@ -365,6 +365,20 @@ const SCENES = [
     },
   },
   {
+    // A conversation as a chat (#131): each message's new text in a bubble, the box at the bottom.
+    name: 'chat',
+    query: '&chat',
+    themes: ['light', 'dark'],
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Saturday")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.waitForTimeout(700);
+      await shot(page);
+    },
+  },
+  {
     // Its Notifications tab, muted: the other choices kept, but off meanwhile.
     name: 'mute-settings',
     query: '&shared',

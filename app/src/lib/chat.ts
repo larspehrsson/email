@@ -1,0 +1,156 @@
+// A conversation as a chat (#131): what's new in each message, found by comparing it with the
+// messages before it in the same conversation, not by recognizing phrases. A reply's quote is
+// text the conversation already has, whatever the language or the mail program that wrote it;
+// a sender's signature is what their messages keep ending with.
+//
+// No imports: the unit tests run this as is (scripts/unit-tests.js).
+
+/** A line as compared: without quote marks, spacing or case. */
+export function normLine(line: string): string {
+  return line.replace(/^[\s>]+/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** A picture in a message's text (an inline image, as the chat reads HTML): a line of its own,
+ *  named by its content, so the same picture in two messages (a signature's logo, a quote's
+ *  copy) is the same line. */
+export const PICTURE = /^\u0001pic:([0-9a-z]+)\u0001$/;
+export function pictureLine(src: string): string {
+  // FNV-1a over the whole source: the same picture, the same name.
+  let h = 0x811c9dc5;
+  for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 0x01000193);
+  return `\u0001pic:${(h >>> 0).toString(36)}${src.length.toString(36)}\u0001`;
+}
+const isPicture = (l: string) => PICTURE.test(l.replace(/^[\s>]+/, '').trim());
+
+/** A line long enough that finding it in an earlier message means it was quoted. */
+const SUBSTANTIAL = 20;
+
+/** Ends a reply's own text: "On … wrote:", "Le … a écrit :", or Outlook's "From: … Subject: …"
+ *  block. Told by its shape (a short line ending with a colon, or "Name: value" lines), right
+ *  above what's quoted, never by its words. */
+function attributionAbove(lines: string[], at: number): number {
+  let i = at;
+  while (i > 0 && !lines[i - 1]!.trim()) i--;
+  // Header lines ("From: …", "Sent: …"), two to six of them, maybe under a rule.
+  let h = i;
+  while (h > 0 && i - h < 6 && /^\s*[^\s:>][^:>]{0,24}:\s+\S/.test(lines[h - 1]!)) h--;
+  if (i - h >= 2) {
+    let top = h;
+    if (top > 0 && /^\s*[-_=]{2,}.{0,40}[-_=]{2,}\s*$|^\s*[-_=]{5,}\s*$/.test(lines[top - 1]!)) top--;
+    return top;
+  }
+  // "On … wrote:", on one line or broken over two.
+  if (i > 0 && /:\s*$/.test(lines[i - 1]!) && lines[i - 1]!.length <= 200) {
+    let top = i - 1;
+    if (top > 0 && lines[top - 1]!.trim() && !/[.!?]\s*$/.test(lines[top - 1]!) && lines[top - 1]!.length + lines[top]!.length <= 200) top--;
+    return top;
+  }
+  return at;
+}
+
+export interface NewText {
+  /** what this message adds to the conversation */
+  text: string;
+  /** what its writer wrote, the sign-off too: all above the quote (to learn their signature) */
+  own: string;
+  /** something was left out (a quote, a signature) */
+  cut: boolean;
+}
+
+/**
+ * What message `text` adds, given the earlier messages' texts: its trailing quote (lines the
+ * conversation already has, or marked with ">", and the attribution above them), and a "-- "
+ * signature, left out. A reply written between quoted lines keeps them (they're what it
+ * answers); only the quote after its last answer goes. Nothing left: the whole text.
+ */
+export function newText(text: string, earlier: readonly string[]): NewText {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const known = new Set<string>();
+  for (const e of earlier) for (const l of e.split('\n')) {
+    const n = normLine(l);
+    if (n && !isPicture(l)) known.add(n);
+  }
+  const quoted = (l: string) => /^\s*>/.test(l) || known.has(normLine(l));
+  // A "-- " signature at the very end, under the quote (as many mail programs put it, below
+  // a reply written on top): set aside first, so the quote above it is found.
+  let bottom = lines.length;
+  for (let i = lines.length - 1; i > 0; i--) {
+    if (/^\s*>/.test(lines[i]!)) break;
+    if (/^--\s?$/.test(lines[i]!)) {
+      bottom = i;
+      break;
+    }
+  }
+  // The quote at the end: from the bottom up, while each line is blank, marked or known (or a
+  // picture: the quote's copy of one, left out with it).
+  let k = bottom;
+  while (k > 0 && (!lines[k - 1]!.trim() || quoted(lines[k - 1]!) || isPicture(lines[k - 1]!))) k--;
+  let above = lines.length;
+  let end = lines.length;
+  // A quote only if there's something to it: a marked line, or a long line seen before (a
+  // short one, "Thanks!", may well be said again).
+  const tail = lines.slice(k, bottom);
+  if (tail.some((l) => /^\s*>/.test(l) || normLine(l).length >= SUBSTANTIAL)) {
+    above = end = attributionAbove(lines, k);
+    // A sign-off already said in an earlier message ("Best,", the name), just above: never the
+    // reply's first line ("+1", said by everyone before, is still what this one says).
+    const first = lines.findIndex((l) => l.trim());
+    while (end - 1 > first && (!lines[end - 1]!.trim() || known.has(normLine(lines[end - 1]!)))) end--;
+  }
+  // A signature after the standard "-- " line.
+  const sigOf = (ls: string[]) => {
+    const sig = ls.findIndex((l) => /^--\s?$/.test(l));
+    return sig > 0 ? ls.slice(0, sig) : ls;
+  };
+  const out = tidy(sigOf(lines.slice(0, end)));
+  const own = tidy(sigOf(lines.slice(0, above)));
+  if (!out) return { text: tidy(lines), own: own || tidy(lines), cut: false };
+  return { text: out, own, cut: out !== tidy(lines) };
+}
+
+/** Lines joined, without blank lines at either end or more than one in a row. */
+function tidy(lines: string[]): string {
+  return lines
+    .map((l) => l.replace(/\s+$/, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** The closing lines every one of `texts` ends with (a sender's signature, learned from their
+ *  messages in the conversation): none unless there are two texts, and never all of one. */
+export function commonTail(texts: readonly string[]): string[] {
+  if (texts.length < 2) return [];
+  const split = texts.map((t) => t.split('\n').filter((l) => l.trim()));
+  const tail: string[] = [];
+  for (let i = 1; ; i++) {
+    const at = split.map((ls) => ls[ls.length - i]);
+    if (at.some((l) => l == null) || split.some((ls) => ls.length <= i)) break;
+    const n = normLine(at[0]!);
+    if (!n || at.some((l) => normLine(l!) !== n)) break;
+    tail.unshift(at[0]!);
+  }
+  return tail;
+}
+
+/** `text` without the closing lines `tail` (as commonTail found them). */
+export function withoutTail(text: string, tail: readonly string[]): string {
+  if (!tail.length) return text;
+  const lines = text.split('\n');
+  let i = lines.length;
+  for (let j = tail.length - 1; j >= 0; j--) {
+    while (i > 0 && !lines[i - 1]!.trim()) i--;
+    if (i === 0 || normLine(lines[i - 1]!) !== normLine(tail[j]!)) return text;
+    i--;
+  }
+  return tidy(lines.slice(0, i)) || text;
+}
+
+/** A conversation that reads like a chat, to suggest showing it as one: at least three
+ *  messages, between two to four people, and no one of them doing all the talking. */
+export function chatLike(senders: readonly string[]): boolean {
+  if (senders.length < 3) return false;
+  const count = new Map<string, number>();
+  for (const s of senders) count.set(s.toLowerCase(), (count.get(s.toLowerCase()) ?? 0) + 1);
+  return count.size >= 2 && count.size <= 4 && Math.max(...count.values()) <= senders.length - 1;
+}
