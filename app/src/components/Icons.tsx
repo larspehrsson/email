@@ -329,6 +329,13 @@ export const HighlighterIcon = (p: P) => (
     <path d="M10 2.5 13 5.5 7.5 11H5V8.5ZM5 11l-2 2" />
   </Svg>
 );
+export const SmileIcon = (p: P) => (
+  <Svg {...p}>
+    <circle cx="8" cy="8" r="5.8" />
+    <path d="M5.6 9.6a3 3 0 0 0 4.8 0" />
+    <path d="M6 6.3v.4M10 6.3v.4" />
+  </Svg>
+);
 export function RoleIcon(props: { role: FolderRole } & P) {
   switch (props.role) {
     case 'inbox':

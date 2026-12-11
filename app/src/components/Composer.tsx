@@ -39,7 +39,7 @@ import { GMAIL_LIMIT } from '../lib/compose';
 import { MOD } from '../lib/shortcuts';
 import { DRAG, platform } from '../lib/platform';
 import { confirmDialog } from './Actions';
-import { CloseIcon, ForwardIcon, HighlighterIcon, LinkIcon, MailIcon, PaperclipIcon, ReplyAllIcon, ReplyIcon, TrashIcon } from './Icons';
+import { CloseIcon, ForwardIcon, HighlighterIcon, LinkIcon, MailIcon, PaperclipIcon, ReplyAllIcon, ReplyIcon, SmileIcon, TrashIcon } from './Icons';
 import { AutoHeightFrame } from './AutoHeightFrame';
 import { buildSrcdoc } from './Reader';
 import { fmtSize } from '../lib/format';
@@ -607,7 +607,7 @@ function Toolbar(props: {
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => setEmojiOpen(!emojiOpen())}
           >
-            ☺
+            <SmileIcon size={15} />
           </button>
           <Show when={emojiOpen()}>
             <EmojiPicker ref={(el) => (emojiEl = el)} onPick={insertEmoji} />

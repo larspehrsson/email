@@ -510,7 +510,7 @@ describe('compose', () => {
       const w = await popup;
       w.on('pageerror', (e) => errors.push(e.message));
       await w.locator('.cmp-editor .ProseMirror').waitFor();
-      for (const name of ['Link', 'Highlight']) {
+      for (const name of ['Link', 'Highlight', 'Emoji']) {
         const b = w.getByRole('button', { name, exact: true });
         assert.equal(await b.locator('svg').count(), 1, `${name}: an icon`);
         assert.doesNotMatch(await b.innerText(), /\p{Extended_Pictographic}/u, `${name}: no emoji`);
