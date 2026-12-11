@@ -1457,7 +1457,7 @@ export function createMockBackend(): Backend {
   if (typeof window !== 'undefined') {
     const w = window as unknown as {
       __clickNotification: (subjectOrId: string | number, gone?: boolean) => boolean;
-      __setSender: (id: number, name: string, addr: string) => boolean;
+      __setSender: (id: number, name?: string, addr?: string) => boolean;
       __olderInConversation: (role: FolderRole) => { id: number; subject: string } | null;
       __busySync: (listMs: number, everyMs: number) => void;
       __stopBusySync: () => void;
@@ -1558,12 +1558,15 @@ export function createMockBackend(): Backend {
       emit('messages-changed', { folderIds: [inbox.id] });
       return (folderMsgs.get(inbox.id) ?? [])[0]?.subject ?? '';
     };
-    // A message as from someone else (the chat's sides, #131: as from the user's other account).
-    w.__setSender = (id: number, name: string, addr: string) => {
+    // A message as from someone else (the chat's sides, #131: as from the user's other account);
+    // without a name and address, only said to have changed (the list loaded again).
+    w.__setSender = (id: number, name?: string, addr?: string) => {
       const m = byId.get(id);
       if (!m) return false;
-      m.fromName = name;
-      m.fromAddr = addr;
+      if (name != null && addr != null) {
+        m.fromName = name;
+        m.fromAddr = addr;
+      }
       emit('messages-changed', { folderIds: [m.folderId] });
       return true;
     };

@@ -154,8 +154,19 @@ export function ChatView(props: { messages: MessageSummary[]; threadId: number; 
   };
   /** The chat: its messages in the Inbox, and the user's replies (in Sent), oldest first. One
    *  archived or deleted is ordinary mail again, out of it. */
+  // Each message as the one first loaded with its id: the conversation is loaded again on every
+  // change (a message marked read as it shows, sync), and new copies would make every bubble
+  // again, each loading its words again, the chat shrinking and growing under the reader.
+  const kept = new Map<number, MessageSummary>();
   const shown = createMemo(() =>
-    props.messages.filter((m) => m.draftId == null && (m.folderId === props.folderId || folderById(m.folderId)?.role === 'sent')),
+    props.messages
+      .filter((m) => m.draftId == null && (m.folderId === props.folderId || folderById(m.folderId)?.role === 'sent'))
+      .map((m) => {
+        const k = kept.get(m.id);
+        if (k && k.fromAddr === m.fromAddr && k.folderId === m.folderId) return k;
+        kept.set(m.id, m);
+        return m;
+      }),
   );
   const other = createMemo(() => [...shown()].reverse().find((m) => !mine(m)) ?? null);
   const [text, setText] = createSignal('');
@@ -191,6 +202,8 @@ export function ChatView(props: { messages: MessageSummary[]; threadId: number; 
   // scrolled up to read.
   let itemsEl!: HTMLDivElement;
   let atBottom = true;
+  /** When the user last scrolled (wheel, keys, the scroll bar, a finger); Infinity while dragging. */
+  let userScrolled = -Infinity;
   const toBottom = () => {
     scrollEl.scrollTop = scrollEl.scrollHeight;
   };
@@ -297,7 +310,19 @@ export function ChatView(props: { messages: MessageSummary[]; threadId: number; 
         classList={{ 'chat-waiting': !ready() }}
         ref={scrollEl}
         tabIndex={-1}
-        onScroll={() => ready() && (atBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 40)}
+        onScroll={() => {
+          // Back at the bottom: kept there again. Away from it: only when the user scrolled
+          // (not the view's own moves as bubbles grow or shrink).
+          if (!ready()) return;
+          const end = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 40;
+          if (end) atBottom = true;
+          else if (performance.now() - userScrolled < 600) atBottom = false;
+        }}
+        onWheel={(e) => e.deltaY < 0 && (userScrolled = performance.now())}
+        onKeyDown={(e) => ['ArrowUp', 'PageUp', 'Home', ' '].includes(e.key) && (userScrolled = performance.now())}
+        onPointerDown={() => (userScrolled = Infinity)}
+        onPointerUp={() => (userScrolled = performance.now())}
+        onTouchMove={() => (userScrolled = performance.now())}
       >
         <div class="chat-items" ref={itemsEl}>
         <For each={shown()}>

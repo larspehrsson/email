@@ -4544,7 +4544,8 @@ describe('chat view', () => {
     page.locator('.chats-pane .chat-scroll').evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight);
 
   test('Cmd/Ctrl+Shift+C and the menu open the Chat tab and go back; it shows at the bottom and is kept', async () => {
-    // (`&mac`: the menu's events, as the macOS build sends them.)
+    // (`&mac`: the menu's events, as the macOS build sends them. It makes the app macOS's too, so
+    // the key is ⌘⇧C whatever runs the test: Meta, not ControlOrMeta, which is Ctrl on Linux.)
     const { page, errors, close } = await open({ threaded: true, query: '&mac' });
     try {
       // Every frame: a chat drawn with a bubble still without its words (filling in one by one).
@@ -4563,16 +4564,57 @@ describe('chat view', () => {
       assert.ok((await fromBottom(page)) < 2, 'at the bottom when it shows');
       // Kept: back to it, the same view (not loaded again bubble by bubble).
       await page.locator('.chats-pane .chat-scroll').evaluate((e) => (e.dataset.mark = 'kept'));
-      await page.keyboard.press('ControlOrMeta+Shift+C');
+      await page.keyboard.press('Meta+Shift+C');
       await page.locator('.contacts-layer.layer-away').waitFor({ state: 'attached' });
       await page.locator('.folder-layer .row').first().waitFor();
-      await page.keyboard.press('ControlOrMeta+Shift+C');
+      await page.keyboard.press('Meta+Shift+C');
       await page.locator('.chats-pane .chat-scroll[data-mark="kept"]').waitFor();
       // The menu's item too.
       await page.evaluate(() => window.__menu('chats'));
       await page.locator('.contacts-layer.layer-away').waitFor({ state: 'attached' });
       await page.evaluate(() => window.__menu('chats'));
       await page.locator('.contacts-layer:not(.layer-away) .chats-pane').waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('kept at the bottom through reloads and the view\'s own moves; the user scrolling up stops it', async () => {
+    const { page, errors, close } = await open({ threaded: true });
+    try {
+      await openChat(page, '.conv-head');
+      await page.locator('.chats-pane .chat-scroll:not(.chat-waiting)').waitFor();
+      const grow = (px) =>
+        page.locator('.chats-pane .chat-bubble').last().evaluate((b, h) => {
+          const d = document.createElement('div');
+          d.style.height = `${h}px`;
+          b.append(d);
+        }, px);
+      // The conversation loaded again (a message marked read, sync): the same bubbles, not made again.
+      await page.locator('.chats-pane .chat-bubble').first().evaluate((b) => (b.dataset.mark = 'kept'));
+      const id = await page.evaluate(() => JSON.parse(localStorage.getItem('mock.chats'))[0]);
+      assert.ok(await page.evaluate((x) => window.__setSender(x), id));
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator('.chats-pane .chat-bubble[data-mark="kept"]').count(), 1, 'the bubbles kept');
+      // The view's own move up (not the user's): still kept at the bottom as a bubble grows.
+      await grow(600);
+      await page.waitForFunction(() => {
+        const e = document.querySelector('.chats-pane .chat-scroll');
+        return e.scrollHeight - e.scrollTop - e.clientHeight < 2;
+      });
+      await page.locator('.chats-pane .chat-scroll').evaluate((e) => (e.scrollTop -= 200));
+      await page.waitForTimeout(100);
+      await grow(300);
+      await page.waitForTimeout(300);
+      assert.ok((await fromBottom(page)) < 2, `at the bottom: ${await fromBottom(page)} px above it`);
+      // The user scrolling up: left where they are.
+      await page.locator('.chats-pane .chat-scroll').hover();
+      await page.mouse.wheel(0, -400);
+      await page.waitForTimeout(300);
+      await grow(300);
+      await page.waitForTimeout(300);
+      assert.ok((await fromBottom(page)) > 300, 'left where the user scrolled to');
       assert.deepEqual(errors, []);
     } finally {
       await close();
