@@ -404,10 +404,20 @@ export function sendingToast(id: number, sendAt: number, undone: (draft: unknown
   });
 }
 
+/** A reply's quote with only `inner` under the attribution, in place of the whole original. */
+export function shortQuote(quoteHtml: string, inner: string): string {
+  const doc = new DOMParser().parseFromString(quoteHtml, 'text/html');
+  const bq = doc.querySelector('div.gmail_quote > blockquote');
+  if (!bq) return quoteHtml;
+  bq.innerHTML = inner;
+  return doc.body.innerHTML;
+}
+
 /** A reply to message `id` (to everyone with `all`) with `html` as its text, sent from where it
  *  is: what Reply makes (the account, the address it came to, the recipients, the quote under
- *  it), without a compose window or a signature. Waits for Undo as Settings says. */
-export async function sendReplyNow(id: number, all: boolean, html: string, files: FileInfo[] = []): Promise<{ id: number; sendAt: number }> {
+ *  it), without a compose window or a signature. Waits for Undo as Settings says.
+ *  `quote`: what to quote of the original, as HTML, in place of all of it. */
+export async function sendReplyNow(id: number, all: boolean, html: string, files: FileInfo[] = [], quote?: string): Promise<{ id: number; sendAt: number }> {
   const mode = all ? 'replyAll' : 'reply';
   const r = await api.replyContext(id, mode);
   const c: ComposeState = {
@@ -423,7 +433,7 @@ export async function sendReplyNow(id: number, all: boolean, html: string, files
     html,
     replyingTo: r.replyingTo,
     forwarding: null,
-    quoteHtml: r.quoteHtml,
+    quoteHtml: quote ? shortQuote(r.quoteHtml, quote) : r.quoteHtml,
     quoteRemote: r.remoteAllowed,
     fwdAttachments: [],
     files,

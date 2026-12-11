@@ -368,12 +368,27 @@ export function ChatView(props: {
 
   // Each line a paragraph, as Enter makes one in the compose window: the reply looks the same
   // wherever it's read (blank lines in between add nothing).
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const html = (text: string) =>
     text
       .split('\n')
       .map((l) => l.trim())
       .filter(Boolean)
-      .map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`)
+      .map((p) => `<p>${esc(p)}</p>`)
+      .join('');
+
+  /** What a reply quotes: the bubble it answers, as shown (no pictures), not the whole message
+   *  with the history quoted under it. Lines marked with ">" as a quote within it. */
+  const quoteOf = (text: string) =>
+    text
+      .split(/\n\s*\n/)
+      .map((p) => p.split('\n').filter((l) => l.trim() && !PICTURE.test(l.trim())))
+      .filter((ls) => ls.length)
+      .map((ls) => {
+        const q = ls.every((l) => /^\s*>/.test(l));
+        const body = ls.map((l) => esc((q ? l.replace(/^\s*>\s?/, '') : l).trim())).join('<br>');
+        return q ? `<blockquote><p>${body}</p></blockquote>` : `<p>${body}</p>`;
+      })
       .join('');
 
   async function send() {
@@ -385,7 +400,8 @@ export function ChatView(props: {
     setBusy(true);
     try {
       const pictures = pasted.map((p) => `<p><img src="${p.src}" width="${p.width}" height="${p.height}"></p>`).join('');
-      const q = await sendReplyNow(to.id, people() > 1, html(text) + pictures, sending);
+      const quote = quoteOf(shown().get(to.id)?.text ?? '');
+      const q = await sendReplyNow(to.id, people() > 1, html(text) + pictures, sending, quote || undefined);
       setDraft('');
       setFiles([]);
       setPics([]);

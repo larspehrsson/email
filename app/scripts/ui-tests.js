@@ -8509,6 +8509,38 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a reply from the chat quotes only the bubble it answers, not the history under it', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      await page.locator('.chat-row').nth(3).locator('.chat-p').first().waitFor();
+      const box = page.locator('.chat-box textarea');
+      await box.click();
+      await page.keyboard.type('Got it, see you there');
+      await box.press('Enter');
+      await page.locator('.toast', { hasText: 'Sending…' }).waitFor();
+      // As it goes out: the text, then the quote.
+      const html = await page.evaluate(() => {
+        const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html + x.draft.quoteHtml);
+        return all[all.length - 1];
+      });
+      const doc = await page.evaluate((h) => {
+        const d = new DOMParser().parseFromString(h, 'text/html');
+        return {
+          attr: d.querySelector('.gmail_attr')?.textContent ?? '',
+          quote: [...(d.querySelector('div.gmail_quote > blockquote')?.children ?? [])].map((e) => e.outerHTML),
+        };
+      }, html);
+      assert.match(html, /^<p>Got it, see you there<\/p>/);
+      assert.match(doc.attr, /wrote:$/);
+      assert.deepEqual(doc.quote, ['<p>One more thing.</p>', '<p>P.S. The library is in the old barn.</p>']);
+      assert.doesNotMatch(html, /Original Message|two packets|tomato seeds/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the whole message: its button stays where it was, and in sight while it scrolls', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
