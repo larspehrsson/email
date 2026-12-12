@@ -8611,7 +8611,9 @@ describe('a conversation as a chat', () => {
           r.setEnd(n, i + 'the tomato seeds'.length);
           getSelection().removeAllRanges();
           getSelection().addRange(r);
-          const at = r.getBoundingClientRect();
+          // On its first line: the middle of a selection that wraps (fonts differ from one
+          // system to another) can fall between its lines, off the words.
+          const at = r.getClientRects()[0];
           return { x: at.left + at.width / 2, y: at.top + at.height / 2 };
         }
       });
@@ -8636,7 +8638,9 @@ describe('a conversation as a chat', () => {
           r.setEnd(n, i + 'the tomato seeds'.length);
           getSelection().removeAllRanges();
           getSelection().addRange(r);
-          const at = r.getBoundingClientRect();
+          // On its first line: the middle of a selection that wraps (fonts differ from one
+          // system to another) can fall between its lines, off the words.
+          const at = r.getClientRects()[0];
           return { x: at.left + at.width / 2, y: at.top + at.height / 2 };
         }
       });
