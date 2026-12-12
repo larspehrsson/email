@@ -1031,6 +1031,10 @@ export function createMockBackend(): Backend {
   /** Tests: a reply from Jane coming into a `?chat` sample now, its body not yet downloaded (as
    *  new mail is, for a moment); its id. Set by `addChatSamples`. */
   let chatArrival: ((subject: string, text: string) => number | null) | null = null;
+  /** Tests: the messages whose body was asked for (`get_message`). */
+  const bodiesRead = new Set<number>();
+  /** Tests: how long a body takes to read (the real app's can take most of a second). */
+  let bodyDelay = 6;
 
   /** The `?chat` samples: a back-and-forth with Jane, and a plan between three. */
   function addChatSamples(accountId: number, inboxId: number) {
@@ -1244,6 +1248,18 @@ export function createMockBackend(): Backend {
         snippet: 'One more thing.',
       },
     ]);
+    // A long back-and-forth (#131): more than fills the chat, so it opens with the newest and
+    // reads older ones as it's scrolled up. Each quotes the one before, as replies do.
+    const bc = 'Book club';
+    const said = Array.from({ length: 30 }, (_, i) => `Book club note ${i + 1}: ${i % 2 ? 'I liked that chapter.' : 'What did you think of the ending?'}`);
+    place(
+      bc,
+      said.map((x, i) => {
+        const who = i % 2 ? me : jane;
+        const prior = i ? plain(i % 2 ? jane : me, 9 * 3600 - (i - 1) * 60, said[i - 1]!) : '';
+        return { from: who, to: [i % 2 ? jane : me], ago: 9 * 3600 - i * 60, text: prior ? `${x}\n\n${prior}` : x, snippet: x };
+      }),
+    );
     for (const f of [folders.get(inboxId), sent]) if (f) recount(f);
   }
 
@@ -1703,6 +1719,8 @@ export function createMockBackend(): Backend {
       __stopBusySync: () => void;
       __newInboxMail: () => string;
       __chatArrival: (subject: string, text: string) => number | null;
+      __bodiesRead: () => number[];
+      __bodyDelay: (ms: number) => void;
       __askClose: (quit: boolean) => boolean;
       __mcpAsk: (c: EventMap['mcp-confirm']) => Promise<boolean>;
       __pendingActions: (list: { accountId: number; commands: number }[]) => void;
@@ -1793,6 +1811,8 @@ export function createMockBackend(): Backend {
     };
     // New mail in the first account's Inbox; the newest one's subject.
     w.__chatArrival = (subject, text) => chatArrival?.(subject, text) ?? null;
+    w.__bodiesRead = () => [...bodiesRead];
+    w.__bodyDelay = (ms) => (bodyDelay = ms);
     w.__newInboxMail = () => {
       const acc = accounts[0]!;
       deliverNewMail(acc);
@@ -2767,7 +2787,8 @@ export function createMockBackend(): Backend {
       return { messages: shown.map((m) => ({ ...m, fromVouched: vouchedFor(m), senderFailed: !isOwn(m) && forged(m.fromAddr) })), hiddenOther, hiddenTrash };
     },
     async get_message({ id, allowRemote }) {
-      await sleep(6);
+      bodiesRead.add(id);
+      await sleep(bodyDelay);
       const m = byId.get(id);
       if (!m) return null;
       // Flat list: archive the opened message itself (conversation cards are handled above).

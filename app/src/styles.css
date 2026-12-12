@@ -1891,7 +1891,7 @@ body.resizing iframe {
 .chat-row.mine {
   justify-content: flex-end;
 }
-.chat-log.live .chat-row {
+.chat-log.live .chat-row.came-in {
   animation: chat-in 220ms var(--ease);
 }
 @keyframes chat-in {
