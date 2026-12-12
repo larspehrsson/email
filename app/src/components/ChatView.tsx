@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type FileInfo, type FolderRole, type MessageDetail, type MessageSummary } from '../api';
 import { createMessageBody } from '../lib/body';
@@ -161,7 +161,7 @@ const textOf = (d: MessageDetail) => (d.html ? htmlText(d.html) : (d.text ?? '')
 
 /** A message not shown as a bubble (a reaction, or one that may be): its body fetched and its
  *  text read all the same; read once it's in, as its badge is then in sight. */
-function Unseen(props: { m: MessageSummary; onText: (full: string) => void }) {
+function Unseen(props: { m: MessageSummary; onText: (full: string) => void; /** not in sight at all */ unseen?: boolean }) {
   const body = createMessageBody(props.m.id);
   const readAt = readChangeCount();
   let marked = false;
@@ -169,7 +169,7 @@ function Unseen(props: { m: MessageSummary; onText: (full: string) => void }) {
     const s = body.shown();
     if (!s) return;
     props.onText(textOf(s.d));
-    if (marked) return;
+    if (marked || props.unseen) return;
     marked = true;
     if (untrack(() => props.m.unread) && readChangeCount() === readAt) api.setRead(props.m.id, true).catch(() => {});
   });
@@ -205,21 +205,80 @@ export function ChatView(props: {
     return { name: f?.displayName ?? t('conversationView.anotherFolder'), role: f?.role ?? null };
   };
 
+  // ---- what's read and shown: the newest messages, as many as fill the chat and a screen more,
+  // older ones as it's scrolled up. A long conversation's messages can be large (every reply
+  // carrying the pictures quoted before it), so they're not all read at once.
+  const BATCH = 5;
+  /** The oldest message shown: it and those after it are the bubbles. */
+  const [fromId, setFromId] = createSignal<number | null>(null);
+  let lastFrom = 0;
+  const fromIdx = createMemo(() => {
+    const list = props.messages;
+    const id = fromId();
+    const at = id == null ? -1 : list.findIndex((m) => m.id === id);
+    if (at >= 0) return (lastFrom = at);
+    if (id != null) return (lastFrom = Math.max(0, Math.min(lastFrom, list.length - 1)));
+    // At first: the newest few, and every one not read yet.
+    const unread = list.findIndex((m) => m.unread);
+    return (lastFrom = Math.max(0, Math.min(list.length - BATCH, unread < 0 ? list.length : unread)));
+  });
+  createEffect(() => {
+    const list = props.messages;
+    if (fromId() == null && list.length) setFromId(list[fromIdx()]!.id);
+  });
+  /** The oldest bubble: older ones read come in above all at once, once they're all read, so
+   *  what's in sight moves once (and is put back) rather than with each. */
+  const [bubblesFromId, setBubblesFromId] = createSignal<number | null>(null);
+  const bubblesFrom = createMemo(() => {
+    const id = bubblesFromId();
+    const at = id == null ? -1 : props.messages.findIndex((m) => m.id === id);
+    return at >= 0 ? Math.max(at, fromIdx()) : fromIdx();
+  });
+  /** Read but not shown: what the bubbles are compared with (the message before the oldest, and
+   *  those they reply to) when it's older than them. */
+  const comparedOnly = createMemo(() => {
+    const list = props.messages;
+    const start = fromIdx();
+    const ids = new Set<number>();
+    if (start > 0) ids.add(list[start - 1]!.id);
+    const index = new Map(list.map((m, i) => [m.id, i]));
+    for (const m of list.slice(start)) {
+      const r = m.repliesTo != null ? index.get(m.repliesTo) : undefined;
+      if (r != null && r < start) ids.add(m.repliesTo!);
+    }
+    return list.filter((m) => ids.has(m.id));
+  });
+
   /** Every bubble's text: what's new against the messages before it, then without the closing
    *  lines all of a sender's messages share (their signature, learned from what they wrote above
    *  each quote). A message waits for the texts of those before it. */
   const shown = createMemo(() => {
     const out = new Map<number, Shown>();
     const own = new Map<number, string>();
-    const earlier: string[] = [];
     const bySender = new Map<string, number[]>();
-    for (const m of props.messages) {
+    const list = props.messages;
+    const index = new Map(list.map((m, i) => [m.id, i]));
+    for (let i = fromIdx(); i < list.length; i++) {
+      const m = list[i]!;
       const full = texts[m.id];
-      if (full == null) break;
+      if (full == null) continue;
+      // Compared with the message before it and the one it replies to: what it quotes is in
+      // them (each quoting those before), so the rest of the conversation needn't be read.
+      const earlier: string[] = [];
+      const r = m.repliesTo != null ? index.get(m.repliesTo) : undefined;
+      if (r != null && r < i - 1) {
+        const t = texts[m.repliesTo!];
+        if (t == null) continue;
+        earlier.push(t);
+      }
+      if (i > 0) {
+        const t = texts[list[i - 1]!.id];
+        if (t == null) continue;
+        earlier.push(t);
+      }
       const n = newText(full, earlier);
       out.set(m.id, { text: n.text, full, cut: n.cut });
       own.set(m.id, n.own);
-      earlier.push(full);
       const k = m.fromAddr.toLowerCase();
       bySender.set(k, [...(bySender.get(k) ?? []), m.id]);
     }
@@ -272,12 +331,15 @@ export function ChatView(props: {
   /** Messages that came in while the chat is open, until their body is in (at most a few
    *  seconds): one may turn out to be a reaction, so it isn't shown as a bubble first. */
   const [arriving, setArriving] = createSignal(new Set<number>());
+  /** Messages that came in while the chat is open: they slide in (older ones loaded above don't). */
+  const cameIn = new Set<number>();
   {
     let seen: Set<number> | null = null;
     createEffect(
       on(
         () => props.messages,
         (list) => {
+          if (seen) for (const m of list) if (!seen.has(m.id)) cameIn.add(m.id);
           const fresh = seen ? list.filter((m) => !seen!.has(m.id) && !m.hasBody).map((m) => m.id) : [];
           seen = new Set(list.map((m) => m.id));
           if (!fresh.length) return;
@@ -297,7 +359,7 @@ export function ChatView(props: {
     return !shown().has(m.id) && mayBeReaction(m.snippet);
   };
   /** The messages shown as bubbles. */
-  const list = createMemo(() => props.messages.filter((m) => !hidden(m)));
+  const list = createMemo(() => props.messages.slice(bubblesFrom()).filter((m) => !hidden(m)));
 
   const people = createMemo(() => new Set(props.messages.filter((m) => !mine(m) && !reactions().has(m.id)).map((m) => m.fromAddr.toLowerCase())).size);
   /** A bubble chosen to answer (Reply on its menu), and what of it: the part selected, else
@@ -361,6 +423,10 @@ export function ChatView(props: {
     }
     return out;
   });
+  /** The runs by their first message: a run's bubbles stay as they are while runs come in above
+   *  it (older messages) or it grows (a new one). */
+  const runKeys = createMemo(() => runs().map((r) => r[0]!.id), [], { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
+  const runById = createMemo(() => new Map(runs().map((r) => [r[0]!.id, r])));
 
   // ---- scrolling: opened at the newest; kept there while it is, as bodies load and replies come
   let scrollEl!: HTMLDivElement;
@@ -375,25 +441,68 @@ export function ChatView(props: {
     if (scrollEl.scrollHeight - top - scrollEl.clientHeight < 48) stick = true;
     else if (top < lastTop) stick = false;
     lastTop = top;
+    if (top < scrollEl.clientHeight * 2) older();
   };
   const toBottom = () => {
     if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
   };
   // A bubble acted on (archived, tagged…) stays where it was on screen while the change lands,
   // whatever grows around it (its folder's mark), rather than the end being followed.
-  let anchor: { el: HTMLElement; top: number; until: number } | null = null;
-  const holdPlace = (el: HTMLElement) => {
-    anchor = { el, top: el.getBoundingClientRect().top, until: performance.now() + 5000 };
+  // Held by its message, so it's found again should its bubble be made anew. A scroll since
+  // (the user's, or a bubble keeping its own button in place) moves where it's held.
+  let anchor: { mid: string; top: number; until: number; at: number } | null = null;
+  const rowOf = (mid: string) => inner?.querySelector<HTMLElement>(`.chat-row[data-mid="${mid}"]`) ?? null;
+  const holdPlace = (el: HTMLElement, ms = 5000) => {
+    const row = el.closest<HTMLElement>('.chat-row');
+    if (row?.dataset.mid) anchor = { mid: row.dataset.mid, top: row.getBoundingClientRect().top, until: performance.now() + ms, at: scrollEl.scrollTop };
+  };
+  /** Puts the held bubble back where it was on screen; false when none is held. */
+  const keepPlace = () => {
+    const row = anchor && performance.now() < anchor.until ? rowOf(anchor.mid) : null;
+    if (!anchor || !row) {
+      anchor = null;
+      return false;
+    }
+    anchor.top -= scrollEl.scrollTop - anchor.at;
+    const by = row.getBoundingClientRect().top - anchor.top;
+    if (by) scrollEl.scrollTop += by;
+    anchor.at = scrollEl.scrollTop;
+    return true;
   };
   const ro = new ResizeObserver(() => {
-    if (anchor && anchor.el.isConnected && performance.now() < anchor.until) {
-      scrollEl.scrollTop += anchor.el.getBoundingClientRect().top - anchor.top;
-      return;
-    }
-    anchor = null;
-    if (stick) toBottom();
+    if (!keepPlace() && stick) toBottom();
+    older();
   });
   onCleanup(() => ro.disconnect());
+  // Older messages: once every one read has its text (so what they fill is known), the next
+  // few while they fill less than the chat and two screens more, or the chat is scrolled to
+  // within two screens of its top, so they're mostly in before the top is reached. Read, they
+  // come in above all at once, the bubble at the top staying where it is on screen. What's above
+  // the view is measured where it will be: the held bubble put back, or the end while it's
+  // followed (the chat is scrolled there after the layout, and bodies already read come in
+  // before it).
+  const settled = () => props.messages.slice(fromIdx()).every((m) => shown().has(m.id));
+  const older = () => {
+    if (!scrollEl || !settled()) return;
+    keepPlace();
+    const room = scrollEl.clientHeight;
+    if (!room) return;
+    const i = fromIdx();
+    if (bubblesFrom() > i) {
+      // A bubble already held (one acted on, opened) stays the one held.
+      const top = inner.querySelector<HTMLElement>('.chat-row');
+      if (anchor) anchor.until = Math.max(anchor.until, performance.now() + 1000);
+      else if (top && !stick) holdPlace(top, 1000);
+      setBubblesFromId(props.messages[i]!.id);
+      return;
+    }
+    if (i <= 0) return;
+    const above = stick ? scrollEl.scrollHeight - room : scrollEl.scrollTop;
+    if (scrollEl.scrollHeight >= room * 3 && above > room * 2) return;
+    if (bubblesFromId() == null) setBubblesFromId(props.messages[i]!.id);
+    setFromId(props.messages[Math.max(0, i - BATCH)]!.id);
+  };
+  createEffect(on([shown, fromIdx], () => queueMicrotask(older)));
   /** Shown once: from then on, a message that comes in slides in. */
   const [live, setLive] = createSignal(false);
   const settle = setTimeout(() => setLive(true), 600);
@@ -624,9 +733,12 @@ export function ChatView(props: {
             ro.observe(inner);
           }}
         >
-          {/* By position, each run's bubbles by message: a bubble stays as its run grows. */}
-          <Index each={runs()}>
-            {(run) => (
+          {/* Each run by its first message, its bubbles by message: a bubble stays as runs come in
+              above it or its run grows. */}
+          <For each={runKeys()}>
+            {(key) => {
+              const run = () => runById().get(key) ?? [];
+              return (
               <>
                 <Show when={at(run()[0]!.id).day}>
                   {(label) => (
@@ -649,6 +761,7 @@ export function ChatView(props: {
                         actions={{ ...props.actions(m), onReply: () => answer(m.id, shown().get(m.id)?.text ?? '') }}
                         onAct={holdPlace}
                         onReply={(text) => answer(m.id, text)}
+                        cameIn={cameIn.has(m.id)}
                         reactions={reactionsOn().get(m.id) ?? []}
                         revealed={revealed().has(m.id)}
                         onReactions={(badge) => {
@@ -665,10 +778,15 @@ export function ChatView(props: {
                   </For>
                 </div>
               </>
-            )}
-          </Index>
+              );
+            }}
+          </For>
           {/* What isn't a bubble (a reaction), read all the same: its text, and its body fetched. */}
-          <For each={props.messages.filter(hidden)}>{(m) => <Unseen m={m} onText={(full) => setTexts(m.id, full)} />}</For>
+          <For each={props.messages.slice(fromIdx()).filter(hidden)}>{(m) => <Unseen m={m} onText={(full) => setTexts(m.id, full)} />}</For>
+          {/* What the bubbles are compared with, older than them: read, not shown (nor marked read). */}
+          <For each={comparedOnly()}>{(m) => <Unseen m={m} unseen onText={(full) => setTexts(m.id, full)} />}</For>
+          {/* Older ones being read, not shown until they all are (nor marked read till then). */}
+          <For each={props.messages.slice(fromIdx(), bubblesFrom()).filter((m) => !hidden(m))}>{(m) => <Unseen m={m} unseen onText={(full) => setTexts(m.id, full)} />}</For>
         </div>
       </div>
       {/* React: a row of emoji over the bubble, + for the picker. */}
@@ -859,6 +977,8 @@ function Bubble(props: {
   onAct: (bubble: HTMLElement) => void;
   /** Reply on its menu: what to answer (the part selected in it, else all it shows). */
   onReply: (text: string) => void;
+  /** It came in while the chat is open: it slides in. */
+  cameIn: boolean;
   /** Reactions to it (#131): each message and its emoji; and whether they're shown as messages
    *  too (their badge clicked). */
   reactions: { m: MessageSummary; emoji: string }[];
@@ -901,7 +1021,7 @@ function Bubble(props: {
   });
 
   return (
-    <div class="chat-row" classList={{ mine: props.mine, first: props.first, last: props.last }} data-mid={id}>
+    <div class="chat-row" classList={{ mine: props.mine, first: props.first, last: props.last, 'came-in': props.cameIn }} data-mid={id}>
       <Show when={!props.mine}>
         <div class="chat-avatar" />
       </Show>

@@ -8439,6 +8439,12 @@ describe('a conversation as a chat', () => {
     await page.locator('.conv-head .chat-switch').click();
     await page.locator('.chat-row').first().waitFor();
     await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+    // Older ones come in above, a few at a time, until the chat is filled: until they stop.
+    for (let last = -1, k = await page.locator('.chat-row').count(); k !== last; ) {
+      last = k;
+      await page.waitForTimeout(300);
+      k = await page.locator('.chat-row').count();
+    }
   };
 
   test('each message shows only what it adds, whatever quoted it; the switch suggests it, and it is remembered', async () => {
@@ -8594,6 +8600,103 @@ describe('a conversation as a chat', () => {
       await box.press('Enter');
       await page.waitForFunction((n) => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length >= n, 2);
       assert.equal((await lastSent()).replyingTo, newer);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a long chat reads only what fills it, newest first; scrolled up, older ones come in above, what was in sight staying put', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await page.setViewportSize({ width: 1400, height: 700 });
+      await openChat(page, 'Book club');
+      const scroll = page.locator('.chat-scroll');
+      const rows = page.locator('.chat-row');
+      // Settled: as many as fill the chat and a screen more, not all 30, the newest at the end.
+      await page.waitForFunction(() => {
+        const el = document.querySelector('.chat-scroll');
+        return el.scrollHeight >= el.clientHeight * 2 && !document.querySelector('.chat-bubble.loading');
+      });
+      await page.waitForTimeout(300);
+      const n = await rows.count();
+      assert.ok(n >= 5 && n < 30, `${n} bubbles`);
+      assert.match(await rows.last().innerText(), /Book club note 30:/);
+      // Read: those shown, and the one before the oldest (what it's compared with); not the rest.
+      const read = await page.evaluate(() => window.__bodiesRead().length);
+      assert.ok(read <= n + 2, `${read} bodies read for ${n} bubbles`);
+      // Each still shows only what it adds.
+      assert.equal(await page.locator('.chat-quote').count(), 0);
+      // Scrolled to the top: older ones come in above, the bubble that was at the top staying
+      // where it was on screen.
+      const top = await rows.first().getAttribute('data-mid');
+      const before = await scroll.evaluate((el, id) => {
+        el.scrollTop = 0;
+        return document.querySelector(`.chat-row[data-mid="${id}"]`).getBoundingClientRect().top;
+      }, top);
+      await page.waitForFunction((k) => document.querySelectorAll('.chat-row').length > k, n);
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.waitForTimeout(200);
+      const after = await page.locator(`.chat-row[data-mid="${top}"]`).evaluate((e) => e.getBoundingClientRect().top);
+      assert.ok(Math.abs(after - before) < 2, `moved from ${before} to ${after}`);
+      // And so on, up to the first.
+      for (let i = 0; i < 10 && !(await page.locator('.chat-row', { hasText: 'Book club note 1:' }).count()); i++) {
+        await scroll.evaluate((el) => (el.scrollTop = 0));
+        await page.waitForTimeout(250);
+      }
+      assert.equal(await rows.count(), 30);
+      assert.equal(await page.locator('.chat-quote').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a long chat opened again reads no more than the first time, though its bodies are in at once', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await page.setViewportSize({ width: 1400, height: 700 });
+      await openChat(page, 'Book club');
+      await page.waitForTimeout(500);
+      const n = await page.locator('.chat-row').count();
+      const read = await page.evaluate(() => window.__bodiesRead().length);
+      // Another conversation, then back: it opens as a chat, as it was.
+      await page.locator('.row', { hasText: 'Saturday' }).first().click();
+      await page.locator('.chat-row').first().waitFor({ state: 'detached' });
+      await page.locator('.row', { hasText: 'Book club' }).first().click();
+      await page.locator('.chat-row').first().waitFor();
+      await page.waitForTimeout(500);
+      const again = await page.locator('.chat-row').count();
+      assert.ok(again < 30 && again <= n + 5, `${again} bubbles, ${n} the first time`);
+      const now = await page.evaluate(() => window.__bodiesRead().length);
+      assert.ok(now <= read + 5, `${now} bodies read, ${read} the first time`);
+      assert.match(await page.locator('.chat-row').last().innerText(), /Book club note 30:/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('older ones coming in slowly above: what was in sight stays put until they are all in', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await page.setViewportSize({ width: 1400, height: 700 });
+      await openChat(page, 'Book club');
+      await page.waitForTimeout(500);
+      const rows = page.locator('.chat-row');
+      const n = await rows.count();
+      // Over a second each, as a large message can take: the batch takes longer than 5 s.
+      await page.evaluate(() => window.__bodyDelay(1100));
+      const top = await rows.first().getAttribute('data-mid');
+      const [before] = await page.locator('.chat-scroll').evaluate((el, id) => {
+        el.scrollTop = 0;
+        return [document.querySelector(`.chat-row[data-mid="${id}"]`).getBoundingClientRect().top, el.scrollTop];
+      }, top);
+      await page.waitForFunction((k) => document.querySelectorAll('.chat-row').length >= k + 5, n, { timeout: 20000 });
+      // Until they've all come in (another batch, while what's above is less than a screen).
+      for (let last = -1, k = await rows.count(); k !== last; await page.waitForTimeout(2500)) [last, k] = [k, await rows.count()];
+      const after = await page.locator(`.chat-row[data-mid="${top}"]`).evaluate((e) => e.getBoundingClientRect().top);
+      assert.ok(Math.abs(after - before) < 2, `moved from ${before} to ${after}`);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -8867,7 +8970,12 @@ describe('a conversation as a chat', () => {
     try {
       await page.setViewportSize({ width: 1400, height: 300 });
       await openChat(page, 'Saturday');
-      const row = page.locator('.chat-row').nth(1);
+      // John's first answer: older than what fills this short window, so it comes in scrolled up.
+      const row = page.locator('.chat-row', { hasText: 'What time were you thinking?' });
+      for (let i = 0; i < 20 && !(await row.count()); i++) {
+        await page.locator('.chat-scroll').evaluate((el) => (el.scrollTop = 0));
+        await page.waitForTimeout(100);
+      }
       const more = row.locator('.chat-more');
       await row.scrollIntoViewIfNeeded();
       await row.hover();
