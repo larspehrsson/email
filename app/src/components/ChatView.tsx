@@ -1,8 +1,8 @@
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
-import { api, errorMessage, type FileInfo, type FolderRole, type MessageSummary } from '../api';
+import { api, errorMessage, type FileInfo, type FolderRole, type MessageDetail, type MessageSummary } from '../api';
 import { createMessageBody } from '../lib/body';
-import { commonTail, newText, PICTURE, pictureLine, withoutSignOff, withoutTail } from '../lib/chat';
+import { PICTURE, commonTail, mayBeReaction, newText, pictureLine, reactionEmoji, withoutSignOff, withoutTail } from '../lib/chat';
 import { GMAIL_LIMIT, sendingToast, sendReplyNow } from '../lib/compose';
 import { onFileDropOn, pickFiles } from '../lib/windows';
 import { pastedPictures, scalePicture } from '../lib/pictures';
@@ -154,6 +154,28 @@ interface Shown {
   cut: boolean;
 }
 
+/** A message's whole text: from its HTML, as the writer saw it, when there is one (a plain-text
+ *  part may have lost its paragraphs: one made from HTML often has a line break where a
+ *  paragraph ended). */
+const textOf = (d: MessageDetail) => (d.html ? htmlText(d.html) : (d.text ?? ''));
+
+/** A message not shown as a bubble (a reaction, or one that may be): its body fetched and its
+ *  text read all the same; read once it's in, as its badge is then in sight. */
+function Unseen(props: { m: MessageSummary; onText: (full: string) => void }) {
+  const body = createMessageBody(props.m.id);
+  const readAt = readChangeCount();
+  let marked = false;
+  createEffect(() => {
+    const s = body.shown();
+    if (!s) return;
+    props.onText(textOf(s.d));
+    if (marked) return;
+    marked = true;
+    if (untrack(() => props.m.unread) && readChangeCount() === readAt) api.setRead(props.m.id, true).catch(() => {});
+  });
+  return null;
+}
+
 /** The emoji a reaction offers first (#131); + opens the picker for any other. */
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
@@ -183,21 +205,6 @@ export function ChatView(props: {
     return { name: f?.displayName ?? t('conversationView.anotherFolder'), role: f?.role ?? null };
   };
 
-  /** Reactions (#131), by the message they react to: shown on it, not as bubbles of their own. */
-  const reactionsOn = createMemo(() => {
-    const ids = new Set(props.messages.map((m) => m.id));
-    const out = new Map<number, MessageSummary[]>();
-    for (const m of props.messages) {
-      if (m.reaction && m.reactsTo != null && ids.has(m.reactsTo)) out.set(m.reactsTo, [...(out.get(m.reactsTo) ?? []), m]);
-    }
-    return out;
-  });
-  /** The messages shown as bubbles: all but the reactions. */
-  const list = createMemo(() => {
-    const reactions = new Set([...reactionsOn().values()].flat().map((m) => m.id));
-    return reactions.size ? props.messages.filter((m) => !reactions.has(m.id)) : props.messages;
-  });
-
   /** Every bubble's text: what's new against the messages before it, then without the closing
    *  lines all of a sender's messages share (their signature, learned from what they wrote above
    *  each quote). A message waits for the texts of those before it. */
@@ -206,7 +213,7 @@ export function ChatView(props: {
     const own = new Map<number, string>();
     const earlier: string[] = [];
     const bySender = new Map<string, number[]>();
-    for (const m of list()) {
+    for (const m of props.messages) {
       const full = texts[m.id];
       if (full == null) break;
       const n = newText(full, earlier);
@@ -226,7 +233,7 @@ export function ChatView(props: {
       }
     }
     // A signature under the writer's name and a sign-off, where it wasn't learned.
-    for (const m of list()) {
+    for (const m of props.messages) {
       const s = out.get(m.id);
       if (!s) continue;
       const text = withoutSignOff(s.text, m.fromName);
@@ -235,7 +242,64 @@ export function ChatView(props: {
     return out;
   });
 
-  const people = createMemo(() => new Set(list().filter((m) => !mine(m)).map((m) => m.fromAddr.toLowerCase())).size);
+  // ---- reactions (#131): shown on the message they answer, not as bubbles of their own
+  /** Each reaction: the earlier message here it answers (its In-Reply-To; not a reaction itself)
+   *  and its emoji. One sent as a reaction (Gmail's format, RFC 9078's), or a reply that is only
+   *  an emoji (one to three, its quote and signature gone), as programs without reactions send. */
+  const reactions = createMemo(() => {
+    const out = new Map<number, { on: number; emoji: string }>();
+    const index = new Map(props.messages.map((m, i) => [m.id, i]));
+    props.messages.forEach((m, i) => {
+      const on = m.repliesTo;
+      if (on == null || (index.get(on) ?? i) >= i || out.has(on)) return;
+      const s = shown().get(m.id);
+      const emoji = m.reaction || (s ? reactionEmoji(s.text) : null);
+      if (emoji) out.set(m.id, { on, emoji });
+    });
+    return out;
+  });
+  /** Each bubble's reactions, in the order they came. */
+  const reactionsOn = createMemo(() => {
+    const out = new Map<number, { m: MessageSummary; emoji: string }[]>();
+    for (const m of props.messages) {
+      const r = reactions().get(m.id);
+      if (r) out.set(r.on, [...(out.get(r.on) ?? []), { m, emoji: r.emoji }]);
+    }
+    return out;
+  });
+  /** Bubbles whose reactions are shown as messages too (their badge clicked). */
+  const [revealed, setRevealed] = createSignal(new Set<number>());
+  /** Messages that came in while the chat is open, until their body is in (at most a few
+   *  seconds): one may turn out to be a reaction, so it isn't shown as a bubble first. */
+  const [arriving, setArriving] = createSignal(new Set<number>());
+  {
+    let seen: Set<number> | null = null;
+    createEffect(
+      on(
+        () => props.messages,
+        (list) => {
+          const fresh = seen ? list.filter((m) => !seen!.has(m.id) && !m.hasBody).map((m) => m.id) : [];
+          seen = new Set(list.map((m) => m.id));
+          if (!fresh.length) return;
+          setArriving(new Set([...arriving(), ...fresh]));
+          setTimeout(() => setArriving(new Set([...arriving()].filter((id) => !fresh.includes(id)))), 5000);
+        },
+      ),
+    );
+  }
+  /** Not a bubble: a reaction (unless its bubble's are shown); and, until that's known, a
+   *  message just come in without its body, or one whose first words are emoji while its text
+   *  is read, so a reaction doesn't show as a bubble and then go. */
+  const hidden = (m: MessageSummary) => {
+    const r = reactions().get(m.id);
+    if (r) return !revealed().has(r.on);
+    if (!m.hasBody && arriving().has(m.id)) return true;
+    return !shown().has(m.id) && mayBeReaction(m.snippet);
+  };
+  /** The messages shown as bubbles. */
+  const list = createMemo(() => props.messages.filter((m) => !hidden(m)));
+
+  const people = createMemo(() => new Set(props.messages.filter((m) => !mine(m) && !reactions().has(m.id)).map((m) => m.fromAddr.toLowerCase())).size);
   /** A bubble chosen to answer (Reply on its menu), and what of it: the part selected, else
    *  all it shows. Shown over the box, and quoted in the reply. */
   const [answering, setAnswering] = createSignal<{ id: number; text: string } | null>(null);
@@ -244,7 +308,7 @@ export function ChatView(props: {
   const replyTo = createMemo(() => {
     const msgs = list();
     const chosen = answering();
-    return (chosen && msgs.find((m) => m.id === chosen.id)) || ([...msgs].reverse().find((m) => !mine(m)) ?? msgs[msgs.length - 1] ?? null);
+    return (chosen && msgs.find((m) => m.id === chosen.id)) || ([...msgs].reverse().find((m) => !mine(m) && !reactions().has(m.id)) ?? msgs[msgs.length - 1] ?? null);
   });
   /** The chosen bubble, while it's still in the conversation. */
   const answered = createMemo(() => {
@@ -563,10 +627,17 @@ export function ChatView(props: {
                         group={people() > 1}
                         shown={shown().get(m.id)}
                         where={whereOf(m)}
-                        actions={props.actions(m)}
+                        actions={{ ...props.actions(m), onReply: () => answer(m.id, shown().get(m.id)?.text ?? '') }}
                         onAct={holdPlace}
                         onReply={(text) => answer(m.id, text)}
                         reactions={reactionsOn().get(m.id) ?? []}
+                        revealed={revealed().has(m.id)}
+                        onReactions={(badge) => {
+                          holdPlace(badge);
+                          const next = new Set(revealed());
+                          if (!next.delete(m.id)) next.add(m.id);
+                          setRevealed(next);
+                        }}
                         isMine={mine}
                         onReact={canReact(m) ? (bubble) => openReact(m, bubble) : undefined}
                         onText={(full) => setTexts(m.id, full)}
@@ -577,6 +648,8 @@ export function ChatView(props: {
               </>
             )}
           </Index>
+          {/* What isn't a bubble (a reaction), read all the same: its text, and its body fetched. */}
+          <For each={props.messages.filter(hidden)}>{(m) => <Unseen m={m} onText={(full) => setTexts(m.id, full)} />}</For>
         </div>
       </div>
       {/* React: a row of emoji over the bubble, + for the picker. */}
@@ -767,8 +840,11 @@ function Bubble(props: {
   onAct: (bubble: HTMLElement) => void;
   /** Reply on its menu: what to answer (the part selected in it, else all it shows). */
   onReply: (text: string) => void;
-  /** Reactions to it (#131), each a message. */
-  reactions: MessageSummary[];
+  /** Reactions to it (#131): each message and its emoji; and whether they're shown as messages
+   *  too (their badge clicked). */
+  reactions: { m: MessageSummary; emoji: string }[];
+  revealed: boolean;
+  onReactions: (badge: HTMLElement) => void;
   isMine: (m: MessageSummary) => boolean;
   /** React on its menu, where reactions belong: the row of emoji goes over `bubble`. */
   onReact?: (bubble: HTMLElement) => void;
@@ -779,10 +855,7 @@ function Bubble(props: {
   const [whole, setWhole] = createSignal(false);
   createEffect(() => {
     const s = body.shown();
-    if (!s) return;
-    // The HTML, as the writer saw it, when there is one: a plain-text part may have lost its
-    // paragraphs (one made from HTML often has a line break where a paragraph ended).
-    props.onText(s.d.html ? htmlText(s.d.html) : (s.d.text ?? ''));
+    if (s) props.onText(textOf(s.d));
   });
   // Read once it's shown (unless marked read or unread meanwhile, as a card does).
   const readAt = readChangeCount();
@@ -796,14 +869,14 @@ function Bubble(props: {
   /** Its reactions by emoji, in the order they came: who (the user as "You"). */
   const reactionGroups = createMemo(() => {
     const out: { emoji: string; names: string[]; own: boolean }[] = [];
-    for (const r of [...props.reactions].sort((a, b) => a.date - b.date)) {
+    for (const { m: r, emoji } of [...props.reactions].sort((a, b) => a.m.date - b.m.date)) {
       const own = props.isMine(r);
       const name = own ? t('chat.you') : r.fromName || r.fromAddr;
-      const g = out.find((x) => x.emoji === r.reaction);
+      const g = out.find((x) => x.emoji === emoji);
       if (g) {
         if (!g.names.includes(name)) g.names.push(name);
         g.own ||= own;
-      } else out.push({ emoji: r.reaction!, names: [name], own });
+      } else out.push({ emoji, names: [name], own });
     }
     return out;
   });
@@ -894,27 +967,35 @@ function Bubble(props: {
               <CardActions target={props.actions} />
             </span>
           </Show>
+          {/* Its reactions: over its bottom outer corner, past its side, taking no room (one
+              coming in moves nothing); an emoji each, how many when more than one, whose on
+              hover, the user's own outlined. Clicked, they're shown as messages too. */}
+          <Show when={reactionGroups().length > 0}>
+            <button
+              type="button"
+              class="chat-reacts"
+              classList={{ on: props.revealed }}
+              aria-pressed={props.revealed}
+              aria-label={[...reactionGroups().map((g) => t('chat.reactedBy', { names: g.names.join(', '), emoji: g.emoji })), props.revealed ? t('chat.hideReactions') : t('chat.showReactions')].join('. ')}
+              onClick={(e) => props.onReactions(e.currentTarget)}
+            >
+              <For each={reactionGroups()}>
+                {(g) => (
+                  <span
+                    class="chat-react"
+                    classList={{ own: g.own }}
+                    title={`${t('chat.reactedBy', { names: g.names.join(', '), emoji: g.emoji })}\n${props.revealed ? t('chat.hideReactions') : t('chat.showReactions')}`}
+                  >
+                    {g.emoji}
+                    <Show when={g.names.length > 1}>
+                      <span class="chat-react-n">{g.names.length}</span>
+                    </Show>
+                  </span>
+                )}
+              </For>
+            </button>
+          </Show>
         </div>
-        {/* Its reactions: an emoji each, with how many when more than one, whose on hover. */}
-        <Show when={reactionGroups().length > 0}>
-          <div class="chat-reacts">
-            <For each={reactionGroups()}>
-              {(g) => (
-                <span
-                  class="chat-react"
-                  classList={{ own: g.own }}
-                  title={t('chat.reactedBy', { names: g.names.join(', '), emoji: g.emoji })}
-                  aria-label={t('chat.reactedBy', { names: g.names.join(', '), emoji: g.emoji })}
-                >
-                  {g.emoji}
-                  <Show when={g.names.length > 1}>
-                    <span class="chat-react-n">{g.names.length}</span>
-                  </Show>
-                </span>
-              )}
-            </For>
-          </div>
-        </Show>
         <Show when={attachments().length > 0}>
           <div class="chat-att">
             <AttachmentChips messageId={id} list={attachments()} />

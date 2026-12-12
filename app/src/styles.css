@@ -2264,15 +2264,30 @@ body.resizing iframe {
 .chat-react-pop .emoji-picker {
   position: static;
 }
-/* Its reactions, under a bubble: an emoji each (how many, when more than one). */
+/* Its reactions: over a bubble's bottom outer corner, past its side (the chevron's room), taking
+   no room, so one coming in moves nothing. An emoji each (how many, when more than one). */
 .chat-reacts {
+  position: absolute;
+  z-index: 2;
+  bottom: -10px;
+  right: 12px;
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 3px;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
 }
 .chat-row.mine .chat-reacts {
-  justify-content: flex-end;
+  right: auto;
+  left: 12px;
+}
+.chat-reacts:hover .chat-react {
+  background: var(--bg-hover);
+}
+.chat-reacts.on .chat-react {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev));
 }
 .chat-react {
   display: inline-flex;

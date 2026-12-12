@@ -91,7 +91,7 @@ fn placed_summary(r: &rusqlite::Row) -> rusqlite::Result<MessageSummary> {
         from_vouched: r.get(15)?,
         sender_failed: r.get(16)?,
         reaction: None,
-        reacts_to: None,
+        replies_to: None,
     })
 }
 
@@ -2311,7 +2311,7 @@ impl Store {
                 from_vouched: r.get(15)?,
                 sender_failed: r.get(16)?,
                 reaction: None,
-                reacts_to: None,
+                replies_to: None,
             })
         })?;
         Ok(MessagePage { total, messages: rows.collect::<rusqlite::Result<_>>()?, hidden_trash: 0 })
@@ -2448,9 +2448,9 @@ impl Store {
                     (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs,
                     m.from_vouched IS 1, m.sender_auth IS 3,
                     nullif(m.reaction, ''),
-                    CASE WHEN m.reaction <> '' THEN
-                        (SELECT t.id FROM messages t WHERE t.thread_id = m.thread_id AND t.message_id = m.in_reply_to AND t.id <> m.id ORDER BY t.id LIMIT 1)
-                    END
+                    (SELECT t.id FROM messages t WHERE t.thread_id = m.thread_id AND t.id <> m.id
+                        AND t.message_id = CASE WHEN instr(m.in_reply_to, ' ') > 0 THEN substr(m.in_reply_to, 1, instr(m.in_reply_to, ' ') - 1) ELSE m.in_reply_to END
+                        ORDER BY t.id LIMIT 1)
              FROM messages m WHERE m.thread_id = ?1
              ORDER BY m.date, m.has_body DESC, m.id",
         )?;
@@ -2484,7 +2484,7 @@ impl Store {
                     from_vouched: r.get(19)?,
                     sender_failed: r.get(20)?,
                     reaction: r.get(21)?,
-                    reacts_to: r.get(22)?,
+                    replies_to: r.get(22)?,
                 },
             ))
         })?;
@@ -6438,9 +6438,11 @@ mod tests {
         store.store_body(react, gmail.as_bytes(), None, false, None).unwrap();
         store.store_body(reply, b"From: Jane Doe <jane@example.com>\r\nSubject: Re: m1\r\n\r\nThanks!\r\n", None, false, None).unwrap();
         let v = view();
-        assert_eq!((v[1].reaction.as_deref(), v[1].reacts_to), (Some("👍"), Some(first)));
-        assert_eq!((v[2].reaction.as_deref(), v[2].reacts_to), (None, None), "an ordinary reply");
-        assert_eq!((v[0].reaction.as_deref(), v[0].reacts_to), (None, None));
+        assert_eq!((v[1].reaction.as_deref(), v[1].replies_to), (Some("👍"), Some(first)));
+        // What a message replies to is there for any (a chat takes a reply of only an emoji for
+        // a reaction too).
+        assert_eq!((v[2].reaction.as_deref(), v[2].replies_to), (None, Some(first)), "an ordinary reply");
+        assert_eq!((v[0].reaction.as_deref(), v[0].replies_to), (None, None));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

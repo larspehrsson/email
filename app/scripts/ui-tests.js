@@ -8509,6 +8509,65 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a reply of only an emoji is a reaction on the bubble it answers; clicked, they show as messages, and the badge stays put', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const chips = (text) => page.locator('.chat-row', { hasText: text }).locator('.chat-reacts');
+      await chips('Get two').waitFor();
+      // Not bubbles of their own: Jane's ❤️ (signed, as all hers) on John's, John's 👍 on her
+      // last, which answered John's before her ❤️.
+      const texts = (await bubbles(page)).map(([, text]) => text);
+      assert.equal(texts.length, 7);
+      assert.ok(!texts.some((x) => /^(❤️|👍)$/.test(x)), texts.join(' | '));
+      assert.equal((await chips('Get two').innerText()).trim(), '❤️');
+      assert.match(await chips('Get two').locator('.chat-react').getAttribute('title'), /^Jane Doe reacted with ❤️\nClick to show them as messages$/);
+      assert.equal((await chips('by the fountain').innerText()).trim(), '👍');
+      assert.equal(await chips('by the fountain').locator('.chat-react.own').count(), 1);
+      // Over the bubble's corner, taking no room.
+      assert.equal(await chips('Get two').evaluate((e) => getComputedStyle(e).position), 'absolute');
+      // The box still answers Jane's last message, not a reaction.
+      assert.equal(await page.locator('.chat-box textarea').getAttribute('placeholder'), 'Reply to Jane…');
+      // Clicked: the reaction as a message too, where it came; the chips where they were.
+      const before = await chips('Get two').evaluate((e) => e.getBoundingClientRect().top);
+      await chips('Get two').click();
+      await page.locator('.chat-row:not(.mine) .chat-bubble', { hasText: /^❤️$/ }).waitFor();
+      assert.equal(await chips('Get two').getAttribute('aria-pressed'), 'true');
+      assert.ok(Math.abs((await chips('Get two').evaluate((e) => e.getBoundingClientRect().top)) - before) < 1);
+      assert.equal((await bubbles(page)).length, 8);
+      await chips('Get two').click();
+      await page.locator('.chat-bubble', { hasText: /^❤️$/ }).waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a reaction coming in while the chat is open goes straight onto its bubble, never a bubble first', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const rows = await page.locator('.chat-row').count();
+      // Every change to the chat watched: a bubble for it at any moment would add a row.
+      await page.evaluate((n) => {
+        window.__rowsSeen = n;
+        new MutationObserver(() => {
+          window.__rowsSeen = Math.max(window.__rowsSeen, document.querySelectorAll('.chat-row').length);
+        }).observe(document.querySelector('.chat-log'), { childList: true, subtree: true });
+      }, rows);
+      // Jane's 👏 to Jim's last, its body not downloaded yet as it arrives.
+      assert.ok(await page.evaluate(() => window.__chatArrival('Seed library', '👏\n\nJane')));
+      const chips = page.locator('.chat-row', { hasText: 'One more thing' }).locator('.chat-reacts');
+      await chips.waitFor();
+      assert.equal((await chips.innerText()).trim(), '👏');
+      await page.waitForTimeout(300);
+      assert.equal(await page.evaluate(() => window.__rowsSeen), rows, 'shown as a bubble on the way');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a reply from the chat quotes only the bubble it answers, not the history under it', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
@@ -8594,6 +8653,25 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('Reply in a bubble\'s hover actions answers it in the box too, not in a compose window', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const first = page.locator('.chat-row').first();
+      await first.locator('.chat-p').first().waitFor();
+      await first.hover();
+      await first.locator('.chat-acts').getByRole('button', { name: 'Reply', exact: true }).click();
+      const answer = page.locator('.chat-answering .chat-answer-text');
+      await answer.waitFor();
+      assert.match(await answer.innerText(), /^Hi John,\s+The seed library opens on Thursday\. Could you bring the tomato seeds\?$/);
+      assert.equal(await page.locator('.chat-box textarea').evaluate((el) => el === document.activeElement), true);
+      assert.equal(await page.locator('.compose-window, .cmp-editor').count(), 0, 'no compose window');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Reply on a part selected in a bubble: only that part, over the box and in the quote; Esc takes it away', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
@@ -8673,7 +8751,7 @@ describe('a conversation as a chat', () => {
       const chip = johns.locator('.chat-react');
       await chip.waitFor();
       assert.equal(await chip.innerText(), '❤️');
-      assert.equal(await chip.getAttribute('title'), 'Jim Doe reacted with ❤️');
+      assert.match(await chip.getAttribute('title'), /^Jim Doe reacted with ❤️\n/);
       assert.equal(await page.locator('.chat-row', { hasText: 'Reacted to your message' }).count(), 0, 'not a bubble');
       assert.equal(await page.locator('.chat-react').count(), 1);
       assert.deepEqual(errors, []);
@@ -8714,7 +8792,7 @@ describe('a conversation as a chat', () => {
       // On the bubble, as the user's own; not a bubble of its own.
       const chip = first.locator('.chat-react.own');
       await chip.waitFor();
-      assert.equal(await chip.getAttribute('title'), 'You reacted with 👍');
+      assert.match(await chip.getAttribute('title'), /^You reacted with 👍\n/);
       assert.equal(await page.locator('.chat-row', { hasText: 'Reacted to your message' }).count(), 0);
       // Undo: gone again.
       await page.locator('.toast', { hasText: 'Sending…' }).getByRole('button', { name: 'Undo' }).click();

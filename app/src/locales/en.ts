@@ -1121,6 +1121,9 @@ export const en = {
     from: 'Replying from {account}',
     /** A message's folder, under it, when it isn't in the one the chat was opened from. */
     inFolder: 'In {folder}',
+    /** On a bubble's reactions, under who sent which. */
+    showReactions: 'Click to show them as messages',
+    hideReactions: 'Click to hide them again',
   },
   /** The strip with the sender at the top of a message, once its header has scrolled away. */
   whoStrip: {

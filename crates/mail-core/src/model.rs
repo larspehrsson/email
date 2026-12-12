@@ -232,8 +232,9 @@ pub struct MessageSummary {
     pub sender_failed: bool,
     /// A reaction (#131, `messages.reaction`): its emoji. Only in a conversation's messages.
     pub reaction: Option<String>,
-    /// A reaction's message, the one it replies to, when that's in the conversation.
-    pub reacts_to: Option<i64>,
+    /// The message it replies to (its In-Reply-To), when that's in the conversation: a
+    /// reaction's message. Only in a conversation's messages.
+    pub replies_to: Option<i64>,
 }
 
 /// What the actions need about the messages behind several picked rows.
