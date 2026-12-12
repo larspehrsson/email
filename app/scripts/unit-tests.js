@@ -14,7 +14,7 @@ import { autoLinks, fencedParts } from '../src/lib/textParts.ts';
 import { folderLayout } from '../src/lib/folderLayout.ts';
 import { analyzePlain } from '../src/lib/quotes.ts';
 import { EMOJI, searchEmoji } from '../src/lib/emoji.ts';
-import { chatLike, commonTail, newText, PICTURE, pictureLine, withoutSignOff, withoutTail } from '../src/lib/chat.ts';
+import { chatLike, commonTail, mayBeReaction, newText, PICTURE, pictureLine, reactionEmoji, withoutSignOff, withoutTail } from '../src/lib/chat.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
 import { translator } from '../src/lib/i18n.ts';
@@ -680,6 +680,24 @@ test('chat: a quote header without colons, under a rule, goes with the quote', (
   // A rule in what was written, with lines under it that aren't a header, isn't one.
   const notes = 'Agenda\n-----\nSeeds\nTools\nCompost\nSoil\nWater\nSun\nRain\n\n> ' + first;
   assert.equal(newText(notes, [first]).text, 'Agenda\n-----\nSeeds\nTools\nCompost\nSoil\nWater\nSun\nRain');
+});
+
+test('chat: a reply of only an emoji (one to three) is a reaction', () => {
+  for (const [text, want] of [
+    ['👍', '👍'],
+    ['  ❤️ ', '❤️'],
+    ['👍🏽', '👍🏽'],
+    ['👨‍👩‍👧', '👨‍👩‍👧'],
+    ['🇩🇰', '🇩🇰'],
+    ['😂 😂', '😂😂'],
+    ['🎉🎉🎉', '🎉🎉🎉'],
+  ]) assert.equal(reactionEmoji(text), want, text);
+  for (const text of ['👍 Sounds good', 'Thanks 🙏', '🎉🎉🎉🎉', '12', 'OK', '', ':)']) assert.equal(reactionEmoji(text), null, text);
+  // From the snippet, before the text is read: emoji first, whatever follows (the quote).
+  assert.equal(mayBeReaction('👍 On Tue, Jane wrote:'), true);
+  assert.equal(mayBeReaction('❤️'), true);
+  assert.equal(mayBeReaction('Sounds good 👍'), false);
+  assert.equal(mayBeReaction(null), false);
 });
 
 test('chat: a sender’s signature is what all their messages end with', () => {

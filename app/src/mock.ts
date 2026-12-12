@@ -1028,6 +1028,10 @@ export function createMockBackend(): Backend {
     else threads.set(tid, [m]);
   }
 
+  /** Tests: a reply from Jane coming into a `?chat` sample now, its body not yet downloaded (as
+   *  new mail is, for a moment); its id. Set by `addChatSamples`. */
+  let chatArrival: ((subject: string, text: string) => number | null) | null = null;
+
   /** The `?chat` samples: a back-and-forth with Jane, and a plan between three. */
   function addChatSamples(accountId: number, inboxId: number) {
     const sent = [...folders.values()].find((f) => f.accountId === accountId && f.role === 'sent');
@@ -1059,6 +1063,8 @@ export function createMockBackend(): Backend {
       to: { name: string; addr: string }[];
       /** A reaction (#131) to the message at this place in the list. */
       reaction?: [string, number];
+      /** The message it answers (its place in the list), when not the one just before it. */
+      re?: number;
     };
     const place = (subject: string, msgs: Msg[]) => {
       let tid: number | null = null;
@@ -1067,6 +1073,8 @@ export function createMockBackend(): Backend {
       for (const x of msgs) {
         const mine = x.from.addr === me.addr;
         const folder = mine ? sent : folders.get(inboxId)!;
+        // What it answers: the message its reaction is to, the one named, else the one before.
+        const answers = x.reaction ? placed[x.reaction[1]] : x.re != null ? placed[x.re] : (prev ?? undefined);
         const m: MessageSummary = {
           id: nextMsgId++,
           folderId: folder.id,
@@ -1086,7 +1094,8 @@ export function createMockBackend(): Backend {
           sendFailed: false,
           draftId: null,
           to: x.to,
-          ...(x.reaction ? { reaction: x.reaction[0], reactsTo: placed[x.reaction[1]] } : {}),
+          ...(x.reaction ? { reaction: x.reaction[0] } : {}),
+          repliesTo: answers ?? null,
         };
         placed.push(m.id);
         meta.set(m.id, { kind: 'person', seed: m.id, accountId, attachments: x.attachments ?? [], cc: false, threadId: m.id });
@@ -1097,11 +1106,51 @@ export function createMockBackend(): Backend {
         list.push(m);
         list.sort((a, b) => b.date - a.date);
         folderMsgs.set(folder.id, list);
-        if (prev != null) repliesTo.set(m.id, m.reactsTo ?? prev);
+        if (answers != null) repliesTo.set(m.id, answers);
         tid ??= m.id;
         addToThread(tid, m);
         prev = m.id;
       }
+    };
+
+    chatArrival = (subject, text) => {
+      const tid = [...threads.entries()].find(([, l]) => l[0]?.subject === subject)?.[0];
+      const inbox = folders.get(inboxId);
+      if (tid == null || !inbox) return null;
+      const list = threads.get(tid)!;
+      const last = list[list.length - 1]!;
+      const m: MessageSummary = {
+        id: nextMsgId++,
+        folderId: inbox.id,
+        subject: `Re: ${subject}`,
+        fromName: jane.name,
+        fromAddr: jane.addr,
+        date: Math.floor(Date.now() / 1000),
+        snippet: null,
+        unread: true,
+        flagged: false,
+        hasAttachments: false,
+        hasBody: false,
+        tags: [],
+        answered: false,
+        forwarded: false,
+        sending: false,
+        sendFailed: false,
+        draftId: null,
+        to: [me],
+        repliesTo: last.id,
+      };
+      meta.set(m.id, { kind: 'person', seed: m.id, accountId, attachments: [], cc: false, threadId: tid });
+      quoteSampleFor.set(m.id, { label: 'chat', from: jane, text });
+      byId.set(m.id, m);
+      const inInbox = folderMsgs.get(inbox.id) ?? [];
+      inInbox.unshift(m);
+      folderMsgs.set(inbox.id, inInbox);
+      repliesTo.set(m.id, last.id);
+      addToThread(tid, m);
+      recount(inbox);
+      emit('messages-changed', { folderIds: [inbox.id] });
+      return m.id;
     };
 
     // A back-and-forth with Jane: Gmail (John), a plain-text program and Outlook (Jane), each
@@ -1129,7 +1178,12 @@ export function createMockBackend(): Backend {
         attachments: [{ name: 'sourdough.jpg', mime: 'image/jpeg', size: 184_320, index: 0, downloaded: true, openable: true }],
       },
       { from: me, to: [jane], ago: 2 * 3600, html: k3, snippet: 'Not at all. Get two, one’s for us 😄' },
-      { from: jane, to: [me], ago: 12 * 60, text: j4, snippet: 'Deal. See you at 9 by the fountain!', unread: true },
+      // Replies of only an emoji, from programs that don't send reactions: shown as reactions on
+      // the bubble they answer all the same (#131). Jane's, signed as she signs them all; then
+      // her next message answers John's again.
+      { from: jane, to: [me], ago: 1.5 * 3600, text: `❤️\n\nJane\n\n${plain(me, 2 * 3600, 'Not at all. Get two, one’s for us 😄')}`, snippet: '❤️' },
+      { from: jane, to: [me], ago: 12 * 60, text: j4, snippet: 'Deal. See you at 9 by the fountain!', unread: true, re: 5 },
+      { from: me, to: [jane], ago: 5 * 60, html: html('👍') + gmail(jane, 12 * 60, html('Deal. See you at 9 by the fountain! Here’s the map: https://maps.example.com/market\n\nJane')), snippet: '👍' },
     ]);
 
     // Three of them: a name on each of the others' bubbles.
@@ -1648,6 +1702,7 @@ export function createMockBackend(): Backend {
       __busySync: (listMs: number, everyMs: number) => void;
       __stopBusySync: () => void;
       __newInboxMail: () => string;
+      __chatArrival: (subject: string, text: string) => number | null;
       __askClose: (quit: boolean) => boolean;
       __mcpAsk: (c: EventMap['mcp-confirm']) => Promise<boolean>;
       __pendingActions: (list: { accountId: number; commands: number }[]) => void;
@@ -1737,6 +1792,7 @@ export function createMockBackend(): Backend {
       listDelay = 0;
     };
     // New mail in the first account's Inbox; the newest one's subject.
+    w.__chatArrival = (subject, text) => chatArrival?.(subject, text) ?? null;
     w.__newInboxMail = () => {
       const acc = accounts[0]!;
       deliverNewMail(acc);
@@ -2727,6 +2783,10 @@ export function createMockBackend(): Backend {
             downloaded.add(id);
             m.hasBody = true;
             emit('message-ready', { id });
+            // As the core does once a body is stored, what shows it looks again: for a reply (a
+            // chat's reaction is one, known only from its body), not every message, so the
+            // lists elsewhere load as they always have here.
+            if (repliesTo.has(id)) emit('messages-changed', { folderIds: [m.folderId] });
           }, 350 + Math.random() * 150);
         }
         return null;
@@ -3494,7 +3554,8 @@ export function createMockBackend(): Backend {
           draftId: null,
           to: [...request.to, ...request.cc],
           // (As the core reads it from the body it sent.)
-          ...(request.reaction && request.replyingTo != null ? { reaction: request.reaction, reactsTo: request.replyingTo } : {}),
+          ...(request.reaction && request.replyingTo != null ? { reaction: request.reaction } : {}),
+          repliesTo: request.replyingTo ?? null,
         };
         const c = copy;
         if (request.replyingTo != null) repliesTo.set(c.id, request.replyingTo);

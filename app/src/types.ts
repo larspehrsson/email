@@ -134,8 +134,9 @@ export interface MessageSummary {
   senderFailed?: boolean;
   /** a reaction (#131): its emoji (only in a conversation's messages, once its body is in) */
   reaction?: string | null;
-  /** a reaction's message, the one it replies to, when that's in the conversation */
-  reactsTo?: number | null;
+  /** the message it replies to (its In-Reply-To), when that's in the conversation: a
+   *  reaction's message (only in a conversation's messages) */
+  repliesTo?: number | null;
   /** bytes (the whole message, as the server counts it) */
   size?: number;
   /** its recipients (To, then Cc): shown instead of the sender for mail of ours (Sent, Drafts) */

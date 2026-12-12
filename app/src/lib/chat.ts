@@ -166,6 +166,24 @@ export function withoutTail(text: string, tail: readonly string[]): string {
 const SIGN_OFF =
   /^(?:(?:kind|best|warm|many)\s+(?:regards|wishes|thanks)|regards|best|cheers|thanks(?:\s+again)?|thank\s+you|br|mvh|vh|hilsen|venlig\s+hilsen|med\s+venlig\s+hilsen|de\s+bedste\s+hilsner|mange\s+hilsner|viele\s+grüße|mit\s+freundlichen\s+grüßen|lg|vg)[\s,.!]*$/i;
 
+// One emoji: a pictograph (with a skin tone, a variation selector, or joined to more by a
+// zero-width joiner), or a flag (two regional letters), or a keycap.
+const EMOJI = String.raw`(?:\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\uFE0F)*(?:\u200D\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\uFE0F)*)*|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)`;
+const REACTION = new RegExp(`^\\s*(?:${EMOJI}\\s*){1,3}$`, 'u');
+const LEADING = new RegExp(`^\\s*(?:${EMOJI}\\s*){1,3}(?:\\s|$)`, 'u');
+
+/** A reply that is only an emoji (one to three, as a reaction is): them, spaces taken out; else
+ *  null. Its bubble's text, so the quote and signature are already gone. */
+export function reactionEmoji(text: string): string | null {
+  return REACTION.test(text) ? text.replace(/\s+/g, '') : null;
+}
+
+/** Whether a message's first words (its snippet) are one to three emoji: it may be a reaction,
+ *  so it isn't shown as a bubble while its text is read. */
+export function mayBeReaction(snippet: string | null | undefined): boolean {
+  return !!snippet && LEADING.test(snippet);
+}
+
 /**
  * `text` without its writer's signature, found by their name: a line near the end that is their
  * name (or first name), and all under it (a title, addresses, phone numbers, a logo, links: up
