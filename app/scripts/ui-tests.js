@@ -8568,6 +8568,38 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('what the box answers stays the message it answered when writing began, though a newer one comes in', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const read = Number(await page.locator('.chat-row', { hasText: 'by the fountain' }).getAttribute('data-mid'));
+      const box = page.locator('.chat-box textarea');
+      await box.click();
+      await page.keyboard.type('👍');
+      // Jane writes again meanwhile.
+      const newer = await page.evaluate(() => window.__chatArrival('Saturday', 'Oh, and bring cash for the bakery!\n\nJane'));
+      await page.locator('.chat-row', { hasText: 'bring cash' }).waitFor();
+      const lastSent = () =>
+        page.evaluate(() => {
+          const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft);
+          return all[all.length - 1];
+        });
+      await box.press('Enter');
+      await page.locator('.toast', { hasText: 'Sending…' }).waitFor();
+      // The 👍 answers what was read when it was written, not what came in meanwhile.
+      assert.equal((await lastSent()).replyingTo, read);
+      // The box empty again: the next reply answers the newest.
+      await box.click();
+      await page.keyboard.type('Will do');
+      await box.press('Enter');
+      await page.waitForFunction((n) => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length >= n, 2);
+      assert.equal((await lastSent()).replyingTo, newer);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a reply from the chat quotes only the bubble it answers, not the history under it', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
