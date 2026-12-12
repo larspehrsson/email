@@ -303,12 +303,22 @@ export function ChatView(props: {
   /** A bubble chosen to answer (Reply on its menu), and what of it: the part selected, else
    *  all it shows. Shown over the box, and quoted in the reply. */
   const [answering, setAnswering] = createSignal<{ id: number; text: string } | null>(null);
-  /** The message the box answers: the one chosen, else the newest from someone else (else the
-   *  newest). */
+  /** The newest message from someone else that isn't a reaction (else the newest). */
+  const newest = createMemo(() => {
+    const msgs = list();
+    return [...msgs].reverse().find((m) => !mine(m) && !reactions().has(m.id)) ?? msgs[msgs.length - 1] ?? null;
+  });
+  /** While something is written in the box: the message it was answering when writing began. A
+   *  message coming in meanwhile doesn't change what the reply answers (a 👍 meant for what was
+   *  read isn't put on what wasn't). */
+  const [held, setHeld] = createSignal<number | null>(null);
+  /** The message the box answers: the one chosen, else the one held while writing, else the
+   *  newest from someone else (else the newest). */
   const replyTo = createMemo(() => {
     const msgs = list();
     const chosen = answering();
-    return (chosen && msgs.find((m) => m.id === chosen.id)) || ([...msgs].reverse().find((m) => !mine(m) && !reactions().has(m.id)) ?? msgs[msgs.length - 1] ?? null);
+    const h = held();
+    return (chosen && msgs.find((m) => m.id === chosen.id)) || (h != null && msgs.find((m) => m.id === h)) || newest();
   });
   /** The chosen bubble, while it's still in the conversation. */
   const answered = createMemo(() => {
@@ -415,6 +425,13 @@ export function ChatView(props: {
       );
     }
   };
+  // Held from the first thing written to the box until it's empty again (sent, or cleared).
+  createEffect(
+    on(
+      () => !!draft().trim() || files().length > 0 || pics().length > 0,
+      (writing) => setHeld(writing ? (untrack(newest)?.id ?? null) : null),
+    ),
+  );
   const canSend = () => (!!draft().trim() || files().length > 0 || pics().length > 0) && !tooLarge() && !busy();
   const [dropping, setDropping] = createSignal(false);
   // The emoji picker, over the box: a pick goes in where the cursor was; a click outside or Esc
@@ -570,6 +587,8 @@ export function ChatView(props: {
           setFiles(sending);
           setPics(pasted);
           if (!answering()) setAnswering(chosen);
+          // What it answered, as when it was written (not what has come in since).
+          if (!chosen) setHeld(to.id);
         }
         props.onSent();
         box?.focus();
