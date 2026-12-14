@@ -119,7 +119,8 @@ jobs:
             bundle: target/release/bundle
     # Fork: macOS builds on Lars's own Mac (a self-hosted runner; GitHub's macOS machines queued
     # for a day and were cancelled), except for pull requests: a pull request's code never runs
-    # there. The runner is GitHub's actions-runner in ~/actions-runner, registered to this fork.
+    # there. The runner is GitHub's actions-runner in /Users/ghrunner/actions-runner, registered
+    # to this fork, running as ghrunner: a hidden user with no login that can't read Lars's files.
     runs-on: ${{ matrix.platform == 'macos' && github.event_name != 'pull_request' && fromJSON('["self-hosted", "macOS", "ARM64"]') || matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -228,12 +229,36 @@ jobs:
           fi
           key="$RUNNER_TEMP/AuthKey.p8"
           printf '%s\n' "$API_PRIVATE_KEY" > "$key"
-          # On the own Mac the certificate is already in the login keychain: sign with it there,
-          # rather than have Tauri add a temporary keychain to the user's keychain list.
-          if [ "$RUNNER_ENVIRONMENT" != "self-hosted" ]; then
-            echo "APPLE_CERTIFICATE=$CERTIFICATE" >> "$GITHUB_ENV"
-            echo "APPLE_CERTIFICATE_PASSWORD=$CERTIFICATE_PASSWORD" >> "$GITHUB_ENV"
+          # Fork: the own Mac's runner is a user that never logs in, and macOS only lets codesign
+          # use a keychain's private key in a login session. There Tauri signs ad-hoc, and the
+          # step after the build signs with rcodesign straight from the certificate file
+          # (https://github.com/indygreg/apple-platform-rs), then notarizes and staples.
+          if [ "$RUNNER_ENVIRONMENT" = "self-hosted" ]; then
+            p12="$RUNNER_TEMP/cert.p12"
+            p12_password="$RUNNER_TEMP/cert.password"
+            printf '%s' "$CERTIFICATE" | base64 --decode > "$p12"
+            printf '%s' "$CERTIFICATE_PASSWORD" > "$p12_password"
+            chmod 600 "$p12" "$p12_password" "$key"
+            # rcodesign 0.29.0, the universal macOS build, checked against its published SHA-256.
+            rc_version=0.29.0
+            rc_tar="$RUNNER_TEMP/apple-codesign.tar.gz"
+            curl -fsSL -o "$rc_tar" \
+              "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F$rc_version/apple-codesign-$rc_version-macos-universal.tar.gz"
+            echo "d98372d5524226ccf9dc0eda03d4e4f5826182dabb2fc3f2bd303ed9113a748d  $rc_tar" | shasum -a 256 -c -
+            tar -xzf "$rc_tar" -C "$RUNNER_TEMP"
+            {
+              echo "APPLE_SIGNING_IDENTITY=-"
+              echo "RCODESIGN=$RUNNER_TEMP/apple-codesign-$rc_version-macos-universal/rcodesign"
+              echo "CODESIGN_P12_FILE=$p12"
+              echo "CODESIGN_P12_PASSWORD_FILE=$p12_password"
+              echo "NOTARY_KEY_PATH=$key"
+              echo "NOTARY_KEY_ID=$API_KEY"
+              echo "NOTARY_ISSUER=$API_ISSUER"
+            } >> "$GITHUB_ENV"
+            exit 0
           fi
+          echo "APPLE_CERTIFICATE=$CERTIFICATE" >> "$GITHUB_ENV"
+          echo "APPLE_CERTIFICATE_PASSWORD=$CERTIFICATE_PASSWORD" >> "$GITHUB_ENV"
           {
             echo "APPLE_SIGNING_IDENTITY=$SIGNING_IDENTITY"
             echo "APPLE_API_ISSUER=$API_ISSUER"
@@ -252,6 +277,84 @@ jobs:
           npm ci
           # The fork's orange icon (scripts/icons-orange.sh), not upstream's blue one.
           npm run tauri build -- ${{ matrix.args }} --config src-tauri/tauri.orange.conf.json
+
+      # Fork, own Mac only (see Apple signing): Tauri built Email.app signed ad-hoc. Sign it
+      # with rcodesign (hardened runtime, timestamp), notarize and staple it; put it in the DMG
+      # in place of the ad-hoc one, then notarize and staple the DMG (left unsigned: rcodesign's
+      # DMG signatures fail codesign's check); and remake the updater's Email.app.tar.gz from
+      # it, signed with the updater key again.
+      - name: Sign and notarize with rcodesign
+        if: startsWith(matrix.os, 'macos') && env.CODESIGN_P12_FILE != ''
+        shell: bash
+        env:
+          BUNDLE: ${{ matrix.bundle }}
+        run: |
+          set -euo pipefail
+          bundle="$PWD/$BUNDLE"
+          app="$bundle/macos/Email.app"
+          notarize() {
+            local out status id
+            out=$(xcrun notarytool submit "$1" --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" \
+                    --issuer "$NOTARY_ISSUER" --wait --output-format json) || true
+            echo "$out"
+            status=$(plutil -extract status raw -o - - <<<"$out" 2>/dev/null) || status=""
+            if [ "$status" != "Accepted" ]; then
+              id=$(plutil -extract id raw -o - - <<<"$out" 2>/dev/null) || id=""
+              [ -n "$id" ] && xcrun notarytool log "$id" --key "$NOTARY_KEY_PATH" \
+                --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" || true
+              echo "::error::Notarization of $(basename "$1") failed (status: ${status:-unknown})"
+              exit 1
+            fi
+          }
+
+          echo "== Email.app"
+          entitlements="$RUNNER_TEMP/entitlements.plist"
+          codesign -d --entitlements - --xml "$app" > "$entitlements" 2>/dev/null || true
+          args=(sign --p12-file "$CODESIGN_P12_FILE" --p12-password-file "$CODESIGN_P12_PASSWORD_FILE" --for-notarization)
+          if [ -s "$entitlements" ] && ! grep -q '<dict></dict>\|<dict/>' "$entitlements"; then
+            args+=(--entitlements-xml-file "$entitlements")
+          fi
+          "$RCODESIGN" "${args[@]}" "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          zip="$RUNNER_TEMP/Email-notarize.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+          notarize "$zip"
+          rm -f "$zip"
+          xcrun stapler staple "$app"
+          spctl --assess --type execute --verbose "$app"
+
+          echo "== DMG"
+          dmg=$(ls "$bundle"/dmg/*.dmg)
+          rw="$RUNNER_TEMP/Email-rw.sparseimage"
+          mnt="$RUNNER_TEMP/Email-dmg"
+          rm -f "$rw"; mkdir -p "$mnt"
+          hdiutil convert "$dmg" -format UDSP -o "$rw" >/dev/null
+          hdiutil attach "$rw" -nobrowse -noautoopen -mountpoint "$mnt" >/dev/null
+          rm -rf "$mnt/Email.app"
+          ditto "$app" "$mnt/Email.app"
+          hdiutil detach "$mnt" >/dev/null
+          rm -f "$dmg"
+          hdiutil convert "$rw" -format UDZO -imagekey zlib-level=9 -o "$dmg" >/dev/null
+          rm -f "$rw"
+          notarize "$dmg"
+          xcrun stapler staple "$dmg"
+
+          echo "== Updater"
+          if [ -f "$bundle/macos/Email.app.tar.gz.sig" ]; then
+            rm -f "$bundle/macos/Email.app.tar.gz" "$bundle/macos/Email.app.tar.gz.sig"
+            COPYFILE_DISABLE=1 tar -czf "$bundle/macos/Email.app.tar.gz" -C "$bundle/macos" Email.app
+            (cd app && npm run --silent tauri signer sign -- --app-version "$APP_VERSION" "$bundle/macos/Email.app.tar.gz")
+            # As Tauri's own: the version in the signature's trusted comment.
+            base64 -d < "$bundle/macos/Email.app.tar.gz.sig" | grep "trusted comment"
+            ls -la "$bundle/macos"
+          else
+            echo "No updater files: nothing to remake"
+          fi
+
+      - name: Clean up signing files
+        if: always() && startsWith(matrix.os, 'macos')
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/cert.password" "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/entitlements.plist"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         # The release below is what's for downloading: don't let this service stop it.
