@@ -268,7 +268,7 @@ export const da = {
       version: 'Version',
       updates: 'Opdateringer',
       builtHere: 'Denne kopi opdaterer ikke sig selv: den blev bygget på denne computer, eller før opdateringer blev slået til. Kopier installeret fra udgivelserne på GitHub gør det nu.',
-      flatpak: 'Denne kopi er en Flatpak, så den opdaterer ikke sig selv: installér den næste fra den seneste udgivelse på samme måde (flatpak install --user --reinstall Email_*.flatpak).',
+      flatpak: 'Denne kopi er en Flatpak: Flatpak opdaterer den (flatpak update eller dit softwarecenter), ikke appen selv.',
       checkNow: 'Tjek nu',
       restart: 'Genstart for at opdatere',
       update: {
