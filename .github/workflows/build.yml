@@ -338,12 +338,25 @@ jobs:
           dmg=$(ls "$bundle"/dmg/*.dmg)
           rw="$RUNNER_TEMP/Email-rw.sparseimage"
           mnt="$RUNNER_TEMP/Email-dmg"
+          # Let go of the copy: macOS can hold it a moment after the copy ("Resource busy", exit
+          # 16), so again after a pause, and forced the last time.
+          detach() {
+            for i in 1 2 3; do
+              hdiutil detach "$mnt" >/dev/null 2>&1 && return 0
+              sleep 5
+            done
+            hdiutil detach -force "$mnt" >/dev/null
+          }
+          # One left mounted by a build that stopped halfway goes first.
+          if mount | grep -q " on $mnt "; then detach; fi
           rm -f "$rw"; mkdir -p "$mnt"
           hdiutil convert "$dmg" -format UDSP -o "$rw" >/dev/null
           hdiutil attach "$rw" -nobrowse -noautoopen -mountpoint "$mnt" >/dev/null
+          trap 'detach || true' EXIT
           rm -rf "$mnt/Email.app"
           ditto "$app" "$mnt/Email.app"
-          hdiutil detach "$mnt" >/dev/null
+          detach
+          trap - EXIT
           rm -f "$dmg"
           hdiutil convert "$rw" -format UDZO -imagekey zlib-level=9 -o "$dmg" >/dev/null
           rm -f "$rw"
