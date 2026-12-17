@@ -14,6 +14,13 @@ on:
   pull_request:
     paths-ignore: [site/**, .github/workflows/pages.yml]
   workflow_dispatch:
+    # Fork: a run started by hand can skip the tests (when a flaky one holds back a build):
+    # gh workflow run build.yml --ref release/current -f skip_tests=true
+    inputs:
+      skip_tests:
+        description: Skip the tests and only build (and publish, on release/current)
+        type: boolean
+        default: false
 
 # Fork: major.minor of the versions this fork publishes (the patch is the run number). 0.2:
 # above the 0.1.<commit count> versions it published before.
@@ -28,6 +35,7 @@ concurrency:
 
 jobs:
   test:
+    if: ${{ !inputs.skip_tests }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -66,6 +74,7 @@ jobs:
   # after another they take 20 minutes, so in parts, each on its own machine. Another part: add it
   # to the list, the count follows.
   ui:
+    if: ${{ !inputs.skip_tests }}
     name: ui (${{ matrix.part }})
     strategy:
       fail-fast: false
@@ -89,6 +98,8 @@ jobs:
 
   bundle:
     needs: [test, ui]
+    # Fork: also when the tests were skipped (by hand, skip_tests), not when they failed.
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     # Publishing to the "latest" release (below) needs to write to the repository.
     permissions:
       contents: write
