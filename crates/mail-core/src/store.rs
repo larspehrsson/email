@@ -2081,6 +2081,10 @@ impl Store {
                  VALUES ({NEXT_MESSAGE_ID},?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)"
             ))?;
             let mut update_flags = tx.prepare_cached("UPDATE messages SET flags=?2, keywords=?3 WHERE id=?1")?;
+            let mut missing_refs =
+                tx.prepare_cached("SELECT 1 FROM messages WHERE id=?1 AND in_reply_to IS NULL AND refs IS NULL")?;
+            let mut fill_refs = tx.prepare_cached("UPDATE messages SET in_reply_to=?2, refs=?3 WHERE id=?1")?;
+            let mut fill_size = tx.prepare_cached("UPDATE messages SET size=?2 WHERE id=?1 AND size=0")?;
             // Our local copy of a message we sent: the server's copy takes it over (same row, so
             // no duplicate and the conversation keeps its place).
             let mut by_local = tx.prepare_cached(
@@ -2186,6 +2190,17 @@ impl Store {
                     Some(id) => {
                         update_flags.execute(params![id, rec.flags, server_keywords(&tx, id, &rec.keywords)?])?;
                         adopt.execute(params![id, rec.gm_msgid.map(|g| g as i64), identity])?;
+                        // Stored without what puts it in its conversation (Microsoft Graph's
+                        // listings before they asked for it): it joins its conversation now.
+                        if (rec.in_reply_to.is_some() || rec.refs.is_some())
+                            && missing_refs.query_row([id], |r| r.get::<_, i64>(0)).optional()?.is_some()
+                        {
+                            fill_refs.execute(params![id, rec.in_reply_to, rec.refs])?;
+                            assign_thread(&tx, account_id, id, rec.message_id.as_deref(), rec.in_reply_to.as_deref(), rec.refs.as_deref())?;
+                        }
+                        if rec.size > 0 {
+                            fill_size.execute(params![id, rec.size])?;
+                        }
                         id
                     }
                     None => {
@@ -3700,7 +3715,15 @@ impl Store {
     /// a UIDVALIDITY change, each folder syncs again from the start: its copies go, their messages
     /// stay (bodies too) and come back by identity with their new addresses. So a copy is never
     /// addressed both ways, nor kept twice.
-    pub fn addresses_changed(&self, account_id: i64) -> Result<()> {
+/// Every folder of an account listed again from the start, its messages kept: a listing brings
+    /// what an earlier one didn't ask for (see `upsert_headers`), and removes nothing until it's
+    /// whole.
+    pub fn relist_folders(&self, account_id: i64) -> Result<()> {
+        self.db().execute("UPDATE folders SET complete=0, delta_link=NULL WHERE account_id=?1", [account_id])?;
+        Ok(())
+    }
+
+        pub fn addresses_changed(&self, account_id: i64) -> Result<()> {
         for f in self.folders(account_id)? {
             self.reset_folder(f.id)?;
         }

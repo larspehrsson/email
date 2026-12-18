@@ -191,7 +191,13 @@ the same sync tasks as IMAP (see How sync works).
   rename, move and delete are Graph's (`childFolders`, PATCH `displayName`, POST `move`, DELETE).
 - **Messages** are addressed by their immutable Graph id (`Prefer: IdType="ImmutableId"`, kept
   when a message moves; `entries.remote_id`). The list's fields come from the message's JSON;
-  threading headers and sizes aren't among them.
+  Graph has none for In-Reply-To, References and the size, so they're asked for as Exchange's own
+  properties (`singleValueExtendedProperties`: `String 0x1042`, `String 0x1039`, `Integer
+  0x0E08`, the delta's queries too), and put the message in its conversation as IMAP's headers
+  do. A listing hands the messages it already has to the store too, which fills in what one
+  stored without them lacks (`upsert_headers`: threading, size); an account listed before this
+  was asked for is listed again once (`GraphService::relist_once`, `graph.fields.<id>` in
+  `settings`), its messages kept.
 - **A folder's sync** is Graph's delta query, its link kept in `folders.delta_link` (cleared by
   `reset_folder`). The first listing goes through every page on one session, the newest 100
   first, 10 pages a step; at its end the messages it didn't bring are removed, the link is kept

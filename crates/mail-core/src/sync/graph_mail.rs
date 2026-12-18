@@ -9,6 +9,9 @@
 //!   The listing is complete (`MailService::lists_every_folder`).
 //! - **Messages** are addressed by their immutable Graph id (`entries.remote_id`), which a
 //!   message keeps when it moves.
+//!   Their In-Reply-To and References, which put them in their conversations, and their size
+//!   come as Exchange's own properties (`fields`). A listing brings the messages it already
+//!   has too, so one stored without them gets them (`GraphService::relist_once`).
 //! - **A folder's sync** is Graph's delta query. The first listing (or one after the delta link
 //!   expired) goes through every page on one session, newest 100 first; at its end the
 //!   messages it didn't bring are removed and the delta link is kept (`folders.delta_link`),
@@ -45,6 +48,16 @@ use crate::store::{AddressKind, FlagChange, FolderSyncState, HeaderRecord, Liste
 
 /// What's asked for each message: enough for the list.
 const SELECT: &str = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,isRead,isDraft,flag,hasAttachments,internetMessageId";
+/// Exchange's properties for what the list's fields lack (Graph has no field for them): the
+/// In-Reply-To and References headers, which put a message in its conversation, and its size.
+const IN_REPLY_TO: &str = "String 0x1042";
+const REFERENCES: &str = "String 0x1039";
+const SIZE: &str = "Integer 0x0E08";
+/// [`SELECT`] and those properties, for a query's options (the delta's too, which takes `$expand`).
+fn fields() -> String {
+    let expand = format!("singleValueExtendedProperties($filter=id eq '{IN_REPLY_TO}' or id eq '{REFERENCES}' or id eq '{SIZE}')");
+    format!("$select={SELECT}&$expand={}", urlencode(&expand))
+}
 /// Pages (of up to 200 messages) of one folder per step: a big folder doesn't hold up the
 /// others for long.
 const PAGES_PER_STEP: usize = 10;
@@ -73,6 +86,17 @@ struct Known {
 }
 
 impl GraphService {
+    /// Listings before this build didn't ask for what puts a message in its conversation
+    /// (`fields`): an account's folders are listed again once, to fill it in.
+    pub fn relist_once(store: &crate::store::Store, account_id: i64) -> Result<()> {
+        let key = format!("graph.fields.{account_id}");
+        if !store.choice(&key, false)? {
+            store.relist_folders(account_id)?;
+            store.set_choice(&key, true)?;
+        }
+        Ok(())
+    }
+
     pub fn new(email: String, graph: Arc<Graph>) -> GraphService {
         GraphService { email, graph, known: Arc::default() }
     }
@@ -525,9 +549,9 @@ async fn first_listing(
         // them again, already known. Only the delta's pages count as seen: one of these deleted
         // or moved before the delta starts is in neither its listing nor its later changes, so
         // the cleanup at the end must be free to remove it.
-        let v = pages.get(&format!("{ROOT}/{raw}/messages?$top=100&$orderby=receivedDateTime%20desc&$select={SELECT}")).await?;
+        let v = pages.get(&format!("{ROOT}/{raw}/messages?$top=100&$orderby=receivedDateTime%20desc&{}", fields())).await?;
         apply(ctx, page_of(&v), &mut known, false, None)?;
-        listings.insert(folder.id, Listing { next: format!("{ROOT}/{raw}/messages/delta?$select={SELECT}"), seen: HashSet::new() });
+        listings.insert(folder.id, Listing { next: format!("{ROOT}/{raw}/messages/delta?{}", fields()), seen: HashSet::new() });
     }
     let total = server.map_or(0, |s| s.0 as u64);
     for _ in 0..PAGES_PER_STEP {
@@ -594,7 +618,7 @@ fn apply(
         if let Some(seen) = seen.as_deref_mut() {
             seen.insert(id.to_string());
         }
-        if known.contains(id) {
+        if known.contains(id) && incremental {
             changes.push(FlagChange { uid: 0, remote_id: Some(id.to_string()), flags: flags_of(m), keywords: Vec::new(), labels: None });
         } else if fresh.iter().all(|r| r.remote_id.as_deref() != Some(id)) {
             fresh.push(record(m));
@@ -612,21 +636,21 @@ fn apply(
         }
         changed.push(folder_id);
     }
-    if !fresh.is_empty() {
-        known.extend(fresh.iter().filter_map(|r| r.remote_id.clone()));
+    // (A listing's records include those already known: see `upsert_headers`.)
+    let new: Vec<&HeaderRecord> = fresh.iter().filter(|r| r.remote_id.as_ref().is_some_and(|id| !known.contains(id))).collect();
+    if !new.is_empty() {
         changed.push(folder_id);
     }
+    let new_unread: Vec<Address> =
+        new.iter().filter(|r| r.flags & flags::SEEN == 0).filter_map(|r| r.remote_id.clone().map(Address::Remote)).collect();
+    known.extend(fresh.iter().filter_map(|r| r.remote_id.clone()));
     if !changed.is_empty() {
         changed.sort_unstable();
         changed.dedup();
         (ctx.report)(Progress::Changed(changed));
     }
-    if incremental {
-        let at: Vec<Address> =
-            fresh.iter().filter(|r| r.flags & flags::SEEN == 0).filter_map(|r| r.remote_id.clone().map(Address::Remote)).collect();
-        if !at.is_empty() {
-            (ctx.report)(Progress::NewMail { folder_id, at });
-        }
+    if incremental && !new_unread.is_empty() {
+        (ctx.report)(Progress::NewMail { folder_id, at: new_unread });
     }
     Ok(())
 }
@@ -724,6 +748,22 @@ fn addr(v: &Value) -> (String, String) {
     (v["emailAddress"]["name"].as_str().unwrap_or("").to_string(), v["emailAddress"]["address"].as_str().unwrap_or("").to_string())
 }
 
+/// One of the message's `singleValueExtendedProperties` (as `fields` asks for them) by its id,
+/// which Graph may write otherwise ("Integer 0xe08" for "Integer 0x0E08").
+fn property<'a>(m: &'a Value, id: &str) -> Option<&'a str> {
+    let tag = |id: &str| -> Option<(String, u32)> {
+        let (kind, hex) = id.trim().split_once(' ')?;
+        let hex = hex.trim().strip_prefix("0x").or_else(|| hex.trim().strip_prefix("0X"))?;
+        Some((kind.to_ascii_lowercase(), u32::from_str_radix(hex, 16).ok()?))
+    };
+    let want = tag(id)?;
+    m["singleValueExtendedProperties"]
+        .as_array()?
+        .iter()
+        .find(|p| p["id"].as_str().and_then(tag).as_ref() == Some(&want))?["value"]
+        .as_str()
+}
+
 fn record(m: &Value) -> HeaderRecord {
     let (from_name, from_addr) = addr(&m["from"]);
     let to_addrs = ["toRecipients", "ccRecipients"]
@@ -736,6 +776,14 @@ fn record(m: &Value) -> HeaderRecord {
         .collect::<Vec<_>>()
         .join(", ");
     let date = m["receivedDateTime"].as_str().and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok()).map_or(0, |d| d.timestamp());
+    // An id that's really one of the message's addresses isn't one (as `mime::parse_header`).
+    let own: HashSet<String> = [&m["from"]]
+        .into_iter()
+        .chain(["toRecipients", "ccRecipients"].iter().flat_map(|k| m[*k].as_array().into_iter().flatten()))
+        .map(|r| addr(r).1.to_ascii_lowercase())
+        .filter(|a| !a.is_empty())
+        .collect();
+    let ids = |prop: &str| property(m, prop).and_then(|v| crate::mime::stored_ids(v, &own));
     HeaderRecord {
         uid: 0,
         remote_id: m["id"].as_str().map(str::to_string),
@@ -745,14 +793,14 @@ fn record(m: &Value) -> HeaderRecord {
         keywords: Vec::new(),
         message_id: m["internetMessageId"].as_str().map(|s| s.trim().trim_start_matches('<').trim_end_matches('>').to_string()),
         original_message_id: None,
-        in_reply_to: None,
-        refs: None,
+        in_reply_to: ids(IN_REPLY_TO),
+        refs: ids(REFERENCES),
         subject: m["subject"].as_str().unwrap_or("").to_string(),
         from_name,
         from_addr,
         to_addrs,
         date,
-        size: 0,
+        size: property(m, SIZE).and_then(|v| v.parse().ok()).unwrap_or(0),
         flags: flags_of(m),
         has_attachments: m["hasAttachments"].as_bool().unwrap_or(false),
     }
@@ -1124,6 +1172,58 @@ mod tests {
         assert_eq!(flags_of(&json!({ "isRead": true, "isDraft": true })), flags::SEEN | flags::DRAFT);
         assert_eq!(flag_patch("\\Seen", false), Some(json!({ "isRead": false })));
         assert_eq!(flag_patch("\\Answered", true), None);
+    }
+
+    #[test]
+    fn a_messages_conversation_headers_and_size_come_from_exchanges_properties() {
+        let m = json!({
+            "id": "AAkALg-2",
+            "from": { "emailAddress": { "name": "Jane Doe", "address": "jane.doe@example.com" } },
+            "toRecipients": [{ "emailAddress": { "name": "John Doe", "address": "john.doe@example.com" } }],
+            "internetMessageId": "<reply@example.com>",
+            "singleValueExtendedProperties": [
+                { "id": "String 0x1042", "value": "<parent@example.com>" },
+                // An id that's really an address of the message's isn't one.
+                { "id": "String 0x1039", "value": "<root@example.com>\r\n <john.doe@example.com> <parent@example.com>" },
+                { "id": "Integer 0xe08", "value": "1234" }
+            ]
+        });
+        let r = record(&m);
+        assert_eq!(r.in_reply_to.as_deref(), Some("parent@example.com"));
+        assert_eq!(r.refs.as_deref(), Some("root@example.com parent@example.com"));
+        assert_eq!(r.size, 1234, "its id as Graph may write it, without the leading zero");
+        let m2 = json!({ "id": "x", "singleValueExtendedProperties": [{ "id": "integer 0x0E08", "value": "99" }, { "id": "String 0x1043", "value": "<x@y>" }] });
+        assert_eq!((record(&m2).size, record(&m2).in_reply_to), (99, None), "case aside; another property isn't it");
+        let bare = record(&msg("a", true));
+        assert_eq!((bare.in_reply_to, bare.refs, bare.size), (None, None, 0));
+        // Asked for with the list's fields, the delta's too.
+        assert!(fields().starts_with(&format!("$select={SELECT}&$expand=singleValueExtendedProperties%28%24filter%3Did%20eq%20%27String%200x1042%27")));
+    }
+
+    #[test]
+    fn a_listing_puts_a_message_stored_without_its_headers_in_its_conversation() {
+        let s = Setup::new("refs");
+        let inbox = s.folder("AAMk-inbox");
+        listed(&s, &inbox);
+        let thread = |remote: &str| {
+            let id = s.store.message_ids_for_remote_ids(inbox.id, &[remote]).unwrap()[0];
+            s.store.message_thread_id(id).unwrap().unwrap()
+        };
+        assert_ne!(thread("a"), thread("b"), "stored without their headers, as before");
+        // Listed again (`relist_once`), b says it answers a.
+        GraphService::relist_once(&s.store, s.account.id).unwrap();
+        GraphService::relist_once(&s.store, s.account.id).unwrap();
+        let mut b = msg("b", true);
+        b["singleValueExtendedProperties"] = json!([{ "id": "String 0x1042", "value": "<a@example.com>" }]);
+        let mut pages = Fake::new(vec![
+            page(vec![msg("a", true), b.clone()], None, None),
+            page(vec![msg("a", true), b], None, Some("/delta-2")),
+        ]);
+        let (r, _) = s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None);
+        assert_eq!(r.unwrap(), Step::Done);
+        assert_eq!(pages.asked.len(), 2, "listed once more, not on every start");
+        assert_eq!(thread("a"), thread("b"));
+        assert_eq!(s.ids(&inbox), ["a", "b"]);
     }
 
     #[test]
