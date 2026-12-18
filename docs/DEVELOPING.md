@@ -179,10 +179,20 @@ never open ("User is authenticated but not connected"), while Graph reads them. 
 mail goes through Graph: `sync::graph_mail::GraphService`, the second `MailService`, driven by
 the same sync tasks as IMAP (see How sync works).
 - **When:** an account that allows Graph (`accounts.graph`, above) with `accounts.mail_graph`
-  set (`Store::set_mail_graph`, which starts every folder again when it changes: the copies'
-  addresses are the other kind's). For now only `mailsync graph-mail --data-dir <dir> <address>
-  on|off` sets it, with the app quit; the app will offer it (#77, step 4). With `mail_graph` but
-  without Graph allowed, the account syncs nothing and its status says how to allow it.
+  set: Settings › Accounts › the account › Connection › Mail through (`Core::set_mail_graph`,
+  after a confirmation saying each folder is listed again; Graph's sign-in first when it isn't
+  allowed yet; refused while actions are still on their way, which name messages the old way),
+  or `mailsync graph-mail --data-dir <dir> <address> on|off` with the app quit. With
+  `mail_graph` but without Graph allowed, the account syncs nothing and its status says how to
+  allow it. Shared mailboxes stay on IMAP for now.
+- **Switching** (`Store::set_mail_graph`, `begin_switch`) keeps everything: each copy's address
+  (UID or Graph id) is cleared, so it waits in its folder as a moved copy does, still shown, and
+  the other way's listing takes it over by Message-ID (`upsert_headers`' stand-in match: the two
+  ways' sizes differ, so the identity can't), body, tags and conversation included. The next
+  folder list takes each stored folder over by role, else by path, case aside (`take_folders_over`,
+  while `switching.<account>` is in `settings`), instead of dropping it for a new one. Once a
+  folder's listing is whole and no action is queued, the copies it didn't bring go
+  (`drop_switch_leftovers`, in the sync's full sweep; `switching.folder.<id>`).
   Signing in again is Graph's sign-in (`enable_graph`, renewing Graph's own token too), and the
   sign-in's IMAP check takes a mailbox that doesn't open as expected for such an account.
 - **Folders** are named by their Graph ids (`raw_name`), which a rename or move keeps; their

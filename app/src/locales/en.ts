@@ -149,6 +149,19 @@ export const en = {
         about: 'about {size}',
       },
       googleContacts: 'Google Contacts',
+      mailWay: {
+        label: 'Mail through',
+        graph: 'Microsoft Graph',
+        imap: 'IMAP',
+        toGraph: 'Use Microsoft Graph instead…',
+        toImap: 'Use IMAP instead…',
+        confirmGraph:
+          'Get {email}’s mail through Microsoft Graph? Each folder is listed again, which can take a few minutes for a large mailbox; mail already downloaded stays. If tags and snooze aren’t on yet, Microsoft’s sign-in page asks for your permission first.',
+        confirmImap:
+          'Get {email}’s mail through IMAP? Each folder is listed again, which can take a few minutes for a large mailbox; mail already downloaded stays. Tags and snooze still go through Microsoft Graph.',
+        switch: 'Switch',
+        switched: 'Switched: {email}’s folders are being listed again.',
+      },
       graph: {
         label: 'Tags & snooze',
         why: 'Outlook doesn\'t keep other programs\' tags over IMAP; with your permission they go through Microsoft Graph instead. A work account may need your administrator\'s approval.',

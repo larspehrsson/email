@@ -30,10 +30,12 @@ const ONBOARDING = [
   'onboarding.account.label', 'onboarding.account.title', 'onboarding.account.intro', 'onboarding.account.looks',
   'onboarding.account.notifications', 'onboarding.account.contacts', 'onboarding.account.dontAsk',
 ];
+// Mail through Microsoft Graph or IMAP (the graph-first proof of concept), new.
+const MAIL_WAY = ['label', 'graph', 'imap', 'toGraph', 'toImap', 'confirmGraph', 'confirmImap', 'switch', 'switched'].map((k) => `settings.account.mailWay.${k}`);
 export const NOT_YET = {
-  da: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING],
-  de: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING],
-  'zh-CN': [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING],
+  da: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...MAIL_WAY],
+  de: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...MAIL_WAY],
+  'zh-CN': [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...MAIL_WAY],
 };
 
 const isText = (v) => typeof v === 'string' || (typeof v === 'object' && v !== null && 'other' in v);

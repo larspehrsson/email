@@ -1008,6 +1008,7 @@ export function createMockBackend(): Backend {
       nickname: null,
       markColor: null,
       graph: false,
+      mailGraph: false,
       sharedOf: null,
       muted: false,
     };
@@ -3954,6 +3955,17 @@ export function createMockBackend(): Backend {
       void simulateSync(acc, 1_200, 'outlook.office365.com');
       emit('folders-changed', { accountId: acc.id });
       return { ...acc };
+    },
+    async set_mail_graph({ accountId, on }) {
+      const acc = accounts.find((x) => x.id === accountId);
+      if (!acc || acc.mailGraph === on) return;
+      // Graph's sign-in first, when it isn't allowed yet.
+      if (on && !acc.graph) {
+        await sleep(600);
+        acc.graph = true;
+      }
+      acc.mailGraph = on;
+      emit('folders-changed', { accountId });
     },
     async disable_graph({ accountId }) {
       const acc = accounts.find((x) => x.id === accountId);

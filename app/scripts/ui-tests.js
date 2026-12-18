@@ -3192,6 +3192,47 @@ describe('shared mailboxes', () => {
   });
 });
 
+describe('mail through Microsoft Graph', () => {
+  test('a Microsoft account’s Connection tab switches its mail to Microsoft Graph and back, after saying what it takes', async () => {
+    const { page, errors, close } = await open({
+      threaded: false,
+      query: '&shared',
+      init: () => localStorage.setItem('graph.offered', JSON.stringify(['john@example.net'])),
+    });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      const card = await accountCard(page, 'john@example.net', 'Connection');
+      const way = card.locator('.st-field', { has: page.locator('.st-field-label', { hasText: 'Mail through' }) });
+      await way.locator('.st-mail-way', { hasText: 'IMAP' }).waitFor();
+      await card.locator('.st-field', { hasText: 'Incoming (IMAP)' }).waitFor();
+      // Canceled: nothing changes.
+      await way.getByRole('button', { name: 'Use Microsoft Graph instead…' }).click();
+      const confirm = page.locator('.modal.confirm');
+      await confirm.getByText(/Get john@example\.net’s mail through Microsoft Graph\? Each folder is listed again.*mail already downloaded stays/).waitFor();
+      await confirm.getByRole('button', { name: 'Cancel' }).click();
+      await confirm.waitFor({ state: 'detached' });
+      assert.equal(await way.locator('.st-mail-way').textContent(), 'IMAP');
+      // Switched: Graph's sign-in first (tags and snooze weren't on), then it says so.
+      await way.getByRole('button', { name: 'Use Microsoft Graph instead…' }).click();
+      await confirm.getByRole('button', { name: 'Switch' }).click();
+      await page.locator('.st-acct-msg', { hasText: 'Switched: john@example.net’s folders are being listed again.' }).waitFor({ timeout: 4000 });
+      assert.equal(await way.locator('.st-mail-way').textContent(), 'Microsoft Graph');
+      assert.equal(await card.locator('.st-field', { hasText: 'Incoming (IMAP)' }).count(), 0, 'no IMAP server to name');
+      await card.locator('.st-tab', { hasText: 'Services' }).click();
+      await card.getByText('On, as Outlook categories').waitFor();
+      // And back.
+      await card.locator('.st-tab', { hasText: 'Connection' }).click();
+      await way.getByRole('button', { name: 'Use IMAP instead…' }).click();
+      await confirm.getByText(/Tags and snooze still go through Microsoft Graph/).waitFor();
+      await confirm.getByRole('button', { name: 'Switch' }).click();
+      await way.locator('.st-mail-way', { hasText: 'IMAP' }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('settings in every window', () => {
   test('a choice made in one window is followed at once in the others (theme, notifications, keys, signatures)', async () => {
     const { page, errors, context, close } = await open({ threaded: false });

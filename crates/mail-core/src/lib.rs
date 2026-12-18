@@ -916,6 +916,38 @@ impl Core {
         Ok(())
     }
 
+    /// A Microsoft account's mail through Microsoft Graph (`on`) or IMAP. Graph needs the account
+    /// to allow it, as tags and snooze do: its sign-in comes first when it doesn't. The account's
+    /// sync stops, its folders are listed again the other way, every message kept (`Store::set_mail_graph`),
+    /// and it starts again. Not while changes are still on their way: those name messages the
+    /// way being left does.
+    pub async fn set_mail_graph(&self, account_id: i64, on: bool, open: impl FnOnce(String)) -> Result<()> {
+        let account = self.account(account_id)?;
+        if account.auth != AuthKind::Microsoft || account.shared_of.is_some() {
+            bail!("Only a Microsoft account's own mailbox can choose how its mail is reached.");
+        }
+        if account.mail_graph == on {
+            return Ok(());
+        }
+        if self.store.has_pending_ops(account_id)? {
+            bail!(
+                "Some changes to this account's mail haven't reached the server yet. Try again once they have: in a moment, \
+                 unless the account is offline or has to sign in again."
+            );
+        }
+        if on && !account.graph {
+            self.enable_graph(account_id, open).await?;
+        }
+        if let Some(old) = self.running.lock().unwrap().remove(&account_id) {
+            old.stop();
+        }
+        self.store.set_mail_graph(account_id, on)?;
+        tracing::info!(account = account.email, graph = on, "mail switched");
+        self.restart_account(account_id)?;
+        let _ = self.events.send(CoreEvent::FoldersChanged { account_id });
+        Ok(())
+    }
+
     /// Stop keeping tags and snooze through Graph (they stay on the messages in Outlook).
     pub fn disable_graph(&self, account_id: i64) -> Result<()> {
         self.store.set_account_graph(account_id, false)?;

@@ -1012,6 +1012,11 @@ async fn sweep_counts(shared: &Shared, conn: &mut dyn MailSession, only: Option<
             Ok(_) => {}
             Err(e) => tracing::warn!("dropping replaced moved copies: {e:#}"),
         }
+        match shared.store.drop_switch_leftovers(shared.account.id) {
+            Ok(changed) if !changed.is_empty() => shared.emit(CoreEvent::MessagesChanged { folder_ids: changed }),
+            Ok(_) => {}
+            Err(e) => tracing::warn!("dropping copies a switch left: {e:#}"),
+        }
     }
     if !behind.is_empty() {
         shared.dirty.lock().unwrap().extend(behind);
