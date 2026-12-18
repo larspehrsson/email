@@ -3208,14 +3208,14 @@ describe('mail through Microsoft Graph', () => {
       // Canceled: nothing changes.
       await way.getByRole('button', { name: 'Use Microsoft Graph instead…' }).click();
       const confirm = page.locator('.modal.confirm');
-      await confirm.getByText(/Get john@example\.net’s mail through Microsoft Graph\? Each folder is listed again.*mail already downloaded stays/).waitFor();
+      await confirm.getByText(/Get john@example\.net’s mail through Microsoft Graph\? Each folder is scanned again.*mail already downloaded stays/).waitFor();
       await confirm.getByRole('button', { name: 'Cancel' }).click();
       await confirm.waitFor({ state: 'detached' });
       assert.equal(await way.locator('.st-mail-way').textContent(), 'IMAP');
       // Switched: Graph's sign-in first (tags and snooze weren't on), then it says so.
       await way.getByRole('button', { name: 'Use Microsoft Graph instead…' }).click();
       await confirm.getByRole('button', { name: 'Switch' }).click();
-      await page.locator('.st-acct-msg', { hasText: 'Switched: john@example.net’s folders are being listed again.' }).waitFor({ timeout: 4000 });
+      await page.locator('.st-acct-msg', { hasText: 'Switched: john@example.net’s folders are being scanned again.' }).waitFor({ timeout: 4000 });
       assert.equal(await way.locator('.st-mail-way').textContent(), 'Microsoft Graph');
       assert.equal(await card.locator('.st-field', { hasText: 'Incoming (IMAP)' }).count(), 0, 'no IMAP server to name');
       await card.locator('.st-tab', { hasText: 'Services' }).click();

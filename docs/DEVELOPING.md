@@ -203,8 +203,11 @@ the same sync tasks as IMAP (see How sync works).
   when a message moves; `entries.remote_id`). The list's fields come from the message's JSON;
   Graph has none for In-Reply-To, References and the size, so they're asked for as Exchange's own
   properties (`singleValueExtendedProperties`: `String 0x1042`, `String 0x1039`, `Integer
-  0x0E08`, the delta's queries too), and put the message in its conversation as IMAP's headers
-  do. A listing hands the messages it already has to the store too, which fills in what one
+  0x0E08`), and put the message in its conversation as IMAP's headers do. The delta refuses
+  them ("Parsing OData Select and Expand failed", though documented as taking `$expand`): a
+  first listing reads them from the folder's list (`$select=id`, pages of up to 200) before the
+  delta's pages, and each new message from the delta asks for its own. Refused, the messages
+  come without them. A listing hands the messages it already has to the store too, which fills in what one
   stored without them lacks (`upsert_headers`: threading, size); an account listed before this
   was asked for is listed again once (`GraphService::relist_once`, `graph.fields.<id>` in
   `settings`), its messages kept.
