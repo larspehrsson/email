@@ -1244,6 +1244,13 @@ fn thread_summary(
 const LIVE: &str = "EXISTS (SELECT 1 FROM entries le JOIN folders lf ON lf.id = le.folder_id
                     WHERE le.message_id = {m}.id AND coalesce(lf.role, '') NOT IN ('trash', 'junk'))";
 
+/// Not a draft (`{m}` the messages alias): not one written here, not flagged \Draft (8,
+/// `flags::DRAFT`), not in Drafts. A chat's order, its newest message and its mark leave drafts out: a reply being
+/// written (a chat's box is saved as one, #164) isn't something said yet.
+const NOT_DRAFT: &str = "({m}.flags & 8) = 0 AND {m}.draft_id IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM entries de JOIN folders df ON df.id = de.folder_id
+                                    WHERE de.message_id = {m}.id AND df.role = 'drafts')";
+
 /// Conversation scope filter over `messages m`; params ?2 = current folder, ?3 = all folders,
 /// ?4 = include Trash/Spam. See [`ThreadScope`].
 const SCOPE_FILTER: &str = "(
@@ -2577,12 +2584,13 @@ impl Store {
         let db = self.rdb();
         let extra = serde_json::to_string(extra)?;
         let from = format!(
-            "messages m WHERE (?1 IS NULL OR m.account_id = ?1) AND {live}
+            "messages m WHERE (?1 IS NULL OR m.account_id = ?1) AND {live} AND {not_draft}
                AND m.thread_id IN (SELECT c.thread_id FROM messages c WHERE c.keywords LIKE '% {k} %' AND {live_c}
                                    UNION SELECT value FROM json_each(?2))",
             k = crate::tags::CHAT_KEYWORD,
             live = LIVE.replace("{m}", "m"),
             live_c = LIVE.replace("{m}", "c"),
+            not_draft = NOT_DRAFT.replace("{m}", "m"),
         );
         let page: Vec<(i64, i64)> = {
             let mut stmt = db.prepare_cached(&format!(
@@ -2598,17 +2606,19 @@ impl Store {
         } else {
             db.query_row(&format!("SELECT count(DISTINCT m.thread_id) FROM {from}"), params![account_id, extra], |r| r.get(0))?
         };
-        let mut place = db.prepare_cached(
+        let mut place = db.prepare_cached(&format!(
             "SELECT e.folder_id, lower(a.email) FROM messages m
                JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id JOIN accounts a ON a.id = f.account_id
-             WHERE m.thread_id = ?1 AND coalesce(f.role, '') NOT IN ('trash', 'junk')
+             WHERE m.thread_id = ?1 AND coalesce(f.role, '') NOT IN ('trash', 'junk') AND {}
              ORDER BY coalesce(f.role, '') = 'inbox' DESC, m.date DESC, m.id DESC LIMIT 1",
-        )?;
+            NOT_DRAFT.replace("{m}", "m"),
+        ))?;
         let mut members = db.prepare_cached(&format!(
             "SELECT m.id, m.subject, m.from_name, m.from_addr, m.flags, m.has_attachments, m.snippet, m.message_id,
                     m.keywords, (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.to_addrs,
                     m.from_vouched IS 1, m.sender_auth IS 3
-             FROM messages m WHERE m.thread_id=?1 AND {SCOPE_FILTER} ORDER BY m.date, m.id"
+             FROM messages m WHERE m.thread_id=?1 AND {SCOPE_FILTER} AND {} ORDER BY m.date, m.id",
+            NOT_DRAFT.replace("{m}", "m"),
         ))?;
         let scope = ThreadScope { all_folders: true, include_trash: false };
         let mut threads = Vec::with_capacity(page.len());
@@ -2660,10 +2670,13 @@ impl Store {
         let db = self.rdb();
         Ok(db
             .query_row(
-                "SELECT m.id, e.folder_id FROM messages m JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id
-                 WHERE m.thread_id = ?1 AND coalesce(f.role, '') NOT IN ('trash', 'junk')
-                   AND m.id NOT IN (SELECT value FROM json_each(?2))
-                 ORDER BY m.date DESC, m.id DESC, coalesce(f.role, '') = 'all' DESC LIMIT 1",
+                &format!(
+                    "SELECT m.id, e.folder_id FROM messages m JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id
+                     WHERE m.thread_id = ?1 AND coalesce(f.role, '') NOT IN ('trash', 'junk') AND {}
+                       AND m.id NOT IN (SELECT value FROM json_each(?2))
+                     ORDER BY m.date DESC, m.id DESC, coalesce(f.role, '') = 'all' DESC LIMIT 1",
+                    NOT_DRAFT.replace("{m}", "m"),
+                ),
                 params![thread_id, serde_json::to_string(except)?],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )

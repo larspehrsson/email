@@ -56,6 +56,18 @@ export interface ComposeState {
   /** opened from a draft on the server (written in another app): that message, which goes to
    *  Trash once this one is saved with a change, or sent */
   replaces?: number | null;
+  /** A chat's reply box kept as this draft (#164): what's needed to put it back in the box.
+   *  Opened in a compose window, it's an ordinary reply from then on (`loadDraft`). */
+  chat?: ChatBox;
+}
+
+/** What a chat's box holds, beyond what the reply says: its own text (not the HTML), the
+ *  pictures pasted, the bubble chosen with Reply and the message the reply answers. */
+export interface ChatBox {
+  text: string;
+  pics: { src: string; width: number; height: number }[];
+  answering: { id: number; text: string } | null;
+  held: number | null;
 }
 
 let keySeq = 0;
@@ -421,23 +433,11 @@ export function shortQuote(quoteHtml: string, inner: string): string {
   return doc.body.innerHTML;
 }
 
-/** A reply to message `id` (to everyone with `all`) with `html` as its text, sent from where it
- *  is: what Reply makes (the account, the address it came to, the recipients, the quote under
- *  it), without a compose window or a signature. Waits for Undo as Settings says.
- *  `quote`: what to quote of the original, as HTML, in place of all of it; null: no quote under
- *  it (`html` has what it answers). `reaction`: it's a reaction with this emoji (#131), `html`
- *  empty. */
-export async function sendReplyNow(
-  id: number,
-  all: boolean,
-  html: string,
-  files: FileInfo[] = [],
-  quote?: string | null,
-  reaction?: string,
-): Promise<{ id: number; sendAt: number }> {
+/** A reply to message `id` with this text, as a chat makes one (`quote`: see sendReplyNow). */
+async function replyState(id: number, all: boolean, html: string, files: FileInfo[], quote?: string | null): Promise<ComposeState> {
   const mode = all ? 'replyAll' : 'reply';
   const r = await api.replyContext(id, mode);
-  const c: ComposeState = {
+  return {
     key: 0,
     mode,
     accountId: r.accountId,
@@ -458,7 +458,41 @@ export async function sendReplyNow(
     signatureId: null,
     signatureHtml: null,
   };
-  return api.sendMessage({ ...request(c, null), delaySecs: undoSeconds(), reaction: reaction ?? null });
+}
+
+/** A reply to message `id` (to everyone with `all`) with `html` as its text, sent from where it
+ *  is: what Reply makes (the account, the address it came to, the recipients, the quote under
+ *  it), without a compose window or a signature. Waits for Undo as Settings says.
+ *  `quote`: what to quote of the original, as HTML, in place of all of it; null: no quote under
+ *  it (`html` has what it answers). `reaction`: it's a reaction with this emoji (#131), `html`
+ *  empty. */
+export async function sendReplyNow(
+  id: number,
+  all: boolean,
+  html: string,
+  files: FileInfo[] = [],
+  quote?: string | null,
+  reaction?: string,
+  /** The chat's draft of it (#164), deleted as it's sent. */
+  draftId: number | null = null,
+): Promise<{ id: number; sendAt: number }> {
+  const c = await replyState(id, all, html, files, quote);
+  return api.sendMessage({ ...request(c, draftId), delaySecs: undoSeconds(), reaction: reaction ?? null });
+}
+
+/** Keep a chat's box as draft `draftId` (made when null), the reply it would send (#164): in
+ *  Drafts like any draft, and back in the box when the chat is opened again. Returns its id. */
+export async function saveChatDraft(
+  draftId: number | null,
+  id: number,
+  all: boolean,
+  html: string,
+  files: FileInfo[],
+  quote: string | null | undefined,
+  chat: ChatBox,
+): Promise<number> {
+  const c: ComposeState = { ...(await replyState(id, all, html, files, quote)), chat };
+  return api.saveDraft(draftId, request(c, draftId));
 }
 
 /** A message taken back (undo, or edit after a failure): back into a compose window. */
@@ -511,7 +545,9 @@ export { compose };
 /** Load this window's draft. */
 export async function loadDraft(): Promise<void> {
   if (composeDraftId == null) return;
-  const d = (await api.openDraft(composeDraftId)) as ComposeState;
+  const { chat: _chat, ...d } = (await api.openDraft(composeDraftId)) as ComposeState;
+  // A chat's draft (#164) is an ordinary reply here: the chat leaves it alone once it's been
+  // saved from this window.
   setCompose({ ...d, key: ++keySeq });
 }
 
