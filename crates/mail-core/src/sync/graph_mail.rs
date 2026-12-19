@@ -89,13 +89,32 @@ const ROOT: &str = "/v1.0/me/mailFolders";
 /// logs).
 const HIDDEN: [&str; 3] = ["outbox", "syncissues", "conversationhistory"];
 
+/// Classic Outlook's RSS Feeds folder, which has no well-known name: it's found by its folder
+/// class (Exchange's `PR_CONTAINER_CLASS`), the same in every language, and left out while
+/// there's nothing in it (most people never subscribe to a feed, and newer Outlooks can't).
+const RSS_FEEDS: &str = "/v1.0/me/mailFolders?$select=id&$filter=singleValueExtendedProperties%2FAny%28ep%3A%20ep%2Fid%20eq%20%27String%200x3613%27%20and%20ep%2Fvalue%20eq%20%27IPF.Note.OutlookHomepage%27%29";
+
+/// The ids of the folders found by name or class, asked once per account.
+#[derive(Clone, Default)]
+struct WellKnown {
+    /// The folders with a role, by id.
+    roles: HashMap<String, FolderRole>,
+    /// Outlook's own ([`HIDDEN`]).
+    hidden: HashSet<String>,
+    /// RSS Feeds ([`RSS_FEEDS`]), left out while it's empty.
+    hidden_empty: HashSet<String>,
+}
+
 /// A folder of a listing page (`f`) under `parent`'s path: itself, and whether it has folders
-/// in it to list. `None`: one of [`HIDDEN`], and nothing in it is listed either.
-fn listed_folder(f: &Value, parent: &[String], roles: &HashMap<String, FolderRole>, hidden: &HashSet<String>) -> Option<(ListedFolder, bool)> {
+/// in it to list. `None`: one of [`HIDDEN`], and nothing in it is listed either, or an empty
+/// RSS Feeds.
+fn listed_folder(f: &Value, parent: &[String], known: &WellKnown) -> Option<(ListedFolder, bool)> {
     let id = f["id"].as_str()?;
-    if hidden.contains(id) {
+    let empty = f["totalItemCount"].as_u64() == Some(0) && f["childFolderCount"].as_u64() == Some(0);
+    if known.hidden.contains(id) || (empty && known.hidden_empty.contains(id)) {
         return None;
     }
+    let roles = &known.roles;
     let mut path = parent.to_vec();
     path.push(f["displayName"].as_str().unwrap_or("?").to_string());
     let children = f["childFolderCount"].as_u64().unwrap_or(0) > 0;
@@ -113,9 +132,8 @@ pub struct GraphService {
 /// What the sessions of one account share.
 #[derive(Default)]
 struct Known {
-    /// The well-known folders' ids, by role, and those of Outlook's own left out of the
-    /// listing ([`HIDDEN`]) (asked once).
-    roles: Mutex<Option<(HashMap<String, FolderRole>, HashSet<String>)>>,
+    /// The well-known folders' ids (asked once).
+    roles: Mutex<Option<WellKnown>>,
     /// Each folder's (total, unread) in the latest listing, by Graph id.
     counts: Mutex<HashMap<String, (u32, u32)>>,
     /// When each folder (by id) was last asked for its changes.
@@ -197,21 +215,20 @@ impl GraphSession {
         Ok(out)
     }
 
-    /// The well-known folders' ids: (by role, left out).
-    async fn roles(&self) -> Result<(HashMap<String, FolderRole>, HashSet<String>)> {
+    /// The well-known folders' ids.
+    async fn roles(&self) -> Result<WellKnown> {
         if let Some(r) = self.known.roles.lock().unwrap().clone() {
             return Ok(r);
         }
-        let mut out = HashMap::new();
-        let mut hidden = HashSet::new();
+        let mut known = WellKnown::default();
         for name in ["inbox", "sentitems", "drafts", "deleteditems", "junkemail", "archive"].into_iter().chain(HIDDEN) {
             match self.call("GET", &format!("{ROOT}/{name}?$select=id"), None).await {
                 Ok(v) => {
                     let Some(id) = v["id"].as_str() else { continue };
                     if let Some(role) = role_of(name) {
-                        out.insert(id.to_string(), role);
+                        known.roles.insert(id.to_string(), role);
                     } else {
-                        hidden.insert(id.to_string());
+                        known.hidden.insert(id.to_string());
                     }
                 }
                 // A mailbox without an Archive folder, say.
@@ -219,8 +236,14 @@ impl GraphSession {
                 Err(e) => return Err(e),
             }
         }
-        *self.known.roles.lock().unwrap() = Some((out.clone(), hidden.clone()));
-        Ok((out, hidden))
+        match self.call("GET", RSS_FEEDS, None).await {
+            Ok(v) => known.hidden_empty.extend(v["value"].as_array().into_iter().flatten().filter_map(|f| f["id"].as_str().map(String::from))),
+            // Refused: it's shown, as any folder.
+            Err(e) if e.is::<GraphRejected>() => tracing::debug!(error = %e, "Microsoft Graph: RSS Feeds not looked for"),
+            Err(e) => return Err(e),
+        }
+        *self.known.roles.lock().unwrap() = Some(known.clone());
+        Ok(known)
     }
 
     /// The message's whole MIME.
@@ -285,7 +308,7 @@ impl GraphSession {
             ServerOp::Append { folder, raw } => {
                 // Graph makes a draft of a message it's given: right for Drafts only (and
                 // Microsoft files sent mail in Sent Items itself).
-                if self.roles().await?.0.get(folder) != Some(&FolderRole::Drafts) {
+                if self.roles().await?.roles.get(folder) != Some(&FolderRole::Drafts) {
                     return Err(GraphRejected("Microsoft Graph can only add a message to Drafts".into()).into());
                 }
                 self.graph
@@ -342,7 +365,7 @@ impl MailSession for GraphSession {
 
     fn list_folders(&mut self) -> BoxFuture<'_, Result<Vec<ListedFolder>>> {
         Box::pin(async move {
-            let (roles, hidden) = self.roles().await?;
+            let known = self.roles().await?;
             // Depth first. An error anywhere fails the whole listing: a partial one would remove
             // the folders missing from it, and their mail.
             let mut out = Vec::new();
@@ -350,7 +373,7 @@ impl MailSession for GraphSession {
             let mut todo: Vec<(String, Vec<String>)> = vec![(format!("{ROOT}?$top=100&includeHiddenFolders=false"), Vec::new())];
             while let Some((path, parent)) = todo.pop() {
                 for f in self.get_all(&path).await? {
-                    let Some((folder, children)) = listed_folder(&f, &parent, &roles, &hidden) else { continue };
+                    let Some((folder, children)) = listed_folder(&f, &parent, &known) else { continue };
                     if children {
                         todo.push((format!("{ROOT}/{}/childFolders?$top=100", enc(&folder.raw_name)), folder.path.clone()));
                     }
@@ -920,15 +943,50 @@ mod tests {
 
     #[test]
     fn outlooks_own_folders_are_left_out_with_what_is_in_them() {
-        let roles = HashMap::from([("in".to_string(), FolderRole::Inbox)]);
-        let hidden = HashSet::from(["sync".to_string()]);
-        let page = |id: &str, name: &str, kids: u64| json!({ "id": id, "displayName": name, "childFolderCount": kids });
-        let (inbox, kids) = listed_folder(&page("in", "Inbox", 1), &[], &roles, &hidden).unwrap();
+        let known = WellKnown {
+            roles: HashMap::from([("in".to_string(), FolderRole::Inbox)]),
+            hidden: HashSet::from(["sync".to_string()]),
+            hidden_empty: HashSet::from(["rss".to_string()]),
+        };
+        let page = |id: &str, name: &str, kids: u64| json!({ "id": id, "displayName": name, "childFolderCount": kids, "totalItemCount": 0 });
+        let (inbox, kids) = listed_folder(&page("in", "Inbox", 1), &[], &known).unwrap();
         assert_eq!((inbox.raw_name.as_str(), inbox.role, kids), ("in", Some(FolderRole::Inbox), true));
-        let (sub, _) = listed_folder(&page("a", "Projects", 0), &inbox.path, &roles, &hidden).unwrap();
+        let (sub, _) = listed_folder(&page("a", "Projects", 0), &inbox.path, &known).unwrap();
         assert_eq!(sub.path, vec!["Inbox".to_string(), "Projects".to_string()]);
         // Sync Issues: not listed, so its three folders aren't asked for.
-        assert!(listed_folder(&page("sync", "Sync Issues", 3), &[], &roles, &hidden).is_none());
+        assert!(listed_folder(&page("sync", "Sync Issues", 3), &[], &known).is_none());
+        // RSS Feeds: left out while empty, shown with articles or a feed's folder in it.
+        assert!(listed_folder(&page("rss", "RSS Feeds", 0), &[], &known).is_none());
+        let mut articles = page("rss", "RSS Feeds", 0);
+        articles["totalItemCount"] = json!(4);
+        assert!(listed_folder(&articles, &[], &known).is_some());
+        assert!(listed_folder(&page("rss", "RSS Feeds", 1), &[], &known).is_some());
+        // An empty folder of the person's own is shown.
+        assert!(listed_folder(&page("b", "Later", 0), &[], &known).is_some());
+    }
+
+    #[test]
+    fn rss_feeds_is_looked_for_by_its_class_not_its_name() {
+        let query = RSS_FEEDS.split("$filter=").nth(1).unwrap();
+        let decoded = percent_decode(query);
+        assert_eq!(decoded, "singleValueExtendedProperties/Any(ep: ep/id eq 'String 0x3613' and ep/value eq 'IPF.Note.OutlookHomepage')");
+        assert_eq!(RSS_FEEDS.split("$filter=").next().unwrap(), "/v1.0/me/mailFolders?$select=id&");
+    }
+
+    fn percent_decode(s: &str) -> String {
+        let b = s.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'%' {
+                out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+                i += 3;
+            } else {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+        String::from_utf8(out).unwrap()
     }
     use crate::model::{Account, Folder, Provider};
     use crate::store::Store;

@@ -196,7 +196,10 @@ the same sync tasks as IMAP (see How sync works).
 - **Outlook's own folders** are left out of the listing, as Exchange's IMAP leaves them out, so
   an account's folders are the same either way (`graph_mail::HIDDEN`, found by their well-known
   names with the roles): the Outbox, Sync Issues (with its Conflicts, Local Failures and Server
-  Failures) and Conversation History.
+  Failures) and Conversation History. Classic Outlook's RSS Feeds is left out too while it's
+  empty (`graph_mail::RSS_FEEDS`): it has no well-known name, so it's found by its folder class
+  (`IPF.Note.OutlookHomepage`), the same in every language. If that request is refused, it's
+  shown.
 - **Shared mailboxes** go with their account (`Core::set_mail_graph`): an account's mail,
   its shared mailboxes' included, goes one way. A shared mailbox added to an account on Graph is
   checked and added through Graph, else IMAP (`add_shared_mailbox`); one left on IMAP (added
