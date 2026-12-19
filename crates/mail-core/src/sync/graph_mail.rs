@@ -31,7 +31,8 @@
 //!   message already gone counts as done, so an action tried again after a broken connection
 //!   doesn't fail on what went through the first time.
 //!
-//! Sending stays SMTP. Tags and snooze go through Graph as before (`crate::graph`).
+//! Sending goes through Graph too (`send_task`). Tags and snooze go through Graph as before
+//! (`crate::graph`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -81,6 +82,26 @@ const PAGES_PER_STEP: usize = 10;
 const QUIET_RECHECK: Duration = Duration::from_secs(10 * 60);
 const ROOT: &str = "/v1.0/me/mailFolders";
 
+/// Outlook's own folders, by their well-known names, left out of the listing with what's in
+/// them, as Exchange's IMAP leaves them out, so an account's folders are the same either way:
+/// the Outbox (Outlook's, while it sends; Email has its own), Sync Issues (Outlook's logs; its
+/// Conflicts, Local Failures and Server Failures are in it), and Conversation History (chat
+/// logs).
+const HIDDEN: [&str; 3] = ["outbox", "syncissues", "conversationhistory"];
+
+/// A folder of a listing page (`f`) under `parent`'s path: itself, and whether it has folders
+/// in it to list. `None`: one of [`HIDDEN`], and nothing in it is listed either.
+fn listed_folder(f: &Value, parent: &[String], roles: &HashMap<String, FolderRole>, hidden: &HashSet<String>) -> Option<(ListedFolder, bool)> {
+    let id = f["id"].as_str()?;
+    if hidden.contains(id) {
+        return None;
+    }
+    let mut path = parent.to_vec();
+    path.push(f["displayName"].as_str().unwrap_or("?").to_string());
+    let children = f["childFolderCount"].as_u64().unwrap_or(0) > 0;
+    Some((ListedFolder { raw_name: id.to_string(), path, role: roles.get(id).copied(), selectable: true }, children))
+}
+
 /// Through Graph (see the module).
 pub struct GraphService {
     /// The account's address, for the log.
@@ -92,8 +113,9 @@ pub struct GraphService {
 /// What the sessions of one account share.
 #[derive(Default)]
 struct Known {
-    /// The well-known folders' ids, by role (asked once).
-    roles: Mutex<Option<HashMap<String, FolderRole>>>,
+    /// The well-known folders' ids, by role, and those of Outlook's own left out of the
+    /// listing ([`HIDDEN`]) (asked once).
+    roles: Mutex<Option<(HashMap<String, FolderRole>, HashSet<String>)>>,
     /// Each folder's (total, unread) in the latest listing, by Graph id.
     counts: Mutex<HashMap<String, (u32, u32)>>,
     /// When each folder (by id) was last asked for its changes.
@@ -175,16 +197,21 @@ impl GraphSession {
         Ok(out)
     }
 
-    async fn roles(&self) -> Result<HashMap<String, FolderRole>> {
+    /// The well-known folders' ids: (by role, left out).
+    async fn roles(&self) -> Result<(HashMap<String, FolderRole>, HashSet<String>)> {
         if let Some(r) = self.known.roles.lock().unwrap().clone() {
             return Ok(r);
         }
         let mut out = HashMap::new();
-        for name in ["inbox", "sentitems", "drafts", "deleteditems", "junkemail", "archive"] {
+        let mut hidden = HashSet::new();
+        for name in ["inbox", "sentitems", "drafts", "deleteditems", "junkemail", "archive"].into_iter().chain(HIDDEN) {
             match self.call("GET", &format!("{ROOT}/{name}?$select=id"), None).await {
                 Ok(v) => {
-                    if let (Some(id), Some(role)) = (v["id"].as_str(), role_of(name)) {
+                    let Some(id) = v["id"].as_str() else { continue };
+                    if let Some(role) = role_of(name) {
                         out.insert(id.to_string(), role);
+                    } else {
+                        hidden.insert(id.to_string());
                     }
                 }
                 // A mailbox without an Archive folder, say.
@@ -192,8 +219,8 @@ impl GraphSession {
                 Err(e) => return Err(e),
             }
         }
-        *self.known.roles.lock().unwrap() = Some(out.clone());
-        Ok(out)
+        *self.known.roles.lock().unwrap() = Some((out.clone(), hidden.clone()));
+        Ok((out, hidden))
     }
 
     /// The message's whole MIME.
@@ -258,7 +285,7 @@ impl GraphSession {
             ServerOp::Append { folder, raw } => {
                 // Graph makes a draft of a message it's given: right for Drafts only (and
                 // Microsoft files sent mail in Sent Items itself).
-                if self.roles().await?.get(folder) != Some(&FolderRole::Drafts) {
+                if self.roles().await?.0.get(folder) != Some(&FolderRole::Drafts) {
                     return Err(GraphRejected("Microsoft Graph can only add a message to Drafts".into()).into());
                 }
                 self.graph
@@ -315,7 +342,7 @@ impl MailSession for GraphSession {
 
     fn list_folders(&mut self) -> BoxFuture<'_, Result<Vec<ListedFolder>>> {
         Box::pin(async move {
-            let roles = self.roles().await?;
+            let (roles, hidden) = self.roles().await?;
             // Depth first. An error anywhere fails the whole listing: a partial one would remove
             // the folders missing from it, and their mail.
             let mut out = Vec::new();
@@ -323,14 +350,12 @@ impl MailSession for GraphSession {
             let mut todo: Vec<(String, Vec<String>)> = vec![(format!("{ROOT}?$top=100&includeHiddenFolders=false"), Vec::new())];
             while let Some((path, parent)) = todo.pop() {
                 for f in self.get_all(&path).await? {
-                    let Some(id) = f["id"].as_str() else { continue };
-                    let mut p = parent.clone();
-                    p.push(f["displayName"].as_str().unwrap_or("?").to_string());
-                    if f["childFolderCount"].as_u64().unwrap_or(0) > 0 {
-                        todo.push((format!("{ROOT}/{}/childFolders?$top=100", enc(id)), p.clone()));
+                    let Some((folder, children)) = listed_folder(&f, &parent, &roles, &hidden) else { continue };
+                    if children {
+                        todo.push((format!("{ROOT}/{}/childFolders?$top=100", enc(&folder.raw_name)), folder.path.clone()));
                     }
-                    counts.insert(id.to_string(), counts_of(&f));
-                    out.push(ListedFolder { raw_name: id.to_string(), path: p, role: roles.get(id).copied(), selectable: true });
+                    counts.insert(folder.raw_name.clone(), counts_of(&f));
+                    out.push(folder);
                 }
             }
             *self.known.counts.lock().unwrap() = counts;
@@ -892,6 +917,19 @@ fn record(m: &Value) -> HeaderRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outlooks_own_folders_are_left_out_with_what_is_in_them() {
+        let roles = HashMap::from([("in".to_string(), FolderRole::Inbox)]);
+        let hidden = HashSet::from(["sync".to_string()]);
+        let page = |id: &str, name: &str, kids: u64| json!({ "id": id, "displayName": name, "childFolderCount": kids });
+        let (inbox, kids) = listed_folder(&page("in", "Inbox", 1), &[], &roles, &hidden).unwrap();
+        assert_eq!((inbox.raw_name.as_str(), inbox.role, kids), ("in", Some(FolderRole::Inbox), true));
+        let (sub, _) = listed_folder(&page("a", "Projects", 0), &inbox.path, &roles, &hidden).unwrap();
+        assert_eq!(sub.path, vec!["Inbox".to_string(), "Projects".to_string()]);
+        // Sync Issues: not listed, so its three folders aren't asked for.
+        assert!(listed_folder(&page("sync", "Sync Issues", 3), &[], &roles, &hidden).is_none());
+    }
     use crate::model::{Account, Folder, Provider};
     use crate::store::Store;
     use std::collections::VecDeque;
