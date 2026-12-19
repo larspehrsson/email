@@ -958,14 +958,15 @@ impl Core {
     }
 
     /// A Microsoft account's mail through Microsoft Graph (`on`) or IMAP, its shared mailboxes'
-    /// with it, their messages kept (`Store::set_mail_graph`). To Graph: a sign-in first when
-    /// Graph isn't allowed yet, or when there are shared mailboxes to move, which also asks for
-    /// shared mail (`oauth::microsoft_scopes` with `shared`: only work accounts have shared
-    /// mailboxes, and personal ones aren't offered it). Each shared mailbox's Inbox changes are
-    /// asked for through Graph before it moves: one Graph won't open stays on IMAP, and the error
-    /// names it. Also what moves shared mailboxes left on IMAP when the account is on Graph
-    /// already (added before, or refused then).
-    pub async fn set_mail_graph(&self, account_id: i64, on: bool, open: impl FnOnce(String)) -> Result<()> {
+    /// with it, their messages kept (`Store::set_mail_graph`). To Graph: Graph's sign-in first
+    /// when it isn't allowed yet, and the account switches. Its shared mailboxes need shared mail
+    /// allowed (`oauth::GRAPH_SHARED_SCOPES`), which an organization may keep for its
+    /// administrator: tried quietly first (allowed already, or approved since), else a sign-in
+    /// of its own asks for it. Not allowed, they stay on IMAP and the error says what approval
+    /// is missing; the account has switched all the same. Each one's Inbox changes are asked for
+    /// through Graph before it moves: one Graph won't open stays on IMAP, and the error names it.
+    /// Called again with `on` while the account is on Graph, moves those left on IMAP.
+    pub async fn set_mail_graph(&self, account_id: i64, on: bool, open: impl Fn(String)) -> Result<()> {
         let account = self.account(account_id)?;
         if account.auth != AuthKind::Microsoft || account.shared_of.is_some() {
             bail!("Only a Microsoft account's own mailbox can choose how its mail is reached.");
@@ -983,30 +984,8 @@ impl Core {
                 );
             }
         }
-        let mut refused = Vec::new();
-        if on && !shared.is_empty() {
-            let (email, refresh, _) =
-                self.microsoft_browser_for(Some(&account.email), open, &oauth::microsoft_scopes(true, true)).await?;
-            if !email.eq_ignore_ascii_case(&account.email) {
-                bail!("You signed in as {email}, not {}. Sign in with that account instead.", account.email);
-            }
-            self.secrets.set(&account.email, &refresh)?;
-            self.keep_graph_token(&account.email, &refresh).await?;
-            if !account.graph {
-                self.store.set_account_graph(account_id, true)?;
-                tracing::info!(account = account.email, "tags and snooze through Microsoft Graph");
-            }
-            for a in &shared {
-                let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
-                let session = oauth::Session::graph(&account.email, store).for_scopes(oauth::GRAPH_SHARED_SCOPES);
-                let check = graph::Graph::for_mailbox(Arc::new(session), &a.email);
-                if let Err(e) = check.call("GET", "/v1.0/me/mailFolders/inbox/messages/delta?$select=id", None).await {
-                    tracing::warn!(mailbox = a.email, "the shared mailbox doesn't open through Microsoft Graph: {e:#}");
-                    refused.push((a.id, format!("{} ({e:#})", a.email)));
-                }
-            }
-        } else if on && !account.graph {
-            self.enable_graph(account_id, open).await?;
+        if on && !account.graph {
+            self.enable_graph(account_id, &open).await?;
         }
         if account.mail_graph != on {
             if let Some(old) = self.running.lock().unwrap().remove(&account_id) {
@@ -1014,9 +993,49 @@ impl Core {
             }
             self.store.set_mail_graph(account_id, on)?;
             tracing::info!(account = account.email, graph = on, "mail switched");
+            self.restart_account(account_id)?;
+            let _ = self.events.send(CoreEvent::FoldersChanged { account_id });
         }
-        self.restart_account(account_id)?;
-        let _ = self.events.send(CoreEvent::FoldersChanged { account_id });
+        if shared.is_empty() {
+            return Ok(());
+        }
+        // Shared mail allowed? Quietly first; else its own sign-in.
+        let mut refused = Vec::new();
+        if on {
+            let shared_session = || {
+                let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
+                oauth::Session::graph(&account.email, store).for_scopes(oauth::GRAPH_SHARED_SCOPES)
+            };
+            if let Err(quiet) = shared_session().access_token().await {
+                tracing::info!(account = account.email, "shared mail through Microsoft Graph isn't allowed yet: {quiet:#}");
+                let asked = async {
+                    let scopes = oauth::microsoft_scopes(true, false, true);
+                    let (email, refresh, _) = self.microsoft_browser_for(Some(&account.email), &open, &scopes).await?;
+                    if !email.eq_ignore_ascii_case(&account.email) {
+                        bail!("You signed in as {email}, not {}.", account.email);
+                    }
+                    self.secrets.set(&account.email, &refresh)?;
+                    self.keep_graph_token(&account.email, &refresh).await
+                };
+                if let Err(e) = asked.await {
+                    bail!(
+                        "{}'s mail now goes through Microsoft Graph, but its shared mailboxes ({}) stay on IMAP: opening shared \
+                         mail through Graph wasn't allowed. Your organization may need its administrator to approve it for \
+                         this app (Microsoft Graph's Mail.ReadWrite.Shared and Mail.Send.Shared). Once it's approved, switch \
+                         the account to IMAP and back. ({e:#})",
+                        account.email,
+                        shared.iter().map(|a| a.email.as_str()).collect::<Vec<_>>().join(", ")
+                    );
+                }
+            }
+            for a in &shared {
+                let check = graph::Graph::for_mailbox(Arc::new(shared_session()), &a.email);
+                if let Err(e) = check.call("GET", "/v1.0/me/mailFolders/inbox/messages/delta?$select=id", None).await {
+                    tracing::warn!(mailbox = a.email, "the shared mailbox doesn't open through Microsoft Graph: {e:#}");
+                    refused.push((a.id, format!("{} ({e:#})", a.email)));
+                }
+            }
+        }
         for a in shared.iter().filter(|a| !refused.iter().any(|(id, _)| *id == a.id)) {
             if let Some(old) = self.running.lock().unwrap().remove(&a.id) {
                 old.stop();
@@ -1185,7 +1204,9 @@ impl Core {
     /// The browser sign-in alone: (address, refresh token, access token). `graph`: Graph asked
     /// for too.
     async fn microsoft_browser(&self, login_hint: Option<&str>, open: impl FnOnce(String), graph: bool) -> Result<(String, String, String)> {
-        self.microsoft_browser_for(login_hint, open, &oauth::microsoft_scopes(graph, false)).await
+        // Sending through Graph only where nobody must approve it first (see `GRAPH_SEND_SCOPES`).
+        let send = graph && login_hint.is_some_and(oauth::personal_address);
+        self.microsoft_browser_for(login_hint, open, &oauth::microsoft_scopes(graph, send, false)).await
     }
 
     /// [`Core::microsoft_browser`], asking for these `scopes` (`oauth::microsoft_scopes`).

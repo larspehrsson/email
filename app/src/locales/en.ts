@@ -161,7 +161,7 @@ export const en = {
           'Get {email}’s mail through IMAP? Each folder is scanned again, which can take a few minutes for a large mailbox; mail already downloaded stays. Tags and snooze still go through Microsoft Graph.',
         switch: 'Switch',
         switched: 'Switched: {email}’s folders are being scanned again.',
-        sharedGraph: 'Its shared mailboxes go too ({names}), and Microsoft’s sign-in page asks for your permission to open them.',
+        sharedGraph: 'Its shared mailboxes go too ({names}). If opening them isn’t allowed yet, Microsoft’s sign-in page asks for that.',
         sharedImap: 'Its shared mailboxes go too ({names}).',
       },
       graph: {

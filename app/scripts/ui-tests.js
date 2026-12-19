@@ -3242,7 +3242,7 @@ describe('shared mailboxes through Microsoft Graph', () => {
       const way = card.locator('.st-field', { has: page.locator('.st-field-label', { hasText: 'Mail through' }) });
       await way.getByRole('button', { name: 'Use Microsoft Graph instead…' }).click();
       const confirm = page.locator('.modal.confirm');
-      await confirm.getByText(/Its shared mailboxes go too \(team@example\.net\), and Microsoft’s sign-in page asks for your permission to open them\./).waitFor();
+      await confirm.getByText(/Its shared mailboxes go too \(team@example\.net\)\. If opening them isn’t allowed yet, Microsoft’s sign-in page asks for that\./).waitFor();
       await confirm.getByRole('button', { name: 'Switch' }).click();
       await page.locator('.st-acct-msg', { hasText: 'Switched: john@example.net’s folders are being scanned again.' }).waitFor({ timeout: 4000 });
       assert.equal(await card.locator('.st-field-label', { hasText: 'Shared mailboxes' }).count(), 0, 'no setting of their own');

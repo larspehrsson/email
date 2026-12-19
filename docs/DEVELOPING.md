@@ -204,9 +204,12 @@ the same sync tasks as IMAP (see How sync works).
   Graph opens one at `/users/{address}/…`
   where the account's own is `/me/…` (`Graph::for_mailbox` rewrites the paths), with the shared
   scopes (`oauth::GRAPH_SHARED_SCOPES`, `GRAPH_SHARED_SEND_SCOPES`). Personal accounts aren't
-  offered those, so they're asked for only when an account with shared mailboxes moves to
-  Graph (`microsoft_scopes` with `shared`; only work accounts have them), never in the usual
-  sign-in. Each mailbox's Inbox delta is asked for before it moves: one
+  offered those, and an organization may keep them for its administrator, so they're never in
+  the usual sign-in: when the account moves to Graph it moves first, then shared mail is tried
+  quietly (allowed already, or approved since), else asked for in a sign-in of its own
+  (`microsoft_scopes` with `shared`). Not allowed (canceled, "Approval required"), the shared
+  mailboxes stay on IMAP and the error names the permissions to have approved; switching the
+  account to IMAP and back tries again. Each mailbox's Inbox delta is asked for before it moves: one
   Graph won't open stays on IMAP, and the error names it. Its mail is sent from its own path, so
   Outlook files the copy in its Sent Items and none is added by hand. Its tags and snooze stay
   off Graph (`graph_task` only runs with `accounts.graph`, which a shared mailbox never has).
@@ -264,10 +267,12 @@ the same sync tasks as IMAP (see How sync works).
   recipients from the message, which has no Bcc line (SMTP is given them apart), so those it
   doesn't name go in one (`graph::with_bcc`) that Outlook leaves out of what it delivers. A
   message too large for one request (4 MB as base64, `fits_in_one_send`) goes over SMTP. Its
-  token is asked for `Mail.Send` (`oauth::GRAPH_SEND_SCOPES`, a `Session::for_scopes` of Graph's),
-  which the sign-in asks for with Graph. An account that allowed Graph before that sends over
-  SMTP until it signs in again (its tags and snooze go on meanwhile); if SMTP refuses the
-  message too, the failure says to sign in again.
+  token is asked for `Mail.Send` (`oauth::GRAPH_SEND_SCOPES`, a `Session::for_scopes` of Graph's).
+  The sign-in asks for it only for a personal account's address (`oauth::personal_address`):
+  an organization may keep it for its administrator, and asked for with the rest it would block
+  the whole sign-in (Microsoft's "Approval required" lists everything asked for, so it looks as
+  if the app as a whole needs approval). Where it isn't allowed, mail goes over SMTP; if SMTP
+  refuses the message too, the failure says to sign in again.
 - **Requests** (`Graph::request`): a turned-down token is renewed once, then the account must
   sign in again (`oauth::SignInNeeded`); 429/503/504 are waited out as `Retry-After` asks, up to
   20 s twice, then given up (`graph::GraphBusy`) and tried again later, so a busy mailbox doesn't
