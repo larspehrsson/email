@@ -192,7 +192,20 @@ the same sync tasks as IMAP (see How sync works).
   allowed yet; refused while actions are still on their way, which name messages the old way),
   or `mailsync graph-mail --data-dir <dir> <address> on|off` with the app quit. With
   `mail_graph` but without Graph allowed, the account syncs nothing and its status says how to
-  allow it. Shared mailboxes stay on IMAP for now.
+  allow it.
+- **Shared mailboxes** go with their account (`Core::set_mail_graph`): an account's mail,
+  its shared mailboxes' included, goes one way. A shared mailbox added to an account on Graph is
+  checked and added through Graph, else IMAP (`add_shared_mailbox`); one left on IMAP (added
+  so, or one Graph wouldn't open) shows a line on the account's Connection tab that moves it.
+  Graph opens one at `/users/{address}/…`
+  where the account's own is `/me/…` (`Graph::for_mailbox` rewrites the paths), with the shared
+  scopes (`oauth::GRAPH_SHARED_SCOPES`, `GRAPH_SHARED_SEND_SCOPES`). Personal accounts aren't
+  offered those, so they're asked for only when an account with shared mailboxes moves to
+  Graph (`microsoft_scopes` with `shared`; only work accounts have them), never in the usual
+  sign-in. Each mailbox's Inbox delta is asked for before it moves: one
+  Graph won't open stays on IMAP, and the error names it. Its mail is sent from its own path, so
+  Outlook files the copy in its Sent Items and none is added by hand. Its tags and snooze stay
+  off Graph (`graph_task` only runs with `accounts.graph`, which a shared mailbox never has).
 - **Switching** (`Store::set_mail_graph`, `begin_switch`) keeps everything: each copy's address
   (UID or Graph id) is cleared, so it waits in its folder as a moved copy does, still shown, and
   the other way's listing takes it over by Message-ID (`upsert_headers`' stand-in match: the two

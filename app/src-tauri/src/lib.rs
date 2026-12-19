@@ -500,7 +500,8 @@ async fn add_shared_mailbox(core: State<'_, Arc<Core>>, account_id: i64, address
     core.add_shared_mailbox(account_id, &address).await.map_err(err)
 }
 
-/// A Microsoft account's mail through Microsoft Graph or IMAP (`Core::set_mail_graph`).
+/// A Microsoft account's mail through Microsoft Graph or IMAP, its shared mailboxes' with it
+/// (`Core::set_mail_graph`).
 #[tauri::command]
 async fn set_mail_graph(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account_id: i64, on: bool) -> Res<()> {
     let core = core.inner().clone();

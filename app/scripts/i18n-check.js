@@ -31,7 +31,7 @@ const ONBOARDING = [
   'onboarding.account.notifications', 'onboarding.account.contacts', 'onboarding.account.dontAsk',
 ];
 // Mail through Microsoft Graph or IMAP (the graph-first proof of concept), new.
-const MAIL_WAY = ['label', 'graph', 'imap', 'toGraph', 'toImap', 'confirmGraph', 'confirmImap', 'switch', 'switched'].map((k) => `settings.account.mailWay.${k}`);
+const MAIL_WAY = ['label', 'graph', 'imap', 'toGraph', 'toImap', 'confirmGraph', 'confirmImap', 'switch', 'switched', 'sharedGraph', 'sharedImap'].map((k) => `settings.account.mailWay.${k}`);
 // Unread mail in accounts out of sight (UnreadBeyond.tsx), new.
 const UNREAD_BEYOND = ['unreadCount', 'unreadAbove', 'unreadBelow', 'unreadAboveIn', 'unreadBelowIn'].map((k) => `sidebar.${k}`);
 export const NOT_YET = {

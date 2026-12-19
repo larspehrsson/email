@@ -568,7 +568,13 @@ impl Core {
                 user: account.email.clone(),
                 credentials: Credentials::OAuth2 { access_token: String::new() },
             };
-            return Ok((server, Some(session), None));
+            // Its mail through Graph: the parent's Graph sign-in, for shared mail, at its address.
+            let graph = account.mail_graph.then(|| {
+                let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
+                let session = oauth::Session::graph(&parent.email, store).for_scopes(oauth::GRAPH_SHARED_SCOPES);
+                Arc::new(graph::Graph::for_mailbox(Arc::new(session), &account.email))
+            });
+            return Ok((server, Some(session), graph));
         }
         let (credentials, session, graph) = match account.auth {
             AuthKind::Password => (Credentials::Password(self.secrets.get(&account.email)?), None, None),
@@ -865,6 +871,19 @@ impl Core {
             bail!("{} is already in the list{}.", address, if existing.shared_of.is_some() { " as a shared mailbox" } else { " as an account" });
         }
         self.secrets.get(&parent.email)?;
+        // The account's mail through Graph: the mailbox's too, if Graph opens it (shared mail
+        // allowed, Full Access), else IMAP, as for an account on IMAP; moving the account to
+        // Graph again (`set_mail_graph`) asks for shared mail and tries once more.
+        let mut by_graph = false;
+        if parent.mail_graph {
+            let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
+            let session = oauth::Session::graph(&parent.email, store).for_scopes(oauth::GRAPH_SHARED_SCOPES);
+            let check = graph::Graph::for_mailbox(Arc::new(session), &address);
+            match check.call("GET", "/v1.0/me/mailFolders/inbox?$select=id", None).await {
+                Ok(_) => by_graph = true,
+                Err(e) => tracing::info!(mailbox = address, "the shared mailbox doesn't open through Microsoft Graph, so IMAP: {e:#}"),
+            }
+        }
         let token = self.microsoft_session(&parent.email).access_token().await?;
         let cfg = ServerConfig {
             host: parent.imap_host.clone(),
@@ -872,8 +891,9 @@ impl Core {
             user: address.clone(),
             credentials: Credentials::OAuth2 { access_token: token },
         };
-        match imap::connect(&cfg).await {
-            Ok(conn) => conn.logout().await,
+        match if by_graph { Ok(None) } else { imap::connect(&cfg).await.map(Some) } {
+            Ok(Some(conn)) => conn.logout().await,
+            Ok(None) => {}
             // Exchange answers the same whether there's no such mailbox, no Full Access to it, or
             // IMAP is off for it: all three said.
             Err(e) if imap::is_auth_error(&e) => bail!(
@@ -894,6 +914,9 @@ impl Core {
                 }
                 bail!("{} was removed, and {address} with it.", parent.email);
             };
+            if by_graph {
+                self.store.set_mail_graph(id, true)?;
+            }
             let account = self.account(id)?;
             self.start_account(account.clone())?;
             account
@@ -934,35 +957,86 @@ impl Core {
         Ok(())
     }
 
-    /// A Microsoft account's mail through Microsoft Graph (`on`) or IMAP. Graph needs the account
-    /// to allow it, as tags and snooze do: its sign-in comes first when it doesn't. The account's
-    /// sync stops, its folders are listed again the other way, every message kept (`Store::set_mail_graph`),
-    /// and it starts again. Not while changes are still on their way: those name messages the
-    /// way being left does.
+    /// A Microsoft account's mail through Microsoft Graph (`on`) or IMAP, its shared mailboxes'
+    /// with it, their messages kept (`Store::set_mail_graph`). To Graph: a sign-in first when
+    /// Graph isn't allowed yet, or when there are shared mailboxes to move, which also asks for
+    /// shared mail (`oauth::microsoft_scopes` with `shared`: only work accounts have shared
+    /// mailboxes, and personal ones aren't offered it). Each shared mailbox's Inbox changes are
+    /// asked for through Graph before it moves: one Graph won't open stays on IMAP, and the error
+    /// names it. Also what moves shared mailboxes left on IMAP when the account is on Graph
+    /// already (added before, or refused then).
     pub async fn set_mail_graph(&self, account_id: i64, on: bool, open: impl FnOnce(String)) -> Result<()> {
         let account = self.account(account_id)?;
         if account.auth != AuthKind::Microsoft || account.shared_of.is_some() {
             bail!("Only a Microsoft account's own mailbox can choose how its mail is reached.");
         }
-        if account.mail_graph == on {
+        let shared: Vec<Account> = self.shared_accounts(account_id)?.into_iter().filter(|a| a.mail_graph != on).collect();
+        if account.mail_graph == on && shared.is_empty() {
             return Ok(());
         }
-        if self.store.has_pending_ops(account_id)? {
-            bail!(
-                "Some changes to this account's mail haven't reached the server yet. Try again once they have: in a moment, \
-                 unless the account is offline or has to sign in again."
-            );
+        for a in std::iter::once(&account).chain(&shared) {
+            if self.store.has_pending_ops(a.id)? {
+                bail!(
+                    "Some changes to {}'s mail haven't reached the server yet. Try again once they have: in a moment, \
+                     unless the account is offline or has to sign in again.",
+                    a.email
+                );
+            }
         }
-        if on && !account.graph {
+        let mut refused = Vec::new();
+        if on && !shared.is_empty() {
+            let (email, refresh, _) =
+                self.microsoft_browser_for(Some(&account.email), open, &oauth::microsoft_scopes(true, true)).await?;
+            if !email.eq_ignore_ascii_case(&account.email) {
+                bail!("You signed in as {email}, not {}. Sign in with that account instead.", account.email);
+            }
+            self.secrets.set(&account.email, &refresh)?;
+            self.keep_graph_token(&account.email, &refresh).await?;
+            if !account.graph {
+                self.store.set_account_graph(account_id, true)?;
+                tracing::info!(account = account.email, "tags and snooze through Microsoft Graph");
+            }
+            for a in &shared {
+                let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
+                let session = oauth::Session::graph(&account.email, store).for_scopes(oauth::GRAPH_SHARED_SCOPES);
+                let check = graph::Graph::for_mailbox(Arc::new(session), &a.email);
+                if let Err(e) = check.call("GET", "/v1.0/me/mailFolders/inbox/messages/delta?$select=id", None).await {
+                    tracing::warn!(mailbox = a.email, "the shared mailbox doesn't open through Microsoft Graph: {e:#}");
+                    refused.push((a.id, format!("{} ({e:#})", a.email)));
+                }
+            }
+        } else if on && !account.graph {
             self.enable_graph(account_id, open).await?;
         }
-        if let Some(old) = self.running.lock().unwrap().remove(&account_id) {
-            old.stop();
+        if account.mail_graph != on {
+            if let Some(old) = self.running.lock().unwrap().remove(&account_id) {
+                old.stop();
+            }
+            self.store.set_mail_graph(account_id, on)?;
+            tracing::info!(account = account.email, graph = on, "mail switched");
         }
-        self.store.set_mail_graph(account_id, on)?;
-        tracing::info!(account = account.email, graph = on, "mail switched");
         self.restart_account(account_id)?;
         let _ = self.events.send(CoreEvent::FoldersChanged { account_id });
+        for a in shared.iter().filter(|a| !refused.iter().any(|(id, _)| *id == a.id)) {
+            if let Some(old) = self.running.lock().unwrap().remove(&a.id) {
+                old.stop();
+            }
+            self.store.set_mail_graph(a.id, on)?;
+            tracing::info!(account = a.email, graph = on, "shared mailbox's mail switched");
+            self.restart_account(a.id)?;
+            let _ = self.events.send(CoreEvent::FoldersChanged { account_id: a.id });
+        }
+        if !refused.is_empty() {
+            let names: Vec<&str> = refused.iter().map(|(_, r)| r.as_str()).collect();
+            bail!(
+                "{}'s mail now goes through Microsoft Graph, but Graph didn't open {}, so it stays on IMAP. Either {} has no \
+                 Full Access to it, or the organization doesn't let apps open shared mail through Graph: your administrator \
+                 can tell which.",
+                account.email,
+                names.join(", "),
+                account.email
+            );
+        }
         Ok(())
     }
 
@@ -1111,10 +1185,15 @@ impl Core {
     /// The browser sign-in alone: (address, refresh token, access token). `graph`: Graph asked
     /// for too.
     async fn microsoft_browser(&self, login_hint: Option<&str>, open: impl FnOnce(String), graph: bool) -> Result<(String, String, String)> {
+        self.microsoft_browser_for(login_hint, open, &oauth::microsoft_scopes(graph, false)).await
+    }
+
+    /// [`Core::microsoft_browser`], asking for these `scopes` (`oauth::microsoft_scopes`).
+    async fn microsoft_browser_for(&self, login_hint: Option<&str>, open: impl FnOnce(String), scopes: &str) -> Result<(String, String, String)> {
         let redirect = oauth::Redirect::listen().await?;
         let pkce = oauth::Pkce::new();
         let uri = redirect.uri.clone();
-        open(oauth::microsoft_authorize_url(&uri, redirect.state(), &pkce.challenge, login_hint.map(str::trim).filter(|h| !h.is_empty()), graph));
+        open(oauth::microsoft_authorize_url_for(&uri, redirect.state(), &pkce.challenge, login_hint.map(str::trim).filter(|h| !h.is_empty()), scopes));
         let code = tokio::select! {
             code = redirect.code() => code?,
             _ = self.sign_in_cancel.notified() => bail!("Sign-in canceled."),

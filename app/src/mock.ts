@@ -3972,6 +3972,16 @@ export function createMockBackend(): Backend {
       }
       acc.mailGraph = on;
       emit('folders-changed', { accountId });
+      // Its shared mailboxes go too; one Graph won't open (`nograph…`) stays on IMAP, as the core says.
+      const shared = accounts.filter((x) => x.sharedOf === accountId && x.mailGraph !== on);
+      const refused = on ? shared.filter((x) => x.email.startsWith('nograph')) : [];
+      for (const x of shared) {
+        if (refused.includes(x)) continue;
+        x.mailGraph = on;
+        emit('folders-changed', { accountId: x.id });
+      }
+      if (refused.length)
+        throw `${acc.email}'s mail now goes through Microsoft Graph, but Graph didn't open ${refused.map((x) => `${x.email} (Microsoft Graph refused (403): Access is denied.)`).join(', ')}, so it stays on IMAP. Either ${acc.email} has no Full Access to it, or the organization doesn't let apps open shared mail through Graph: your administrator can tell which.`;
     },
     async disable_graph({ accountId }) {
       const acc = accounts.find((x) => x.id === accountId);

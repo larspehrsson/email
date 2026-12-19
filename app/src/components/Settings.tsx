@@ -539,8 +539,14 @@ function MailWayField(props: { account: Account; onMessage: (m: { text: string; 
   const toGraph = () => !props.account.mailGraph;
   const change = async () => {
     const email = props.account.email;
+    // Its shared mailboxes go with it, named.
+    const names = (accounts() ?? [])
+      .filter((a) => a.sharedOf === props.account.id)
+      .map((a) => a.email)
+      .join(', ');
+    const shared = names ? ' ' + (toGraph() ? t('settings.account.mailWay.sharedGraph', { names }) : t('settings.account.mailWay.sharedImap', { names })) : '';
     const ok = await confirmDialog(
-      toGraph() ? t('settings.account.mailWay.confirmGraph', { email }) : t('settings.account.mailWay.confirmImap', { email }),
+      (toGraph() ? t('settings.account.mailWay.confirmGraph', { email }) : t('settings.account.mailWay.confirmImap', { email })) + shared,
       t('settings.account.mailWay.switch'),
     );
     if (!ok) return;
@@ -548,11 +554,12 @@ function MailWayField(props: { account: Account; onMessage: (m: { text: string; 
     setWaiting(true);
     try {
       await api.setMailGraph(props.account.id, toGraph());
-      await reloadAccounts();
       props.onMessage({ text: t('settings.account.mailWay.switched', { email }) });
     } catch (err) {
       props.onMessage({ text: errorMessage(err), error: true });
     } finally {
+      // (A shared mailbox Graph won't open is an error after the rest moved.)
+      await reloadAccounts();
       setWaiting(false);
     }
   };

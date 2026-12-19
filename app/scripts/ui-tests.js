@@ -3233,6 +3233,30 @@ describe('mail through Microsoft Graph', () => {
   });
 });
 
+describe('shared mailboxes through Microsoft Graph', () => {
+  test('a work account’s shared mailboxes switch with it, the confirmation naming them', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      const card = await accountCard(page, 'john@example.net', 'Connection');
+      const way = card.locator('.st-field', { has: page.locator('.st-field-label', { hasText: 'Mail through' }) });
+      await way.getByRole('button', { name: 'Use Microsoft Graph instead…' }).click();
+      const confirm = page.locator('.modal.confirm');
+      await confirm.getByText(/Its shared mailboxes go too \(team@example\.net\), and Microsoft’s sign-in page asks for your permission to open them\./).waitFor();
+      await confirm.getByRole('button', { name: 'Switch' }).click();
+      await page.locator('.st-acct-msg', { hasText: 'Switched: john@example.net’s folders are being scanned again.' }).waitFor({ timeout: 4000 });
+      assert.equal(await card.locator('.st-field-label', { hasText: 'Shared mailboxes' }).count(), 0, 'no setting of their own');
+      await way.getByRole('button', { name: 'Use IMAP instead…' }).click();
+      await confirm.getByText(/Its shared mailboxes go too \(team@example\.net\)\.$/).waitFor();
+      await confirm.getByRole('button', { name: 'Switch' }).click();
+      await way.locator('.st-mail-way', { hasText: 'IMAP' }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('unread mail out of sight', () => {
   test('an account with unread mail scrolled out of the sidebar or the rail shows at that edge; a click brings it into view', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&shared' });

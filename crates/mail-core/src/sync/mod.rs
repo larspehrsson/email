@@ -1057,7 +1057,8 @@ async fn run_graph_op(shared: &Shared, op: &crate::actions::ServerOp) -> Result<
 /// own changes went out: categories and markers set or removed elsewhere (Outlook, another
 /// machine) reach the messages here. Nothing while changes of ours wait to go out.
 async fn graph_task(shared: Arc<Shared>) {
-    let Some(graph) = shared.graph.clone() else { return };
+    // (A shared mailbox's mail can go through Graph; its tags and snooze don't.)
+    let Some(graph) = shared.graph.clone().filter(|_| shared.account.graph) else { return };
     let mut woke = imap::wake_watch();
     loop {
         if !shared.auth_failed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1937,9 +1938,10 @@ async fn send_one(
             }
             if let Ok(folders) = shared.store.folders(account_id) {
                 if let Some(sent) = folders.iter().find(|f| f.role == Some(FolderRole::Sent)) {
-                    // A shared mailbox's mail goes out signed in as another account, so Exchange files
-                    // the copy in that account's Sent, not this mailbox's.
-                    if shared.account.provider == crate::model::Provider::Imap || shared.account.shared_of.is_some() {
+                    // A shared mailbox's mail goes out over SMTP signed in as another account, so
+                    // Exchange files the copy in that account's Sent, not this mailbox's (through
+                    // Graph, sent from the mailbox's own path, Outlook files it there).
+                    if shared.account.provider == crate::model::Provider::Imap || (shared.account.shared_of.is_some() && !via_graph) {
                         // Other servers don't file what's sent through SMTP: put a copy in Sent,
                         // through the outbox (kept across restarts, retried). Sent is synced once
                         // it's there, and the server's copy takes over our local one.

@@ -37,6 +37,13 @@ pub const GRAPH_SCOPES: &str =
 /// before this was asked for keeps its tags and snooze until it signs in again.
 pub const GRAPH_SEND_SCOPES: &str = "https://graph.microsoft.com/Mail.Send offline_access";
 
+/// A shared mailbox's mail through Graph: reading it, and sending from it. Work and school
+/// accounts only (personal ones aren't offered these), so asked for in a sign-in of their own
+/// (`microsoft_authorize_url_for`) when an account's shared mailboxes move to Graph, never in the
+/// usual one.
+pub const GRAPH_SHARED_SCOPES: &str = "https://graph.microsoft.com/Mail.ReadWrite.Shared offline_access";
+pub const GRAPH_SHARED_SEND_SCOPES: &str = "https://graph.microsoft.com/Mail.Send.Shared offline_access";
+
 /// How long the browser sign-in may take before the app stops waiting.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// A refused Graph renewal is tried again after this long.
@@ -103,17 +110,30 @@ impl Default for Pkce {
 /// `graph`: also ask for Microsoft Graph (`GRAPH_SCOPES`, and sending through it), consented
 /// together with the mail scopes so the one refresh token serves both.
 pub fn microsoft_authorize_url(redirect: &str, state: &str, challenge: &str, login_hint: Option<&str>, graph: bool) -> String {
-    let scopes = if graph {
-        format!("{MICROSOFT_SCOPES} {GRAPH_SCOPES} https://graph.microsoft.com/Mail.Send")
-    } else {
-        MICROSOFT_SCOPES.to_string()
-    };
+    microsoft_authorize_url_for(redirect, state, challenge, login_hint, &microsoft_scopes(graph, false))
+}
+
+/// What a Microsoft sign-in asks for: the mail; `graph`, Graph and sending through it too;
+/// `shared`, also shared mailboxes through Graph (work and school accounts only).
+pub fn microsoft_scopes(graph: bool, shared: bool) -> String {
+    let mut scopes = MICROSOFT_SCOPES.to_string();
+    if graph || shared {
+        scopes += &format!(" {GRAPH_SCOPES} https://graph.microsoft.com/Mail.Send");
+    }
+    if shared {
+        scopes += " https://graph.microsoft.com/Mail.ReadWrite.Shared https://graph.microsoft.com/Mail.Send.Shared";
+    }
+    scopes
+}
+
+/// [`microsoft_authorize_url`] for these `scopes`.
+pub fn microsoft_authorize_url_for(redirect: &str, state: &str, challenge: &str, login_hint: Option<&str>, scopes: &str) -> String {
     let mut q = form_urlencoded::Serializer::new(String::new());
     q.append_pair("client_id", MICROSOFT_CLIENT_ID)
         .append_pair("response_type", "code")
         .append_pair("redirect_uri", redirect)
         .append_pair("response_mode", "query")
-        .append_pair("scope", &scopes)
+        .append_pair("scope", scopes)
         .append_pair("state", state)
         .append_pair("code_challenge", challenge)
         .append_pair("code_challenge_method", "S256")
