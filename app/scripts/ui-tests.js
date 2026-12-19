@@ -6204,6 +6204,35 @@ describe('images', () => {
     }
   });
 
+  test('typing in a forward leaves the forwarded message as it is: it doesn’t blank and load again', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      // An HTML message, shown (its body in) before it's forwarded.
+      await page.fill('.search-field input', 'from:lumengoods');
+      await page.waitForSelector('.search-layer .row');
+      await page.waitForTimeout(400);
+      await page.locator('.search-layer .row').first().click();
+      await page.locator('.reader iframe').first().waitFor();
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('f');
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      const frame = w.locator('.cmp-quote iframe');
+      await frame.waitFor();
+      // The frame shown now is marked: a new one (its document loaded again) wouldn't be.
+      await frame.evaluate((f) => (f.dataset.first = '1'));
+      await w.locator('.cmp-editor .ProseMirror').click();
+      await w.keyboard.type('There is flicker', { delay: 30 });
+      await w.waitForTimeout(300);
+      assert.equal(await w.locator('.cmp-quote iframe').count(), 1);
+      assert.equal(await w.locator('.cmp-quote iframe').getAttribute('data-first'), '1', 'the same frame, never loaded again');
+      await w.close();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test("a sender nothing vouched for: rules don't apply, and the banner says so", async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
