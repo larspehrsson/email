@@ -3192,6 +3192,38 @@ describe('shared mailboxes', () => {
   });
 });
 
+describe('unread mail out of sight', () => {
+  test('an account with unread mail scrolled out of the sidebar or the rail shows at that edge; a click brings it into view', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    try {
+      await page.setViewportSize({ width: 1400, height: 420 });
+      const sidebar = page.locator('.sidebar-scroll');
+      const below = sidebar.locator('.unread-beyond.down .unread-beyond-pill');
+      await below.waitFor();
+      assert.match(await below.textContent(), /^↓\d+ unread$/);
+      assert.match(await below.getAttribute('title'), /^Unread mail below: .+ \(\d+\)/);
+      // Over the list, taking no room.
+      assert.equal((await sidebar.locator('.unread-beyond.down').boundingBox()).height, 0);
+      assert.equal(await sidebar.locator('.unread-beyond.up .unread-beyond-pill').count(), 0, 'nothing above yet');
+      await below.click();
+      // Scrolled to it: what was above now shows there.
+      await sidebar.locator('.unread-beyond.up .unread-beyond-pill').waitFor();
+      assert.ok((await sidebar.evaluate((el) => el.scrollTop)) > 0);
+      // The rail: the count alone.
+      await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+      const rail = page.locator('.rail-scroll');
+      await rail.evaluate((el) => (el.scrollTop = 0));
+      await page.setViewportSize({ width: 1400, height: 300 });
+      const railBelow = rail.locator('.unread-beyond.down .unread-beyond-pill');
+      await railBelow.waitFor();
+      assert.match(await railBelow.textContent(), /^↓(\d+|99\+)$/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('settings in every window', () => {
   test('a choice made in one window is followed at once in the others (theme, notifications, keys, signatures)', async () => {
     const { page, errors, context, close } = await open({ threaded: false });

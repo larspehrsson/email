@@ -629,6 +629,54 @@ body.resizing iframe {
 }
 
 /* Unread count: the same blue pill as on the rail (.rail-badge), a size up. */
+/* Unread mail in accounts scrolled out of sight (UnreadBeyond.tsx): a pill over the list's top or
+   bottom edge, in a sticky strip of no height, so the list never moves for it. */
+.unread-beyond {
+  position: sticky;
+  z-index: 3;
+  height: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.unread-beyond.up {
+  top: 0;
+}
+.unread-beyond.down {
+  bottom: 0;
+}
+.unread-beyond-pill {
+  position: absolute;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--unread);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+}
+.unread-beyond.up .unread-beyond-pill {
+  top: 6px;
+}
+.unread-beyond.down .unread-beyond-pill {
+  bottom: 6px;
+}
+.unread-beyond.compact .unread-beyond-pill {
+  gap: 1px;
+  height: 17px;
+  padding: 0 5px;
+  font-size: 10px;
+}
+
 .badge {
   flex: none;
   min-width: 18px;

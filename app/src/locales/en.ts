@@ -313,6 +313,13 @@ export const en = {
     connectionLimit: 'Connection limit reached · retrying',
     /** Beside a muted account's name. */
     muted: 'Muted: no notifications, unread counts in gray',
+    /** Unread mail in accounts scrolled out of sight (UnreadBeyond.tsx): the button's text, and
+     *  what it says for a screen reader and in its tooltip ({accounts}: "Work (3), Home (1)"). */
+    unreadCount: '{count} unread',
+    unreadAbove: '{count} unread above: show it',
+    unreadBelow: '{count} unread below: show it',
+    unreadAboveIn: 'Unread mail above: {accounts}',
+    unreadBelowIn: 'Unread mail below: {accounts}',
   },
   /** The sync status at the foot of the sidebar (and the rail), and its popover. */
   sync: {
