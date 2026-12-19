@@ -2,7 +2,8 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Attachment, type FileInfo, type MessageSummary } from '../api';
 import { PICTURE, commonTail, mayBeReaction, newText, reactionEmoji, withoutSignOff, withoutTail } from '../lib/chat';
-import { chatSends, GMAIL_LIMIT, QUOTE_STYLE, reopen, sendingToast, sendReplyNow, undoSeconds } from '../lib/compose';
+import { chatEnter, chatSends, GMAIL_LIMIT, QUOTE_STYLE, reopen, sendingToast, sendReplyNow, undoSeconds } from '../lib/compose';
+import { MOD } from '../lib/shortcuts';
 import { onFileDropOn, pickFiles } from '../lib/windows';
 import { pastedPictures, scalePicture } from '../lib/pictures';
 import { dayLabel, fmtSize } from '../lib/format';
@@ -707,6 +708,10 @@ export function ChatView(props: {
       })
       .join('');
 
+  /** The key that sends, for the send button's name: Enter, or ⌘↵ / Ctrl+Enter when Enter
+   *  starts a new line. */
+  const sendKeys = () => (chatEnter() === 'send' ? 'Enter' : MOD === '⌘' ? '⌘↵' : 'Ctrl+Enter');
+
   async function send() {
     const text = draft();
     const sending = files();
@@ -993,8 +998,11 @@ export function ChatView(props: {
             onInput={(e) => setDraft(e.currentTarget.value)}
             onPaste={onPaste}
             onKeyDown={(e) => {
-              // Enter sends; Shift+Enter is a new line. (Not while an input method is composing.)
-              if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing) {
+              // Enter sends and Shift+Enter is a new line, or Enter is a new line (Settings ›
+              // General › Sending); ⌘↵ / Ctrl+Enter sends either way. (Not while an input method
+              // is composing.)
+              const mod = e.metaKey || e.ctrlKey;
+              if (e.key === 'Enter' && !e.altKey && !e.isComposing && (mod || (chatEnter() === 'send' && !e.shiftKey))) {
                 e.preventDefault();
                 void send();
               } else if (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !draft() && !files().length && !pics().length) {
@@ -1041,7 +1049,7 @@ export function ChatView(props: {
             </Show>
           </span>
         </div>
-        <button class="chat-send" type="submit" disabled={!canSend()} title={t('chat.send')} aria-label={t('chat.send')}>
+        <button class="chat-send" type="submit" disabled={!canSend()} title={t('chat.send', { keys: sendKeys() })} aria-label={t('chat.send', { keys: sendKeys() })}>
           <ArrowUpIcon size={16} />
         </button>
       </form>
