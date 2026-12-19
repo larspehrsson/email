@@ -179,6 +179,13 @@ Some Microsoft mailboxes (old Outlook.com and Hotmail ones, #77) accept the IMAP
 never open ("User is authenticated but not connected"), while Graph reads them. Such an account's
 mail goes through Graph: `sync::graph_mail::GraphService`, the second `MailService`, driven by
 the same sync tasks as IMAP (see How sync works).
+- **New Microsoft accounts** start on Graph (`Core::add_microsoft_account`): the sign-in asks
+  for the mail and Graph together (`microsoft_browser` with `graph`), then Graph's own token is
+  kept and checked (`keep_graph_token`), and the account gets `graph` and `mail_graph`. Where
+  Graph isn't allowed, its mail goes over IMAP as before: refused after the page, the sign-in's
+  IMAP check runs on the same token (`microsoft_imap_check`); refused at the page (an
+  administrator's consent needed, or declined: `graph_refused`), a second sign-in asks for the
+  mail alone. The mock's `?nograph` plays such an organization.
 - **When:** an account that allows Graph (`accounts.graph`, above) with `accounts.mail_graph`
   set: Settings › Accounts › the account › Connection › Mail through (`Core::set_mail_graph`,
   after a confirmation saying each folder is listed again; Graph's sign-in first when it isn't

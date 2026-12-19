@@ -776,14 +776,41 @@ impl Core {
     /// `open` shows Microsoft's sign-in page (`login_hint`: the address typed, filled in there).
     /// Waits for the browser (up to 5 minutes, or `cancel_sign_in`), checks the account against
     /// Microsoft's IMAP server, then saves it and starts syncing.
-    pub async fn add_microsoft_account(&self, login_hint: Option<String>, display_name: Option<String>, open: impl FnOnce(String)) -> Result<Account> {
-        let (email, refresh) = self.microsoft_sign_in(login_hint.as_deref(), open, false, false).await?;
+    ///
+    /// Its mail goes through Microsoft Graph (`Account::mail_graph`), which Microsoft steers apps
+    /// to: the sign-in asks for the mail and Graph together, and Graph is checked. Where Graph
+    /// isn't allowed (an organization that doesn't consent to it for the app, at Microsoft's page
+    /// or after), its mail goes over IMAP as before, which takes a second sign-in when the page
+    /// refused: `open` may be called twice.
+    pub async fn add_microsoft_account(&self, login_hint: Option<String>, display_name: Option<String>, open: impl Fn(String)) -> Result<Account> {
+        let hint = login_hint.as_deref();
+        let (email, refresh, graph) = match self.microsoft_browser(hint, &open, true).await {
+            Ok((email, refresh, access)) => match self.keep_graph_token(&email, &refresh).await {
+                Ok(()) => (email, refresh, true),
+                Err(e) => {
+                    tracing::warn!("microsoft sign-in: Microsoft Graph isn't available; the mail goes over IMAP: {e:#}");
+                    self.microsoft_imap_check(&email, access, false).await?;
+                    (email, refresh, false)
+                }
+            },
+            Err(e) if graph_refused(&e) => {
+                tracing::warn!("microsoft sign-in: Microsoft Graph refused at the sign-in; signing in for IMAP alone: {e:#}");
+                let (email, refresh) = self.microsoft_sign_in(hint, &open, false, false).await?;
+                (email, refresh, false)
+            }
+            Err(e) => return Err(e),
+        };
         let host = "outlook.office365.com";
         self.secrets.set(&email, &refresh)?;
         let display_name = display_name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| email.clone());
         let account = self.store.insert_account(&email, &display_name, Provider::Outlook, host, 993)?;
         self.store.set_account_auth(account.id, AuthKind::Microsoft)?;
         self.store.set_smtp_server(account.id, Some(oauth::microsoft_smtp(&email)))?;
+        if graph {
+            self.store.set_account_graph(account.id, true)?;
+            self.store.set_mail_graph(account.id, true)?;
+            tracing::info!(account = email, "added with its mail through Microsoft Graph");
+        }
         let account = self.store.accounts()?.into_iter().find(|a| a.id == account.id).ok_or_else(|| anyhow!("account vanished"))?;
         if let Some(old) = self.running.lock().unwrap().remove(&account.id) {
             old.stop();
@@ -899,16 +926,7 @@ impl Core {
             bail!("You signed in as {email}, not {}. Sign in with that account instead.", account.email);
         }
         self.secrets.set(&account.email, &refresh)?;
-        // Graph's own refresh token, kept apart from the mail one (see `oauth::graph_key`).
-        let graph_token = oauth::microsoft_refresh_for(&refresh, oauth::GRAPH_SCOPES)
-            .await
-            .map_err(|e| anyhow!("Signed in, but Microsoft Graph isn't available for this account: {e:#}"))?;
-        self.secrets.set(&oauth::graph_key(&account.email), graph_token.refresh_token.as_deref().unwrap_or(&refresh))?;
-        let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
-        let check = graph::Graph::new(Arc::new(oauth::Session::graph(&account.email, store)));
-        if let Err(e) = check.check().await {
-            bail!("Signed in, but Microsoft Graph isn't available for this account: {e:#}");
-        }
+        self.keep_graph_token(&account.email, &refresh).await?;
         self.store.set_account_graph(account_id, true)?;
         tracing::info!(account = account.email, "tags and snooze through Microsoft Graph");
         self.restart_account(account_id)?;
@@ -1065,10 +1083,34 @@ impl Core {
         Ok((email, refresh))
     }
 
+    /// Graph's own refresh token for `email`, from the account's (`refresh`), kept apart from the
+    /// mail one (see `oauth::graph_key`), and checked against Graph.
+    async fn keep_graph_token(&self, email: &str, refresh: &str) -> Result<()> {
+        let graph_token = oauth::microsoft_refresh_for(refresh, oauth::GRAPH_SCOPES)
+            .await
+            .map_err(|e| anyhow!("Signed in, but Microsoft Graph isn't available for this account: {e:#}"))?;
+        self.secrets.set(&oauth::graph_key(email), graph_token.refresh_token.as_deref().unwrap_or(refresh))?;
+        let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
+        let check = graph::Graph::new(Arc::new(oauth::Session::graph(email, store)));
+        if let Err(e) = check.check().await {
+            self.secrets.delete(&oauth::graph_key(email));
+            bail!("Signed in, but Microsoft Graph isn't available for this account: {e:#}");
+        }
+        Ok(())
+    }
+
     /// The browser sign-in: (address, refresh token), checked by signing in to IMAP with it.
     /// `mail_by_graph`: the account's mail goes through Microsoft Graph, so a mailbox IMAP
     /// won't open is what's expected, not a failure.
     async fn microsoft_sign_in(&self, login_hint: Option<&str>, open: impl FnOnce(String), graph: bool, mail_by_graph: bool) -> Result<(String, String)> {
+        let (email, refresh, access) = self.microsoft_browser(login_hint, open, graph).await?;
+        self.microsoft_imap_check(&email, access, mail_by_graph).await?;
+        Ok((email, refresh))
+    }
+
+    /// The browser sign-in alone: (address, refresh token, access token). `graph`: Graph asked
+    /// for too.
+    async fn microsoft_browser(&self, login_hint: Option<&str>, open: impl FnOnce(String), graph: bool) -> Result<(String, String, String)> {
         let redirect = oauth::Redirect::listen().await?;
         let pkce = oauth::Pkce::new();
         let uri = redirect.uri.clone();
@@ -1087,11 +1129,18 @@ impl Core {
             .refresh_token
             .clone()
             .ok_or_else(|| anyhow!("Microsoft didn't allow staying signed in (no refresh token)."))?;
+        Ok((email, refresh, tokens.access_token))
+    }
+
+    /// The sign-in checked by opening the mailbox over IMAP with its access token. `mail_by_graph`:
+    /// see `microsoft_sign_in`.
+    async fn microsoft_imap_check(&self, email: &str, access_token: String, mail_by_graph: bool) -> Result<()> {
+        let email = email.to_string();
         let cfg = ServerConfig {
             host: "outlook.office365.com".into(),
             port: 993,
             user: email.clone(),
-            credentials: Credentials::OAuth2 { access_token: tokens.access_token },
+            credentials: Credentials::OAuth2 { access_token },
         };
         // Exchange can accept the sign-in and still not open the mailbox ("authenticated but not
         // connected"): for a moment, or until a new mailbox is ready for IMAP. A few tries, a few
@@ -1102,7 +1151,7 @@ impl Core {
             match imap::connect(&cfg).await {
                 Err(e) if imap::is_not_opened_error(&e) && mail_by_graph => {
                     tracing::info!("microsoft sign-in: the mailbox doesn't open over IMAP; its mail goes through Microsoft Graph");
-                    return Ok((email, refresh));
+                    return Ok(());
                 }
                 Err(e) if imap::is_not_opened_error(&e) && tries < 4 => {
                     tracing::info!(tries, "microsoft sign-in: mailbox not opened yet, trying again");
@@ -1132,7 +1181,7 @@ impl Core {
                 return Err(e);
             }
         }
-        Ok((email, refresh))
+        Ok(())
     }
 
     /// What exporting an account involves: its messages, and how many must be downloaded.
@@ -4604,5 +4653,29 @@ mod chat_tests {
         // Marked on this computer (a server that keeps no keywords): listed all the same.
         assert_eq!(core.list_chats(None, &[thread], 0, 50).unwrap().threads.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// The browser sign-in failed because Graph was asked for too: the organization doesn't allow it
+/// for the app (an administrator's consent needed: AADSTS65001, AADSTS90094), or it was declined
+/// (AADSTS65004, `access_denied`). Signing in for the mail alone may still work.
+fn graph_refused(e: &anyhow::Error) -> bool {
+    let text = format!("{e:#}");
+    e.is::<oauth::SignInNeeded>() && ["AADSTS65001", "AADSTS90094", "AADSTS65004", "access_denied", "consent"].iter().any(|k| text.contains(k))
+}
+
+#[cfg(test)]
+mod graph_first_tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_refused_for_graph_falls_back_to_imap_but_not_other_failures() {
+        let refused = |why: &str| anyhow::Error::new(oauth::SignInNeeded(why.into()));
+        assert!(graph_refused(&refused("AADSTS65001: The user or administrator has not consented to use the application")));
+        assert!(graph_refused(&refused("AADSTS90094: The grant requires admin permission.")));
+        assert!(graph_refused(&refused("access_denied")));
+        assert!(!graph_refused(&refused("AADSTS50126: Error validating credentials due to invalid username or password.")));
+        assert!(!graph_refused(&anyhow!("Sign-in canceled.")), "canceled here isn't a refusal");
+        assert!(!graph_refused(&anyhow!("Gave up waiting for the sign-in in the browser.")));
     }
 }

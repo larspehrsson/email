@@ -2541,6 +2541,12 @@ export function createMockBackend(): Backend {
       const email = (loginHint ?? '').trim() || 'john.doe@outlook.com';
       if (accounts.some((x) => x.email === email)) throw `Account ${email} already exists`;
       const acc = createAccount(email, displayName?.trim() || email, 'outlook', SMALL_FOLDERS);
+      // Its mail through Microsoft Graph, as the core adds one; `?nograph`: an organization that
+      // doesn't allow Graph for the app, so it's over IMAP.
+      if (!new URLSearchParams(location.search).has('nograph')) {
+        acc.graph = true;
+        acc.mailGraph = true;
+      }
       void simulateSync(acc, 2_400, 'outlook.office365.com');
       emit('folders-changed', { accountId: acc.id });
       return { ...acc };

@@ -3945,7 +3945,8 @@ describe('accounts', () => {
   });
 
   test('a Microsoft account can turn on tags and snooze', async () => {
-    const { page, errors, close } = await open({ threaded: false });
+    // (Added where its organization didn't allow Microsoft Graph: its mail over IMAP.)
+    const { page, errors, close } = await open({ threaded: false, query: '&nograph' });
     try {
       // From Settings › Accounts (the sidebar has no + any more).
       assert.equal(await page.locator('.sidebar [aria-label="Add account"]').count(), 0);
@@ -3978,6 +3979,28 @@ describe('accounts', () => {
       const acct = await accountCard(page, 'jane@outlook.com', 'Services');
       await acct.getByText('On, as Outlook categories').waitFor();
       await page.keyboard.press('Escape');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a Microsoft account added gets its mail through Microsoft Graph, tags and snooze with it: nothing to offer', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.keyboard.press('Control+,');
+      await page.locator('.settings .st-nav-item', { hasText: 'Accounts' }).click().catch(() => {});
+      await page.getByRole('button', { name: '+ Add account' }).click();
+      await page.fill('input[placeholder="you@example.com"]', 'jane@outlook.com');
+      await page.getByRole('button', { name: 'Continue with Microsoft' }).click();
+      await page.waitForSelector('.sidebar .account-name:has-text("jane@outlook.com")', { timeout: 15000 });
+      await page.waitForTimeout(1500);
+      assert.equal(await page.locator('.graph-offer').count(), 0, 'tags and snooze not offered: they come with Graph');
+      await page.keyboard.press('Control+,');
+      const card = await accountCard(page, 'jane@outlook.com', 'Connection');
+      await card.locator('.st-mail-way', { hasText: 'Microsoft Graph' }).waitFor();
+      await card.locator('.st-tab', { hasText: 'Services' }).click();
+      await card.getByText('On, as Outlook categories').waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await close();
