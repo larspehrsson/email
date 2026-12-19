@@ -379,6 +379,16 @@ const SCENES = [
     },
   },
   {
+    // Unread mail in accounts below the sidebar's fold: the count at its bottom edge.
+    name: 'unread-beyond',
+    query: '&shared',
+    async run({ page, shot }) {
+      await page.locator('.sidebar-scroll .unread-beyond.down .unread-beyond-pill').waitFor();
+      await page.waitForTimeout(300);
+      await shot(page);
+    },
+  },
+  {
     // A conversation as a chat (#131): each message's new text in a bubble, the box at the bottom.
     name: 'chat',
     query: '&chat',

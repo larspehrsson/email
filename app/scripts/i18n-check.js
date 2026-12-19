@@ -32,10 +32,12 @@ const ONBOARDING = [
 ];
 // Mail through Microsoft Graph or IMAP (the graph-first proof of concept), new.
 const MAIL_WAY = ['label', 'graph', 'imap', 'toGraph', 'toImap', 'confirmGraph', 'confirmImap', 'switch', 'switched'].map((k) => `settings.account.mailWay.${k}`);
+// Unread mail in accounts out of sight (UnreadBeyond.tsx), new.
+const UNREAD_BEYOND = ['unreadCount', 'unreadAbove', 'unreadBelow', 'unreadAboveIn', 'unreadBelowIn'].map((k) => `sidebar.${k}`);
 export const NOT_YET = {
-  da: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...MAIL_WAY],
-  de: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...MAIL_WAY],
-  'zh-CN': [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...MAIL_WAY],
+  da: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...UNREAD_BEYOND, ...MAIL_WAY],
+  de: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...UNREAD_BEYOND, ...MAIL_WAY],
+  'zh-CN': [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...UNREAD_BEYOND, ...MAIL_WAY],
 };
 
 const isText = (v) => typeof v === 'string' || (typeof v === 'object' && v !== null && 'other' in v);
