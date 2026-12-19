@@ -1785,17 +1785,20 @@ async fn folder_job(shared: &Shared, c: &mut dyn MailSession, op: &FolderOp) -> 
 }
 
 /// Outgoing mail. Waits for each queued message's send time (the undo window), sends it over
-/// the account's SMTP server, then marks the original replied/forwarded. A refusal leaves it
+/// the account's SMTP server (through Microsoft Graph when its mail goes through Graph), then
+/// marks the original replied/forwarded. A refusal leaves it
 /// queued as failed (with its draft) and is reported; connection trouble retries with backoff.
 async fn send_task(shared: Arc<Shared>) {
     // Built on first use; its pool keeps the signed-in connection between messages.
     let mut mailer: Option<(crate::smtp::Mailer, Option<String>)> = None;
     let mut warmed_for: Option<i64> = None;
+    // Its mail through Graph: sent through Graph too (Microsoft can turn SMTP off for a mailbox).
+    let graph = shared.graph.as_ref().filter(|_| shared.account.mail_graph).map(|g| g.for_sending());
     loop {
         let now = now_ms();
         match shared.store.claim_due_outgoing(shared.account.id, now) {
             Ok(Some(o)) => {
-                send_one(&shared, &mut mailer, o).await;
+                send_one(&shared, &mut mailer, graph.as_ref(), o).await;
                 continue;
             }
             Ok(None) => {}
@@ -1803,7 +1806,7 @@ async fn send_task(shared: Arc<Shared>) {
         }
         let due = shared.store.next_outgoing_due(shared.account.id).ok().flatten();
         // A message is in its undo window: connect and sign in now, so it leaves on time.
-        if let Some(t) = due.filter(|&t| t - now <= WARM_AHEAD_MS && warmed_for != Some(t)) {
+        if let Some(t) = due.filter(|&t| t - now <= WARM_AHEAD_MS && warmed_for != Some(t) && graph.is_none()) {
             warmed_for = Some(t);
             if let Ok(Some(m)) = mailer_for(&shared, &mut mailer).await {
                 let m = m.clone();
@@ -1849,7 +1852,12 @@ async fn mailer_for<'a>(shared: &Shared, mailer: &'a mut Option<(crate::smtp::Ma
     Ok(mailer.as_ref().map(|(m, _)| m))
 }
 
-async fn send_one(shared: &Shared, mailer: &mut Option<(crate::smtp::Mailer, Option<String>)>, o: crate::store::OutgoingRow) {
+async fn send_one(
+    shared: &Shared,
+    mailer: &mut Option<(crate::smtp::Mailer, Option<String>)>,
+    graph: Option<&crate::graph::Graph>,
+    o: crate::store::OutgoingRow,
+) {
     let account_id = shared.account.id;
     // Rows showing the local copy ("Sending…", then "Not sent" or a plain message) refresh.
     let copy = shared.store.local_copy_of(o.id).ok().flatten();
@@ -1864,22 +1872,56 @@ async fn send_one(shared: &Shared, mailer: &mut Option<(crate::smtp::Mailer, Opt
         copy_changed();
         shared.emit(CoreEvent::SendFailed { account_id, id: o.id, message });
     };
-    let m = match mailer_for(shared, mailer).await {
-        Ok(Some(m)) => m.clone(),
-        Ok(None) => return fail("No outgoing (SMTP) server is set for this account: set one in Settings › Accounts › Connection.".into()),
-        Err(e) if e.is::<crate::oauth::SignInNeeded>() => return fail(format!("{e:#}")),
-        Err(e) => {
-            // Couldn't renew the sign-in (offline?): try again later, like a failed send.
-            let backoff = 5_000i64 << o.attempts.min(6);
-            tracing::info!(id = o.id, "send waiting for a sign-in token: {}", crate::imap::readable(&e));
-            let _ = shared.store.retry_outgoing(o.id, now_ms() + backoff);
-            return;
+    let started = std::time::Instant::now();
+    // Graph's sending not allowed yet (an account that allowed Graph before it was asked for):
+    // over SMTP, and if that's refused too, this says what would let it go.
+    let mut graph_needs = None;
+    let through_graph = match graph {
+        Some(g) => match g.send_mime(&o.raw, &o.recipients).await {
+            Ok(true) => Some(Ok(())),
+            Ok(false) => {
+                tracing::info!(id = o.id, bytes = o.raw.len(), "too large for Microsoft Graph in one request: sent over SMTP");
+                None
+            }
+            Err(e) if e.is::<crate::oauth::SignInNeeded>() => {
+                tracing::info!(id = o.id, "sending through Microsoft Graph isn't allowed yet, so over SMTP: {e:#}");
+                graph_needs = Some(format!(
+                    "Sending through Microsoft Graph needs {}'s permission: use Sign in again (Settings › Accounts › Connection) and allow Email to send mail as you. ({e:#})",
+                    shared.account.email
+                ));
+                None
+            }
+            Err(e) if e.is::<crate::graph::GraphRejected>() => Some(Err(crate::smtp::SendError::Rejected(format!("{e:#}")))),
+            Err(e) => Some(Err(crate::smtp::SendError::Failed(e))),
+        },
+        None => None,
+    };
+    let via_graph = through_graph.is_some();
+    let result = match through_graph {
+        Some(result) => result,
+        None => {
+            let m = match mailer_for(shared, mailer).await {
+                Ok(Some(m)) => m.clone(),
+                Ok(None) => {
+                    return fail(graph_needs.unwrap_or_else(|| {
+                        "No outgoing (SMTP) server is set for this account: set one in Settings › Accounts › Connection.".into()
+                    }));
+                }
+                Err(e) if e.is::<crate::oauth::SignInNeeded>() => return fail(graph_needs.unwrap_or_else(|| format!("{e:#}"))),
+                Err(e) => {
+                    // Couldn't renew the sign-in (offline?): try again later, like a failed send.
+                    let backoff = 5_000i64 << o.attempts.min(6);
+                    tracing::info!(id = o.id, "send waiting for a sign-in token: {}", crate::imap::readable(&e));
+                    let _ = shared.store.retry_outgoing(o.id, now_ms() + backoff);
+                    return;
+                }
+            };
+            m.send(&o.envelope_from, &o.recipients, &o.raw).await
         }
     };
-    let started = std::time::Instant::now();
-    match m.send(&o.envelope_from, &o.recipients, &o.raw).await {
+    match result {
         Ok(()) => {
-            tracing::info!(id = o.id, ms = started.elapsed().as_millis() as u64, "message sent");
+            tracing::info!(id = o.id, ms = started.elapsed().as_millis() as u64, graph = via_graph, "message sent");
             let _ = shared.store.local_copy_sent(o.id);
             copy_changed();
             if let Err(e) = shared.store.finish_outgoing(o.id) {
@@ -1918,10 +1960,14 @@ async fn send_one(shared: &Shared, mailer: &mut Option<(crate::smtp::Mailer, Opt
             let lower = message.to_ascii_lowercase();
             let user = smtp_user(shared);
             let from = &o.envelope_from;
-            if !from.eq_ignore_ascii_case(&user) && (lower.contains("5.7.60") || lower.contains("send as") || lower.contains("not have permission")) {
+            // (Graph: ErrorSendAsDenied, "…doesn't have the right to send mail on behalf of…".)
+            let send_as = ["5.7.60", "send as", "sendasdenied", "not have permission", "on behalf of"];
+            if !from.eq_ignore_ascii_case(&user) && send_as.iter().any(|k| lower.contains(k)) {
                 fail(format!(
                     "{user} isn't allowed to send as {from}: ask your administrator for the Send As permission on that address. ({message})"
                 ))
+            } else if let Some(needs) = graph_needs {
+                fail(format!("{needs} Over SMTP instead: {message}"))
             } else {
                 fail(message)
             }

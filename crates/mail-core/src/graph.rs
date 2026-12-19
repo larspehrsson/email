@@ -11,7 +11,7 @@
 //! Changes made here go out through the outbox (`actions::ServerOp::Graph`); changes made
 //! elsewhere come in by `snapshot`, every few minutes (see `sync::graph_task`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
@@ -458,10 +458,59 @@ impl Graph {
         Ok(snap)
     }
 
+    /// The same account's Graph, for sending (`oauth::GRAPH_SEND_SCOPES`).
+    pub fn for_sending(&self) -> Graph {
+        Graph::new(Arc::new(self.session.for_scopes(crate::oauth::GRAPH_SEND_SCOPES)))
+    }
+
+    /// Send a message as it was written (`raw`, MIME) to `recipients`: Outlook files the copy in
+    /// Sent Items. Graph takes the recipients from the message, so those it doesn't name (Bcc)
+    /// are added in a Bcc line, which Outlook leaves out of what it delivers. `Ok(false)`: too
+    /// large for Graph to take in one request (`fits_in_one_send`); nothing was sent.
+    pub async fn send_mime(&self, raw: &[u8], recipients: &[String]) -> Result<bool> {
+        use base64::Engine;
+        let raw = with_bcc(raw, recipients);
+        if !fits_in_one_send(raw.len()) {
+            return Ok(false);
+        }
+        let body = base64::engine::general_purpose::STANDARD.encode(&raw);
+        self.request("POST", "/v1.0/me/sendMail", Some(("text/plain", &body)), &Activity::default()).await?;
+        Ok(true)
+    }
+
     /// Check that Graph answers for this account (after the user allowed it).
     pub async fn check(&self) -> Result<()> {
         self.call("GET", "/v1.0/me/mailFolders/inbox?$select=id", None).await.map(|_| ()).map_err(|e| anyhow!("{e:#}"))
     }
+}
+
+/// Graph takes at most 4 MB in a request, and a message goes as base64 (a third larger).
+pub fn fits_in_one_send(raw_len: usize) -> bool {
+    raw_len.div_ceil(3) * 4 <= 4_000_000
+}
+
+/// `raw` with a Bcc line naming the `recipients` its To and Cc don't (none: `raw` as it is).
+pub fn with_bcc(raw: &[u8], recipients: &[String]) -> Vec<u8> {
+    let named: HashSet<String> = mail_parser::MessageParser::default()
+        .parse_headers(raw)
+        .map(|m| {
+            [m.to(), m.cc()]
+                .into_iter()
+                .flatten()
+                .flat_map(|a| a.iter())
+                .filter_map(|a| a.address())
+                .map(str::to_ascii_lowercase)
+                .collect()
+        })
+        .unwrap_or_default();
+    let bcc: Vec<&str> = recipients.iter().map(String::as_str).filter(|r| !named.contains(&r.to_ascii_lowercase())).collect();
+    if bcc.is_empty() {
+        return raw.to_vec();
+    }
+    // One address a line, so a long list keeps within a header line's limit.
+    let mut out = format!("Bcc: {}\r\n", bcc.join(",\r\n ")).into_bytes();
+    out.extend_from_slice(raw);
+    out
 }
 
 /// The keywords a message should have, from Graph: its categories as tags (`tag_for` maps a
@@ -481,6 +530,23 @@ pub fn keywords_from(snap: &Snapshot, message_id: &str, tag_for: &HashMap<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recipients_the_message_doesnt_name_go_in_a_bcc_line_for_graph() {
+        let raw = b"From: John Doe <john.doe@example.com>\r\nTo: Jane Doe <jane.doe@example.com>\r\nCc: team@example.org\r\nSubject: Hi\r\n\r\nHello\r\n";
+        let all = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Everyone named: the message as it is.
+        assert_eq!(with_bcc(raw, &all(&["Jane.Doe@example.com", "team@example.org"])), raw.to_vec());
+        let out = String::from_utf8(with_bcc(raw, &all(&["jane.doe@example.com", "team@example.org", "boss@example.net", "x@example.net"]))).unwrap();
+        assert!(out.starts_with("Bcc: boss@example.net,\r\n x@example.net\r\nFrom: John Doe"), "{out}");
+        assert!(out.ends_with("\r\n\r\nHello\r\n"));
+    }
+
+    #[test]
+    fn a_message_too_large_for_one_graph_request_is_told() {
+        assert!(fits_in_one_send(2_900_000));
+        assert!(!fits_in_one_send(3_100_000));
+    }
 
     #[test]
     fn thunderbird_colours_find_their_outlook_ones() {

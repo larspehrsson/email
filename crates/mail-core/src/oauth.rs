@@ -32,6 +32,11 @@ const MICROSOFT_SCOPES: &str =
 pub const GRAPH_SCOPES: &str =
     "https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/MailboxSettings.ReadWrite offline_access";
 
+/// Sending through Microsoft Graph (an account whose mail goes through it). Asked for with
+/// `GRAPH_SCOPES` at sign-in, but its tokens are asked for apart: an account that allowed Graph
+/// before this was asked for keeps its tags and snooze until it signs in again.
+pub const GRAPH_SEND_SCOPES: &str = "https://graph.microsoft.com/Mail.Send offline_access";
+
 /// How long the browser sign-in may take before the app stops waiting.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// A refused Graph renewal is tried again after this long.
@@ -95,10 +100,14 @@ impl Default for Pkce {
 // ------------------------------------------------------------- the browser sign-in
 
 /// Microsoft's sign-in page for this attempt. `login_hint` fills in the address.
-/// `graph`: also ask for Microsoft Graph (`GRAPH_SCOPES`), consented together with the mail
-/// scopes so the one refresh token serves both.
+/// `graph`: also ask for Microsoft Graph (`GRAPH_SCOPES`, and sending through it), consented
+/// together with the mail scopes so the one refresh token serves both.
 pub fn microsoft_authorize_url(redirect: &str, state: &str, challenge: &str, login_hint: Option<&str>, graph: bool) -> String {
-    let scopes = if graph { format!("{MICROSOFT_SCOPES} {GRAPH_SCOPES}") } else { MICROSOFT_SCOPES.to_string() };
+    let scopes = if graph {
+        format!("{MICROSOFT_SCOPES} {GRAPH_SCOPES} https://graph.microsoft.com/Mail.Send")
+    } else {
+        MICROSOFT_SCOPES.to_string()
+    };
     let mut q = form_urlencoded::Serializer::new(String::new());
     q.append_pair("client_id", MICROSOFT_CLIENT_ID)
         .append_pair("response_type", "code")
@@ -565,6 +574,12 @@ impl Session {
     /// (`graph_key`; an account set up before there was one starts from the mail one, once).
     pub fn graph(email: &str, store: Arc<dyn TokenStore>) -> Session {
         Self::with(email, graph_key(email), store, Issuer::Microsoft(GRAPH_SCOPES))
+    }
+
+    /// A session from the same refresh token for other Microsoft `scopes` (Graph's, for
+    /// sending: `GRAPH_SEND_SCOPES`).
+    pub fn for_scopes(&self, scopes: &'static str) -> Session {
+        Self::with(&self.email, self.key.clone(), self.store.clone(), Issuer::Microsoft(scopes))
     }
 
     fn with(email: &str, key: String, store: Arc<dyn TokenStore>, issuer: Issuer) -> Session {

@@ -240,7 +240,17 @@ the same sync tasks as IMAP (see How sync works).
   message it's given; Microsoft files sent mail itself). A message already gone (404,
   `graph::GraphGone`) has had its change, so an action sent again after a broken connection
   doesn't fail on what went through; of many messages, the refusals are reported after the rest
-  go. Tags and snooze go through `graph_task` as before. Sending stays SMTP.
+  go. Tags and snooze go through `graph_task` as before.
+- **Sending** goes through Graph too (`send_task`, `Graph::send_mime`): Microsoft can turn SMTP
+  off for a mailbox (Hotmail's "SmtpClientAuthentication is disabled"). The message goes as it
+  was written (POST `sendMail`, base64 MIME) and Outlook files it in Sent Items. Graph takes the
+  recipients from the message, which has no Bcc line (SMTP is given them apart), so those it
+  doesn't name go in one (`graph::with_bcc`) that Outlook leaves out of what it delivers. A
+  message too large for one request (4 MB as base64, `fits_in_one_send`) goes over SMTP. Its
+  token is asked for `Mail.Send` (`oauth::GRAPH_SEND_SCOPES`, a `Session::for_scopes` of Graph's),
+  which the sign-in asks for with Graph. An account that allowed Graph before that sends over
+  SMTP until it signs in again (its tags and snooze go on meanwhile); if SMTP refuses the
+  message too, the failure says to sign in again.
 - **Requests** (`Graph::request`): a turned-down token is renewed once, then the account must
   sign in again (`oauth::SignInNeeded`); 429/503/504 are waited out as `Retry-After` asks, up to
   20 s twice, then given up (`graph::GraphBusy`) and tried again later, so a busy mailbox doesn't
