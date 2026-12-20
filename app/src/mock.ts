@@ -2517,6 +2517,9 @@ export function createMockBackend(): Backend {
       if (imported) importSettings(JSON.parse(imported) as string[]);
       // Muted in another page (Settings' window) too: kept where every page sees it.
       const muted = mutedAccounts();
+      // `mock.mailGraph`: addresses of accounts whose mail goes through Microsoft Graph (#107).
+      const graphMail = JSON.parse(localStorage.getItem('mock.mailGraph') ?? '[]') as string[];
+      for (const a of accounts) a.mailGraph = graphMail.includes(a.email);
       return accounts.map((a) => ({ ...a, muted: muted.includes(a.id) }));
     },
     async add_account(a: AddAccountArgs) {
@@ -3364,6 +3367,41 @@ export function createMockBackend(): Backend {
         if (next) chatMarks.add(next.id);
       }
       if (chats.length) saveChatMarks();
+      return r;
+    },
+    async move_to_account({ messageIds, folderId, targetFolderId }) {
+      // Each message downloaded whole first, as the core does: it takes a moment.
+      await sleep(40);
+      const ctx = folders.get(folderId);
+      const target = folders.get(targetFolderId);
+      if (!ctx || !target || !target.selectable) throw "The folder it's moved to isn't there any more.";
+      if (target.accountId === ctx.accountId) return applyAction({ kind: 'move', targetFolderId }, messageIds, folderId);
+      const to = accounts.find((a) => a.id === target.accountId)!;
+      if (to.mailGraph) throw `Mail can't be moved to ${to.email} yet: its mail goes through Microsoft Graph, which only takes drafts.`;
+      const ms = messageIds.map((id) => byId.get(id)).filter((m): m is MessageSummary => !!m);
+      if (ms.some((m) => meta.get(m.id)?.accountId !== ctx.accountId)) throw 'Move to another account takes the mail of one account at a time.';
+      // Out of here at once (to Trash; for good from Trash and Spam), and only after the undo
+      // window there: a copy in the other account's folder, as its sync finds it.
+      const r = await applyAction({ kind: ctx.role === 'trash' || ctx.role === 'junk' ? 'deleteForever' : 'trash' }, messageIds, folderId);
+      const op = r.opId != null ? pendingOps.get(r.opId) : undefined;
+      if (!op) return r;
+      clearTimeout(op.timer);
+      op.timer = setTimeout(() => {
+        pendingOps.delete(r.opId!);
+        const list = folderMsgs.get(target.id) ?? [];
+        for (const m of ms) {
+          const c: MessageSummary = { ...m, id: nextMsgId++, folderId: target.id };
+          const was = meta.get(m.id);
+          if (was) meta.set(c.id, { ...was, accountId: target.accountId, threadId: c.id });
+          byId.set(c.id, c);
+          list.push(c);
+        }
+        list.sort((a, b) => b.date - a.date);
+        folderMsgs.set(target.id, list);
+        recount(target);
+        emit('messages-changed', { folderIds: [target.id] });
+        emit('folders-changed', { accountId: target.accountId });
+      }, 5000);
       return r;
     },
     async undo_action({ opId }) {

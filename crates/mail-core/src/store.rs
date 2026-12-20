@@ -5484,7 +5484,9 @@ impl Store {
             ServerOp::FindByMessageId { message_id, .. } | ServerOp::Graph { message_id, .. } | ServerOp::GraphReport { message_id, .. } => {
                 by_header(message_id)
             }
-            ServerOp::Append { .. } => Ok(vec![]),
+            // A transfer refused puts back the whole action: the removal after it may be one
+            // command for several messages (`batch_moves`).
+            ServerOp::Append { .. } | ServerOp::Transfer { .. } => Ok(vec![]),
         }
     }
 

@@ -577,6 +577,8 @@ export const de = {
       folders: 'Ordner',
       noMatch: 'Kein passender Ordner',
       fromSender: '{count} von diesem Absender hier',
+      gmailOut: '{account} ist ein Gmail-Konto: In ein anderes Konto verschoben, wird diese E-Mail dort aus allen Labels entfernt und in den Papierkorb gelegt, wie es Gmails eigenes Löschen tut.',
+      moveOut: 'Verschieben',
     },
     done: {
       archived: { one: 'Archiviert', other: '{count} Nachrichten archiviert' },

@@ -934,6 +934,20 @@ impl Connection {
                 let raw = base64::engine::general_purpose::STANDARD.decode(raw)?;
                 self.session.append(folder, Some("(\\Seen)"), None, &raw).await?;
             }
+            ServerOp::Transfer { folder, raw, flags, date, message_id, .. } => {
+                use base64::Engine;
+                // There already (an earlier attempt got there): nothing to add.
+                if let Some(id) = message_id {
+                    self.ensure_selected(folder).await?;
+                    let query = format!("HEADER Message-ID {}", crate::actions::quote(&format!("<{id}>")));
+                    if !self.session.uid_search(query).await?.is_empty() {
+                        return Ok(());
+                    }
+                }
+                let raw = base64::engine::general_purpose::STANDARD.decode(raw)?;
+                let when = internal_date(*date);
+                self.session.append(folder, Some(flags), when.as_deref(), &raw).await?;
+            }
             ServerOp::Find { .. } | ServerOp::FindByMessageId { .. } => return Err(anyhow!("nested Find")),
             // Sent by the outbox through Graph, never over IMAP.
             ServerOp::Graph { .. } | ServerOp::GraphReport { .. } => return Err(anyhow!("a Graph change sent over IMAP")),
@@ -964,6 +978,13 @@ impl Connection {
     pub async fn logout(mut self) {
         let _ = tokio::time::timeout(Duration::from_secs(5), self.session.logout()).await;
     }
+}
+
+/// A message's date (Unix seconds) as APPEND's internal date, quoted (`"01-Jan-2024 09:30:00
+/// +0000"`); None for one that isn't a date (the server then uses the time it's added).
+pub fn internal_date(secs: i64) -> Option<String> {
+    let at = chrono::DateTime::from_timestamp(secs, 0).filter(|_| secs > 0)?;
+    Some(format!("\"{}\"", at.format("%d-%b-%Y %H:%M:%S +0000")))
 }
 
 /// Exposes a FETCH response's body sections to `partial::rebuild`.

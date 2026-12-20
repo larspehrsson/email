@@ -236,6 +236,9 @@ impl GraphSession {
             ServerOp::Labels { .. } | ServerOp::LabelsMany { .. } | ServerOp::Find { .. } => {
                 return Err(GraphRejected(format!("{} is Gmail's", op.describe())).into());
             }
+            ServerOp::Transfer { .. } => {
+                return Err(GraphRejected("Mail from another account can't be added through Microsoft Graph yet.".into()).into());
+            }
         }
         Ok(())
     }

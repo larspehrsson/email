@@ -5396,6 +5396,79 @@ describe('making and deleting folders', () => {
   });
 });
 
+describe('moving mail to another account (#107)', () => {
+  const account = (page, i) => page.locator('.sidebar .account').nth(i);
+  const folderIn = (page, i, name) => account(page, i).locator('.folder', { has: page.locator('.folder-name', { hasText: new RegExp(`^${name}$`) }) });
+  /** The first message of account `i`'s Inbox, opened: its id and subject. */
+  const openFirst = async (page, i) => {
+    await folderIn(page, i, 'Inbox').click();
+    await page.waitForTimeout(300);
+    const row = page.locator('.folder-layer .row').first();
+    await row.click();
+    const id = await row.getAttribute('data-id');
+    const subject = (await page.locator('.reader h1').textContent()).trim();
+    return { id, subject };
+  };
+
+  test('Move to… lists the other accounts’ folders under their names; the message leaves at once, is there after the undo window, and Undo puts it back', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const { id, subject } = await openFirst(page, 1);
+      const row = page.locator(`.folder-layer .row[data-id="${id}"]`);
+      await page.keyboard.press('v');
+      await page.locator('.move-picker').waitFor();
+      assert.deepEqual(await page.locator('.move-picker .mp-account').allTextContents(), ['john.doe@example.com'], 'the other account, by name');
+      // Its folders also by its name, and only its.
+      await page.locator('.move-picker .mp-filter').fill('john.doe');
+      const labels = await page.locator('.move-picker .mp-row').evaluateAll((rows) => rows.map((r) => r.getAttribute('aria-label')));
+      assert.ok(labels.length > 3 && labels.every((l) => l?.endsWith(', john.doe@example.com')), labels.join(' | '));
+      await page.locator('.move-picker .mp-filter').fill('Receipts');
+      await page.locator('.move-picker .mp-row', { hasText: 'Receipts' }).waitFor();
+      await page.keyboard.press('Enter');
+      const toast = page.locator('.toast', { hasText: 'Moved to Receipts (john.doe@example.com)' });
+      await toast.waitFor();
+      await row.waitFor({ state: 'detached' });
+      // Undo: back.
+      await toast.locator('button', { hasText: 'Undo' }).click();
+      await row.waitFor();
+      // Again, and left: there once the undo window is over.
+      await row.click();
+      await page.keyboard.press('v');
+      await page.locator('.move-picker .mp-filter').fill('Receipts');
+      await page.locator('.move-picker .mp-row', { hasText: 'Receipts' }).waitFor();
+      await page.keyboard.press('Enter');
+      await row.waitFor({ state: 'detached' });
+      await page.waitForTimeout(5500);
+      await folderIn(page, 0, 'Receipts').click();
+      await page.locator('.folder-layer .row', { hasText: subject }).first().waitFor({ timeout: 10_000 });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('out of a Gmail account it leaves every label there: asked first, and Cancel moves nothing', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const { id } = await openFirst(page, 0);
+      await page.keyboard.press('v');
+      await page.locator('.move-picker .mp-filter').fill('Atlas');
+      await page.locator('.move-picker .mp-row', { hasText: 'Atlas' }).waitFor();
+      await page.keyboard.press('Enter');
+      const ask = page.locator('.modal.confirm');
+      await ask.waitFor();
+      assert.match(await ask.textContent(), /john\.doe@example\.com is a Gmail account: moved to another account, this mail is taken out of every label there and put in its Trash/);
+      await ask.locator('button', { hasText: 'Cancel' }).click();
+      await page.waitForTimeout(400);
+      assert.equal(await page.locator(`.folder-layer .row[data-id="${id}"]`).count(), 1, 'still here');
+      assert.equal(await page.locator('.toast', { hasText: 'Moved' }).count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('dialogs over dialogs', () => {
   test('Esc in a confirmation over Settings closes the confirmation, not Settings', async () => {
     const { page, errors, close } = await open({ threaded: false });
@@ -8260,6 +8333,34 @@ describe('drag to folder', () => {
     }
   });
 
+  test('a message dragged onto another account’s folder moves there (#107): out of Gmail, asked first; Undo puts it back', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const id = await rows(page).first().getAttribute('data-id');
+      const target = page
+        .locator('.sidebar .account')
+        .nth(1)
+        .locator('.folder', { has: page.locator('.folder-name', { hasText: /^Archive$/ }) })
+        .first();
+      await target.scrollIntoViewIfNeeded();
+      await drag(page, rows(page).first(), target);
+      await page.locator('.drag-ghost.ok').waitFor();
+      assert.equal(await target.evaluate((e) => e.classList.contains('drop-target')), true, 'the other account’s folder lights up');
+      await page.mouse.up();
+      const ask = page.locator('.modal.confirm');
+      await ask.waitFor();
+      assert.match(await ask.textContent(), /is a Gmail account/);
+      await ask.locator('button', { hasText: 'Move' }).click();
+      await page.locator('.toast', { hasText: 'Moved to Archive (john@example.org)' }).waitFor();
+      await page.waitForFunction((gone) => ![...document.querySelectorAll('.folder-layer .row')].some((e) => e.dataset.id === gone), id);
+      await page.locator('.toast button', { hasText: 'Undo' }).click();
+      await page.waitForFunction((back) => [...document.querySelectorAll('.folder-layer .row')].some((e) => e.dataset.id === back), id);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('rows picked together drag together; a conversation drags its messages', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -8305,8 +8406,9 @@ describe('drag to folder', () => {
     }
   });
 
-  test("Escape cancels; another account's folder refuses the drop", async () => {
-    const { page, errors, close } = await open({ threaded: false });
+  test("Escape cancels; the folder of an account whose mail goes through Microsoft Graph refuses the drop", async () => {
+    // (Graph takes only drafts: no mail from another account, #107.)
+    const { page, errors, close } = await open({ threaded: false, init: () => localStorage.setItem('mock.mailGraph', JSON.stringify(['john@example.org'])) });
     try {
       const id = await rows(page).first().getAttribute('data-id');
       const target = page.locator('.sidebar .folder', { hasText: 'Receipts' }).first();
@@ -8315,7 +8417,7 @@ describe('drag to folder', () => {
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('.drag-ghost').count(), 0, 'cancelled');
       await page.mouse.up();
-      // The second account's Inbox: not a target for this account's mail.
+      // The second account's Inbox: not a target for this account's mail, its mail being Graph's.
       const other = page.locator('.sidebar .account').nth(1).locator('.folder', { hasText: 'Inbox' }).first();
       await drag(page, rows(page).first(), other);
       assert.equal(await page.locator('.drag-ghost.ok').count(), 0, 'no drop offered');
