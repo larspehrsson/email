@@ -231,7 +231,10 @@ the same sync tasks as IMAP (see How sync works).
   archive), asked once per account. The listing is complete, with each folder's counts. Make,
   rename, move and delete are Graph's (`childFolders`, PATCH `displayName`, POST `move`, DELETE).
 - **Messages** are addressed by their immutable Graph id (`Prefer: IdType="ImmutableId"`, kept
-  when a message moves; `entries.remote_id`). The list's fields come from the message's JSON;
+  when a message moves; `entries.remote_id`). So a message moved here is filed in its new
+  folder with its id at once (`LocalChange::add_known`), not left for the folder's sync to
+  address: moved back before then, it goes with the others, not looked up one by one by its
+  Message-ID. The list's fields come from the message's JSON;
   Graph has none for In-Reply-To, References and the size, so they're asked for as Exchange's own
   properties (`singleValueExtendedProperties`: `String 0x1042`, `String 0x1039`, `Integer
   0x0E08`), and put the message in its conversation as IMAP's headers do. The delta refuses
