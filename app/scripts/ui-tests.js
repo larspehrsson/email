@@ -3132,7 +3132,10 @@ describe('shared mailboxes', () => {
     const { page, errors, close } = await open({
       threaded: false,
       query: '&shared',
-      init: () => localStorage.setItem('graph.offered', JSON.stringify(['john@example.net'])),
+      init: () => {
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+      },
     });
     try {
       await page.keyboard.press('ControlOrMeta+,');
@@ -3197,7 +3200,10 @@ describe('mail through Microsoft Graph', () => {
     const { page, errors, close } = await open({
       threaded: false,
       query: '&shared',
-      init: () => localStorage.setItem('graph.offered', JSON.stringify(['john@example.net'])),
+      init: () => {
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+      },
     });
     try {
       await page.keyboard.press('ControlOrMeta+,');
@@ -4031,20 +4037,45 @@ describe('accounts', () => {
     }
   });
 
-  test('a Microsoft account without tags and snooze on this computer is offered them once', async () => {
+  test('a Microsoft account whose mail is on IMAP is asked once to get it through Microsoft Graph, its shared mailboxes with it', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&shared' });
     try {
-      // A while after start: john@example.net (Microsoft), not team@ (shared: it's john's).
+      // A while after start: john@example.net (Microsoft, on IMAP), not team@ (shared: it's john's).
       const offer = page.locator('.graph-offer');
-      await offer.getByText('Keep tags and snooze for john@example.net?').waitFor({ timeout: 10000 });
-      await offer.getByText(/any set on another computer don’t show here/).waitFor();
-      await offer.getByRole('button', { name: 'Not now' }).click();
+      await offer.getByText('Get john@example.net’s mail through Microsoft Graph?').waitFor({ timeout: 10000 });
+      await offer.getByText('Its shared mailboxes go too (team@example.net).').waitFor();
+      await offer.getByText(/Nothing is downloaded again/).waitFor();
+      // Tags and snooze come with it: not asked for apart.
+      assert.equal(await offer.getByText(/Keep tags and snooze/).count(), 0);
+      await offer.getByRole('button', { name: 'Switch' }).click();
       await offer.waitFor({ state: 'detached' });
-      // Once: not again after a restart.
+      await page.locator('.toast', { hasText: 'john@example.net' }).waitFor();
+      await page.keyboard.press('Control+,');
+      const card = await accountCard(page, 'john@example.net', 'Connection');
+      await card.locator('.st-mail-way', { hasText: 'Microsoft Graph' }).waitFor();
+      await page.keyboard.press('Escape');
+      // Once: not again, nor tags and snooze, after a restart.
       await page.reload();
       await page.waitForSelector('.folder-layer .row');
       await page.waitForTimeout(4500);
-      assert.equal(await offer.count(), 0, 'not offered again');
+      assert.equal(await offer.count(), 0, 'not asked again');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Not now to Microsoft Graph for a Microsoft account’s mail: not asked again, nor offered tags and snooze apart', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    try {
+      const offer = page.locator('.graph-offer');
+      await offer.getByText('Get john@example.net’s mail through Microsoft Graph?').waitFor({ timeout: 10000 });
+      await offer.getByRole('button', { name: 'Not now' }).click();
+      await offer.waitFor({ state: 'detached' });
+      await page.reload();
+      await page.waitForSelector('.folder-layer .row');
+      await page.waitForTimeout(4500);
+      assert.equal(await offer.count(), 0, 'not asked again');
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -7355,7 +7386,10 @@ describe('notifications of each account', () => {
     const { page, errors, close } = await open({
       threaded: false,
       query: '&shared',
-      init: () => localStorage.setItem('graph.offered', JSON.stringify(['john@example.net'])),
+      init: () => {
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+      },
     });
     try {
       const acct = (email) => page.locator('.sidebar .account').filter({ has: page.locator('.account-name', { hasText: email }) });

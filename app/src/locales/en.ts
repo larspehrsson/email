@@ -1865,6 +1865,13 @@ export const en = {
     waiting: 'Waiting for Microsoft…',
     /** The toast once it's on. */
     done: 'Tags and snooze are on for {email}',
+    /** Asked once of a Microsoft account whose mail is still on IMAP. */
+    switchLabel: 'Mail through Microsoft Graph',
+    switchTitle: 'Get {email}’s mail through Microsoft Graph?',
+    switchWhy: 'Microsoft points mail apps to Microsoft Graph rather than IMAP. Through Graph, Email keeps tags and snooze the same on each computer, sends where Microsoft has turned sending over SMTP off, and learns what changed elsewhere without looking through every message.',
+    switchScan: 'Each folder is scanned once to match up the mail already here, which can take a few minutes for a large mailbox. Nothing is downloaded again.',
+    switchSignIn: 'If tags and snooze aren’t on yet, Microsoft’s sign-in page asks for your permission first; a work account may need your administrator’s approval. You can also switch later in Settings › Accounts › the account › Connection.',
+    switchLater: 'You can also switch later, or back, in Settings › Accounts › the account › Connection.',
   },
   /** The setup questions, asked once when Email is new here (Onboarding.tsx). */
   onboarding: {
