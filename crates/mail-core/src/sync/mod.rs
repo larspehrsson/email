@@ -2234,7 +2234,13 @@ async fn run_transfer(shared: &Shared, op: &crate::actions::ServerOp, other: &mu
     let Some((raw, tried)) = shared.store.transfer_body(*body)? else {
         return Err(imap::OpRejected("The message to send isn't kept here any more (an action queued by an older version of the app), so nothing was added or taken out.".into()).into());
     };
-    // Not running yet (just started) or any more (removed): tried again, then undone.
+    // Removed: undone now. Not running yet (just started): tried again, then undone.
+    if !shared.store.accounts()?.iter().any(|a| a.id == *account_id) {
+        return Err(imap::OpRejected(
+            "The account it was going to has been removed, so nothing was added there and the messages stay here.".into(),
+        )
+        .into());
+    }
     let Some(target) = shared.syncs.get(*account_id) else {
         return Err(anyhow::anyhow!("the account it's going to isn't running: it was removed, or hasn't started yet"));
     };

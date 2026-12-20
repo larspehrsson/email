@@ -583,6 +583,36 @@ async fn a_message_the_other_account_refuses_stays_where_it_was() {
     assert!(on_server(&mut other, "Trash", "Stay").await.is_empty());
 }
 
+/// The account it was going to was removed before the move went: undone at once (not tried
+/// again for minutes as if that account hadn't started yet), the message back where it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_to_an_account_removed_meanwhile_is_undone_at_once() {
+    let Some(s) = servers() else { return };
+    let (user, archive) = (new_user("xfer-gone-from"), new_user("xfer-gone-to"));
+    let mut other = other_client(&s, &user).await;
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Kept", 2), None).await;
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    let b = add_user(&a, &s, &archive).await;
+    until("the message", 30, || a.messages(FolderRole::Inbox).len() == 1).await;
+    let target = a.core.folders(b.id).unwrap().into_iter().find(|f| f.role == Some(FolderRole::Inbox)).unwrap();
+    let mut events = a.core.subscribe();
+    let id = a.messages(FolderRole::Inbox)[0].id;
+    a.core.move_to_account(&[id], a.folder(FolderRole::Inbox).id, target.id).await.expect("moving");
+    a.core.remove_account(b.id).expect("removing");
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Ok(CoreEvent::ActionFailed { message, .. }) = events.try_recv() {
+            assert!(message.contains("removed"), "{message}");
+            break;
+        }
+        assert!(Instant::now() < end, "not undone at once");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    until("put back", 10, || a.subjects(FolderRole::Inbox) == ["Kept"]).await;
+    assert_eq!(on_server(&mut other, "INBOX", "Kept").await.len(), 1, "still there on the server");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn many_messages_deleted_at_once_all_reach_the_server() {
     let Some(s) = servers() else { return };

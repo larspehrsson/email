@@ -4878,7 +4878,7 @@ impl Store {
         Ok(())
     }
 
-    /// What a selection holds, by the sizes its servers gave: how many and how many bytes.
+    /// How many bytes a selection holds, by the sizes its servers gave (0 for one not known).
     pub fn messages_size(&self, ids: &[i64]) -> Result<u64> {
         let db = self.rdb();
         let mut get = db.prepare_cached("SELECT size FROM messages WHERE id=?1")?;
@@ -6351,6 +6351,8 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     /// Messages moved to another account (#107) are kept apart from their action: staged one by
     /// one, then given to it as it's queued (or not at all), and gone with it (Undo, done), or
     /// at start when no action took them.
@@ -6389,8 +6391,6 @@ mod tests {
         s.finish_op(op).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-    use super::*;
 
     /// A slow read tells waiting for the read connection, held by another read, from the
     /// query itself: the wait and the number of reads are counted per thread.
