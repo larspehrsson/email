@@ -258,7 +258,7 @@ the same sync tasks as IMAP (see How sync works).
   (`relist_once`, `graph.marks.<id>`), its messages kept.
 - **A folder's sync** is Graph's delta query, its link kept in `folders.delta_link` (cleared by
   `reset_folder`). The first listing goes through every page on one session, the newest 100
-  first, 10 pages a step (the delta's asked for at up to 1000 messages, `odata.maxpagesize`: Exchange sends about 500, and a listing took 40% less time than at 200; most of its time is Exchange's per message); at its end the messages it didn't bring are removed, the link is kept
+  first, 10 pages a step (the delta's asked for at up to 1000 messages, `odata.maxpagesize`: Exchange sends about 500, and a listing took 40% less time than at 200; most of its time is Exchange's per message). Each page a listing asks for is asked together with the next page of up to two other listings under way (`next_page`, `LISTINGS_TOGETHER`: Exchange takes four requests at a time per mailbox), kept for their turns, so a first sync's folders wait on Exchange side by side rather than one after another; a page fetched ahead that failed is asked again at its turn; at its end the messages it didn't bring are removed, the link is kept
   and the folder is `complete`. Its pages aren't kept: a listing broken off (a dropped connection,
   a restart) starts again, so a message is never removed for missing from half a listing. After
   that each step brings what changed (new, changed, removed), each page's link kept as it goes;

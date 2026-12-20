@@ -216,6 +216,47 @@ struct Listing {
     started: Instant,
     props_pages: (u32, Duration),
     delta_pages: (u32, Duration),
+    /// Its next page (the path asked, and the answer), fetched while another folder's listing
+    /// asked for its own (`next_page`). Only one that came: one that failed is asked again at
+    /// its turn, rather than starting the listing over.
+    ahead: Option<(String, Value)>,
+}
+
+impl Listing {
+    /// The page it asks for next: the conversation headers' while they last, then the delta's.
+    fn next_path(&self) -> &str {
+        self.props_next.as_deref().unwrap_or(&self.next)
+    }
+}
+
+/// How many first listings ask for a page at once (the one whose step it is, and others under
+/// way): Exchange takes up to 4 requests at a time per mailbox, and bodies and the user's own
+/// requests need one too.
+const LISTINGS_TOGETHER: usize = 3;
+
+/// The next page of `folder_id`'s listing (`path`): the one fetched ahead for it, or asked for
+/// now, together with the next pages of up to `LISTINGS_TOGETHER - 1` other listings, kept for
+/// their turns. Most of a first listing's time is Exchange's, page after page (each page's link
+/// comes with the one before), so listings asked side by side take little longer than one.
+async fn next_page(pages: &mut dyn Pages, listings: &mut HashMap<i64, Listing>, folder_id: i64, path: &str) -> Result<Value> {
+    if let Some((p, v)) = listings.get_mut(&folder_id).and_then(|l| l.ahead.take()) {
+        if p == path {
+            return Ok(v);
+        }
+    }
+    let mut others: Vec<i64> = listings.iter().filter(|(id, l)| **id != folder_id && l.ahead.is_none()).map(|(id, _)| *id).collect();
+    others.sort_unstable();
+    others.truncate(LISTINGS_TOGETHER - 1);
+    let mut paths = vec![path.to_string()];
+    paths.extend(others.iter().map(|id| listings[id].next_path().to_string()));
+    let mut got = pages.get_together(&paths).await.into_iter();
+    let mine = got.next().unwrap_or_else(|| Err(anyhow!("no answer")));
+    for ((id, path), r) in others.iter().zip(paths.into_iter().skip(1)).zip(got) {
+        if let (Some(l), Ok(v)) = (listings.get_mut(id), r) {
+            l.ahead = Some((path, v));
+        }
+    }
+    mine
 }
 
 pub struct GraphSession {
@@ -382,6 +423,18 @@ trait Pages: Send {
             Ok(out)
         })
     }
+
+    /// GETs at the same time, each a request of its own (not a `$batch`): each one's answer,
+    /// in order.
+    fn get_together<'a>(&'a mut self, paths: &'a [String]) -> BoxFuture<'a, Vec<Result<Value>>> {
+        Box::pin(async move {
+            let mut out = Vec::new();
+            for p in paths {
+                out.push(self.get(p).await);
+            }
+            out
+        })
+    }
 }
 
 impl Pages for GraphSession {
@@ -395,6 +448,11 @@ impl Pages for GraphSession {
             let requests: Vec<(&'static str, String, Option<Value>)> = paths.iter().map(|p| ("GET", p.clone(), None)).collect();
             self.graph.batch(&requests, &self.activity).await
         })
+    }
+
+    fn get_together<'a>(&'a mut self, paths: &'a [String]) -> BoxFuture<'a, Vec<Result<Value>>> {
+        let this = &*self;
+        Box::pin(futures::future::join_all(paths.iter().map(move |p| this.call("GET", p, None))))
     }
 }
 
@@ -707,15 +765,17 @@ async fn first_listing(
                 started: Instant::now(),
                 props_pages: (0, Duration::ZERO),
                 delta_pages: (0, Duration::ZERO),
+                ahead: None,
             },
         );
     }
     let total = server.map_or(0, |s| s.0 as u64);
     for _ in 0..PAGES_PER_STEP {
-        let listing = listings.get_mut(&folder.id).expect("listing under way");
-        if let Some(path) = listing.props_next.take() {
+        if let Some(path) = listings[&folder.id].props_next.clone() {
             let asked = Instant::now();
-            let got = pages.get(&path).await;
+            let got = next_page(pages, listings, folder.id, &path).await;
+            let listing = listings.get_mut(&folder.id).expect("listing under way");
+            listing.props_next = None;
             listing.props_pages.0 += 1;
             listing.props_pages.1 += asked.elapsed();
             let v = match got {
@@ -739,7 +799,9 @@ async fn first_listing(
             continue;
         }
         let asked = Instant::now();
-        let got = pages.get(&listing.next).await;
+        let path = listings[&folder.id].next.clone();
+        let got = next_page(pages, listings, folder.id, &path).await;
+        let listing = listings.get_mut(&folder.id).expect("listing under way");
         listing.delta_pages.0 += 1;
         listing.delta_pages.1 += asked.elapsed();
         let v = match got {
@@ -1196,7 +1258,7 @@ mod tests {
         /// One step of `folder`, and what it reported.
         fn step(
             &self,
-            pages: &mut Fake,
+            pages: &mut dyn Pages,
             listings: &mut HashMap<i64, Listing>,
             folder: &Folder,
             server: Option<(u32, u32)>,
@@ -1338,6 +1400,59 @@ mod tests {
         assert_eq!(r.unwrap(), Step::Done);
         assert_eq!(s.ids(&work).len(), PAGES_PER_STEP + 1);
         assert!(pages.answers.is_empty());
+    }
+
+    /// Answers by path: `/{x}/{i}` is page i of folder x's delta (its first, the delta's own
+    /// path), with one message and a link to the next, the last with the delta link.
+    struct ByPath {
+        last: usize,
+        asked: Vec<String>,
+    }
+
+    impl Pages for ByPath {
+        fn get<'a>(&'a mut self, path: &'a str) -> BoxFuture<'a, Result<Value>> {
+            self.asked.push(path.to_string());
+            let at = |x: &str, i: usize| {
+                if i == self.last {
+                    page(vec![msg(&format!("{x}{i}"), true)], None, Some(&format!("/{x}/done")))
+                } else {
+                    page(vec![msg(&format!("{x}{i}"), true)], Some(&format!("/{x}/{}", i + 1)), None)
+                }
+            };
+            let answer = if path.contains("/messages?") {
+                page(vec![], None, None)
+            } else if let Some(x) = ["w", "i"].into_iter().find(|x| path.contains(&format!("AAMk-{}", if *x == "w" { "work" } else { "inbox" }))) {
+                at(x, 0)
+            } else {
+                let (x, i) = path.trim_start_matches('/').split_once('/').unwrap();
+                at(x, i.parse().unwrap())
+            };
+            Box::pin(async move { answer })
+        }
+    }
+
+    #[test]
+    fn listings_under_way_fetch_each_others_next_page_and_each_page_is_asked_once() {
+        let s = Setup::new("together");
+        let (work, inbox) = (s.folder("AAMk-work"), s.folder("AAMk-inbox"));
+        let last = PAGES_PER_STEP + 5;
+        let mut pages = ByPath { last, asked: Vec::new() };
+        let mut listings = HashMap::new();
+        // Work's listing starts alone; the Inbox's next step also fetches work's next page.
+        assert_eq!(s.step(&mut pages, &mut listings, &work, None, &mut None).0.unwrap(), Step::More);
+        let before = pages.asked.len();
+        assert_eq!(s.step(&mut pages, &mut listings, &inbox, None, &mut None).0.unwrap(), Step::More);
+        assert_eq!(pages.asked[before..].iter().filter(|p| p.starts_with("/w/")).count(), 1, "{:?}", &pages.asked[before..]);
+        // Work's turn: that page is used, not asked again; each finishes with every page asked once.
+        assert_eq!(s.step(&mut pages, &mut listings, &work, None, &mut None).0.unwrap(), Step::Done);
+        assert_eq!(s.step(&mut pages, &mut listings, &inbox, None, &mut None).0.unwrap(), Step::Done);
+        let mut asked = pages.asked.clone();
+        asked.sort();
+        let n = asked.len();
+        asked.dedup();
+        assert_eq!(asked.len(), n, "a page asked twice: {:?}", pages.asked);
+        assert_eq!((s.ids(&work).len(), s.ids(&inbox).len()), (last + 1, last + 1));
+        assert!(listings.is_empty());
     }
 
     #[test]
