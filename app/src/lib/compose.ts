@@ -475,9 +475,11 @@ export async function sendReplyNow(
   reaction?: string,
   /** The chat's draft of it (#164), deleted as it's sent. */
   draftId: number | null = null,
+  /** It's an edit of message `id` (#149): `html` is the new text under a quote of the old. */
+  edit = false,
 ): Promise<{ id: number; sendAt: number }> {
   const c = await replyState(id, all, html, files, quote);
-  return api.sendMessage({ ...request(c, draftId), delaySecs: undoSeconds(), reaction: reaction ?? null });
+  return api.sendMessage({ ...request(c, draftId), delaySecs: undoSeconds(), reaction: reaction ?? null, ...(edit ? { edit } : {}) });
 }
 
 /** Keep a chat's box as draft `draftId` (made when null), the reply it would send (#164): in

@@ -441,6 +441,26 @@ const SCENES = [
     },
   },
   {
+    // Edits in a chat (#149): Jane's correction, its earlier version shown, and John editing his.
+    name: 'chat-edit',
+    query: '&chat',
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Hike on Sunday?")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-edited-mark').waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.locator('.chat-edited-mark').click();
+      await page.locator('.chat-row.mine .chat-bubble', { hasText: '7:30 at the trailhead' }).click({ button: 'right' });
+      // (By where it is: the menu's opening animation is held still here, so it never "settles".)
+      const item = await page.locator('.ctx-menu .vm-item', { hasText: /^Edit$/ }).boundingBox();
+      await page.mouse.click(item.x + item.width / 2, item.y + item.height / 2);
+      await page.locator('.chat-editing').waitFor();
+      await page.locator('.chat-box textarea').fill('Count me in too.\n7:45 at the trailhead? I’ll bring the map.');
+      await page.waitForTimeout(500);
+      await shot(page);
+    },
+  },
+  {
     // Chats (#131): every conversation shown as a chat, beside the sidebar, one open.
     name: 'chats',
     query: '&chat',

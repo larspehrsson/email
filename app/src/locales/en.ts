@@ -1138,6 +1138,13 @@ export const en = {
     /** Over the box, the bubble (or part) being answered. */
     answering: 'Replying to {name}',
     stopAnswering: 'Don’t reply to this',
+    edit: 'Edit',
+    editing: 'Editing your message',
+    stopEditing: 'Stop editing',
+    edited: 'edited',
+    showVersions: 'Show the earlier versions',
+    hideVersions: 'Hide the earlier versions',
+    versions: 'Earlier versions',
     /** A bubble's menu: react to it with an emoji (sent as a reaction, a short reply elsewhere). */
     react: 'React',
     reactMore: 'More emoji',
