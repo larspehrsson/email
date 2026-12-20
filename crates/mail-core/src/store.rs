@@ -2783,19 +2783,22 @@ impl Store {
         let mut by_mid: std::collections::HashMap<&str, (i64, String, Option<&str>)> = std::collections::HashMap::new();
         for (mid, _, s, edit_of) in &rows {
             if let Some(m) = mid {
-                by_mid.entry(m.as_str()).or_insert((s.id, s.from_addr.to_lowercase(), edit_of.as_deref()));
+                by_mid.entry(m.as_str()).or_insert((s.id, s.from_addr.to_ascii_lowercase(), edit_of.as_deref()));
             }
         }
         let edits_of = |s: &MessageSummary, edit_of: Option<&str>| -> Option<i64> {
             if !s.from_vouched {
                 return None;
             }
-            let from = s.from_addr.to_lowercase();
+            // (ASCII case, as SQL's `lower` in `NOT_EDIT`.)
+            let from = s.from_addr.to_ascii_lowercase();
             let (mut id, mut next) = (None, edit_of);
             for _ in 0..16 {
                 let Some(target) = next.and_then(|m| by_mid.get(m)) else { break };
+                // A link that doesn't count ends the chain at the one before: whether it's an
+                // edit at all goes by the message it names, as Chats has it (`NOT_EDIT`).
                 if target.1 != from || target.0 == s.id {
-                    return None;
+                    break;
                 }
                 id = Some(target.0);
                 next = target.2;
@@ -6926,6 +6929,53 @@ mod tests {
         let other = store.message_thread_id(ids[6]).unwrap().unwrap();
         assert_ne!(other, thread);
         assert_eq!(edits(other), [(ids[6], None)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_edit_of_a_reply_that_named_someone_elses_message_edits_that_reply_here_as_in_chats() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-edit-chain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let mk = |uid: u32, mid: &str, from: &str, irt: Option<&str>| HeaderRecord {
+            uid,
+            subject: "Lunch".into(),
+            from_addr: from.into(),
+            message_id: Some(mid.into()),
+            in_reply_to: irt.map(|r| format!("<{r}>")),
+            refs: irt.map(|r| format!("<{r}>")),
+            date: 1_700_000_000 + uid as i64,
+            ..Default::default()
+        };
+        let (jane, mallory) = ("jane.doe@example.net", "mallory@example.org");
+        store
+            .upsert_headers(
+                acct.id,
+                inbox,
+                &[mk(1, "a@example.net", jane, None), mk(2, "m1@example.org", mallory, Some("a@example.net")), mk(3, "m2@example.org", mallory, Some("m1@example.org"))],
+                &HashMap::new(),
+            )
+            .unwrap();
+        let ids = store.message_ids_for_uids(inbox, &[1, 2, 3]).unwrap();
+        for (id, edits) in [(ids[1], "<a@example.net>"), (ids[2], "<m1@example.org>")] {
+            let raw = format!("From: <{mallory}>\r\nChat-Edit: {edits}\r\nSubject: Re: Lunch\r\n\r\n\u{270f}\u{fe0f} Lunch at 1?\r\n");
+            store.store_body(id, raw.as_bytes(), None, false, None).unwrap();
+            store.db().execute("UPDATE messages SET from_vouched=1 WHERE id=?1", params![id]).unwrap();
+        }
+        let thread = store.message_thread_id(ids[0]).unwrap().unwrap();
+        let edits: Vec<(i64, Option<i64>)> =
+            store.thread_messages(thread, inbox, ThreadScope::default()).unwrap().messages.iter().map(|m| (m.id, m.edits)).collect();
+        // Mallory's first is a reply (Jane's isn't hers to edit); the second edits that reply.
+        assert_eq!(edits, [(ids[0], None), (ids[1], None), (ids[2], Some(ids[1]))]);
+        // And Chats has it the same: the edit left out, the reply its newest message.
+        let chats = store.list_chats(None, &[thread], 0, 10).unwrap();
+        let t = chats.threads.iter().find(|t| t.id == thread).unwrap();
+        assert_eq!((t.message_count, t.latest_message_id), (2, ids[1]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
