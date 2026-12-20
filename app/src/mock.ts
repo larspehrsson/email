@@ -1063,6 +1063,8 @@ export function createMockBackend(): Backend {
   const chatMarks = new Set<number>(JSON.parse(localStorage.getItem('mock.chatMarks') ?? '[]') as number[]);
   const saveChatMarks = () => localStorage.setItem('mock.chatMarks', JSON.stringify([...chatMarks]));
   const live = (m: MessageSummary) => !['trash', 'junk'].includes(folders.get(m.folderId)?.role ?? '');
+  /** As the core's NOT_DRAFT: a chat's order, newest message and mark leave drafts out (#164). */
+  const notDraft = (m: MessageSummary) => m.draftId == null && folders.get(m.folderId)?.role !== 'drafts';
   const isChatThread = (tid: number) => threadMembers(tid).some((m) => chatMarks.has(m.id) && live(m));
   /** Tests: how long a body takes to read (the real app's can take most of a second). */
   let bodyDelay = 6;
@@ -1419,9 +1421,10 @@ export function createMockBackend(): Backend {
     newestInFolder: MessageSummary,
     scope: ConversationScope,
     includeTrash: boolean,
+    keep: (m: MessageSummary) => boolean = () => true,
   ): ThreadSummary {
     const first = threadMembers(tid)[0];
-    const all = selectMembers(tid, folderId, scope, includeTrash);
+    const all = selectMembers(tid, folderId, scope, includeTrash).filter(keep);
     // Each person once, by address (as the core: one address can come with several names).
     const participants: string[] = [];
     const seenAddrs = new Set<string>();
@@ -1485,6 +1488,8 @@ export function createMockBackend(): Backend {
       const list = folderMsgs.get(c.folder.id) ?? [];
       const i = list.indexOf(c.m);
       if (i >= 0) list.splice(i, 1);
+      const inThread = threads.get(threadOf(c.m));
+      if (inThread?.includes(c.m)) inThread.splice(inThread.indexOf(c.m), 1);
       byId.delete(c.m.id);
       draftCopies.delete(did);
       recount(c.folder);
@@ -1523,6 +1528,13 @@ export function createMockBackend(): Backend {
           draftId: did,
         };
         meta.set(m.id, { kind: 'person', seed: m.id, accountId: acc.id, attachments: [], cc: false, threadId: m.id });
+        // As the core: a reply's draft is in its original's conversation, as its copy in Sent is.
+        const original = req.replyingTo != null ? byId.get(req.replyingTo) : undefined;
+        if (original) {
+          const tid = threadOf(original);
+          if (!threads.has(tid)) threads.set(tid, [original]);
+          addToThread(tid, m);
+        }
         downloaded.add(m.id);
         byId.set(m.id, m);
         folderMsgs.get(folder.id)?.unshift(m);
@@ -2875,7 +2887,7 @@ export function createMockBackend(): Backend {
       }
       const rows = [...tids]
         .map((tid) => {
-          const shown = threadMembers(tid).filter(live);
+          const shown = threadMembers(tid).filter(live).filter(notDraft);
           const newest = shown[shown.length - 1];
           const at = shown.find((m) => folders.get(m.folderId)?.role === 'inbox') ?? newest;
           return newest && at ? { tid, newest, folderId: at.folderId } : null;
@@ -2884,7 +2896,7 @@ export function createMockBackend(): Backend {
         .sort((a, b) => b.newest.date - a.newest.date || b.tid - a.tid);
       return {
         total: rows.length,
-        threads: rows.slice(offset, offset + limit).map((r) => ({ ...threadSummary(r.tid, r.folderId, r.newest, 'all', false), date: r.newest.date })),
+        threads: rows.slice(offset, offset + limit).map((r) => ({ ...threadSummary(r.tid, r.folderId, r.newest, 'all', false, notDraft), date: r.newest.date })),
       };
     },
     async set_chat({ threadId, on }) {
@@ -2892,7 +2904,7 @@ export function createMockBackend(): Backend {
       const members = threadMembers(threadId);
       if (on) {
         if (isChatThread(threadId)) return;
-        const newest = members.filter(live).pop();
+        const newest = members.filter(live).filter(notDraft).pop();
         if (!newest) throw 'This conversation has no message outside Trash and Spam to show as a chat.';
         chatMarks.add(newest.id);
       } else members.forEach((m) => chatMarks.delete(m.id));
@@ -3654,7 +3666,10 @@ export function createMockBackend(): Backend {
       await sleep(3);
     },
     async send_message({ request }) {
-      await sleep(20);
+      // `mock.sendDelay` (ms) and `mock.sendError`: a slow core, and a message it won't take.
+      await sleep(Number(localStorage.getItem('mock.sendDelay')) || 20);
+      const refused = localStorage.getItem('mock.sendError');
+      if (refused) throw refused;
       if (request.to.length + request.cc.length + request.bcc.length === 0) throw 'Add at least one recipient.';
       // Unique across preview pages (a compose popup sends, the main page may undo).
       const id = Date.now() * 10 + (++sendSeq % 10);
@@ -3777,7 +3792,8 @@ export function createMockBackend(): Backend {
       return did;
     },
     async open_draft({ id }) {
-      await sleep(3);
+      // `mock.draftDelay` (ms): a slow answer, as from a busy core.
+      await sleep(Number(localStorage.getItem('mock.draftDelay')) || 3);
       const d = loadMockDrafts()[id];
       if (!d) throw 'That draft no longer exists.';
       return d.draft;

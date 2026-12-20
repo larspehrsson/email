@@ -1,8 +1,8 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Attachment, type FileInfo, type MessageSummary } from '../api';
 import { PICTURE, commonTail, mayBeReaction, newText, reactionEmoji, withoutSignOff, withoutTail } from '../lib/chat';
-import { chatEnter, chatSends, GMAIL_LIMIT, QUOTE_STYLE, reopen, sendingToast, sendReplyNow, undoSeconds } from '../lib/compose';
+import { chatEnter, chatSends, GMAIL_LIMIT, QUOTE_STYLE, reopen, saveChatDraft, sendingToast, sendReplyNow, undoSeconds, type ChatBox, type ComposeState } from '../lib/compose';
 import { MOD } from '../lib/shortcuts';
 import { onFileDropOn, pickFiles } from '../lib/windows';
 import { pastedPictures, scalePicture } from '../lib/pictures';
@@ -29,6 +29,10 @@ type Me = { name: string; email: string } | undefined;
 /** The emoji a reaction offers first (#131); + opens the picker for any other. */
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
+/** Each chat's box kept as a draft (#164), by conversation: its draft's id, and the save under
+ *  way, so a chat opened again while the last one is still being saved waits for it. */
+const keptDrafts = new Map<number, { id: number | null; saving: Promise<void> }>();
+
 export function ChatView(props: {
   threadId: number;
   messages: MessageSummary[];
@@ -39,6 +43,9 @@ export function ChatView(props: {
   actions: (m: MessageSummary) => ActionTarget;
   /** Something was sent: the conversation looks again (the reply's copy in Sent joins it). */
   onSent: () => void;
+  /** The conversation's drafts written here, newest first: the chat's own is put back in the
+   *  box (#164). */
+  draftIds?: number[];
   ref?: (el: HTMLElement) => void;
 }) {
   /** Each message's whole text, once its body is in. */
@@ -566,13 +573,108 @@ export function ChatView(props: {
       );
     }
   };
-  // Held from the first thing written to the box until it's empty again (sent, or cleared).
+  // Held from the first thing written to the box until it's empty again (sent, or cleared); a
+  // draft put back brings back the one it held.
+  const writing = () => !!draft().trim() || files().length > 0 || pics().length > 0;
+  createEffect(on(writing, (w) => setHeld(w ? (untrack(held) ?? untrack(newest)?.id ?? null) : null)));
+
+  // ---- the box kept as a draft (#164): saved a moment after a change and when the chat closes,
+  // in Drafts like any draft (Edit draft opens it in a compose window); put back in the box when
+  // the chat opens again. Emptying the box deletes it, and sending sends it (the core deletes it).
+  const kept = keptDrafts.get(props.threadId) ?? { id: null, saving: Promise.resolve() };
+  keptDrafts.set(props.threadId, kept);
+  // Saving, putting back and sending take turns in `kept.saving`, so each sees the draft as the
+  // one before left it.
+  /** Until the draft, if there is one, is back: nothing is saved over it. */
+  let restoring = true;
+  /** The box changed while it was being put back (written in, sent, a bubble chosen). */
+  let changed = false;
+  let sentMeanwhile = false;
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The chat's draft, in turn: none once a compose window has saved it (Edit draft), without
+   *  its chat part, or it's gone; then it's left to that window, and the chat starts another. */
+  async function ownDraft(): Promise<number | null> {
+    if (kept.id == null) return null;
+    const d = (await api.openDraft(kept.id).catch(() => null)) as ComposeState | null;
+    if (!d?.chat) kept.id = null;
+    return kept.id;
+  }
+  function saveDraft() {
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    const to = untrack(replyTo);
+    const chat: ChatBox = { text: draft(), pics: pics(), answering: untrack(answered), held: held() };
+    const sending = files();
+    const all = untrack(people) > 1;
+    const r = writing() && to ? replyOf(chat.text, chat.pics, to, chat.answering) : null;
+    kept.saving = kept.saving.then(async () => {
+      try {
+        const id = await ownDraft();
+        if (r && to) kept.id = await saveChatDraft(id, to.id, all, r.body, sending, r.quote, chat);
+        else if (id != null) {
+          kept.id = null;
+          await api.deleteDraft(id);
+        }
+      } catch (e) {
+        showToast({ kind: 'error', text: errorMessage(e) });
+      }
+    });
+  }
   createEffect(
     on(
-      () => !!draft().trim() || files().length > 0 || pics().length > 0,
-      (writing) => setHeld(writing ? (untrack(newest)?.id ?? null) : null),
+      () => [draft(), files(), pics(), answering()],
+      () => {
+        if (restoring) {
+          changed = true;
+          return;
+        }
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(saveDraft, 1500);
+      },
+      { defer: true },
     ),
   );
+  onCleanup(() => {
+    // (Changed while being put back: saved once that's done, over the draft it found.)
+    if (saveTimer !== undefined || (restoring && changed)) saveDraft();
+  });
+  onMount(() => {
+    kept.saving = kept.saving.then(async () => {
+      try {
+        // Its own, the newest with a chat part: one saved from a compose window since (Edit
+        // draft) has none, and is left to it.
+        const ids = [...new Set([...(kept.id != null ? [kept.id] : []), ...untrack(() => props.draftIds ?? [])])];
+        let found: { id: number; d: ComposeState; c: ChatBox } | null = null;
+        for (const id of ids) {
+          const d = (await api.openDraft(id).catch(() => null)) as ComposeState | null;
+          if (d?.chat) {
+            found = { id, d, c: d.chat };
+            break;
+          }
+        }
+        kept.id = found?.id ?? null;
+        const touched = changed;
+        // What was written or sent meanwhile wins, and is saved over it below; a bubble chosen
+        // meanwhile stays chosen, with the rest put back.
+        if (found && !closed && !writing() && !sentMeanwhile) {
+          const { d, c } = found;
+          batch(() => {
+            setDraft(c.text);
+            setFiles(d.files ?? []);
+            setPics(c.pics);
+            if (!untrack(answering)) {
+              setAnswering(c.answering);
+              setHeld(c.held);
+            }
+          });
+        }
+        restoring = false;
+        if (touched && !closed) saveDraft();
+      } finally {
+        restoring = false;
+      }
+    });
+  });
   const canSend = () => (!!draft().trim() || files().length > 0 || pics().length > 0) && !tooLarge() && !busy();
   const [dropping, setDropping] = createSignal(false);
   // The emoji picker, over the box: a pick goes in where the cursor was; a click outside or Esc
@@ -712,6 +814,17 @@ export function ChatView(props: {
    *  starts a new line. */
   const sendKeys = () => (chatEnter() === 'send' ? 'Enter' : MOD === '⌘' ? '⌘↵' : 'Ctrl+Enter');
 
+  /** The reply's HTML, and what it quotes under it, for what's in the box. */
+  function replyOf(text: string, pasted: ChatBox['pics'], to: MessageSummary, chosen: ChatBox['answering']) {
+    const pictures = pasted.map((p) => `<p><img src="${p.src}" width="${p.width}" height="${p.height}"></p>`).join('');
+    // A bubble chosen (Reply on it): what of it is answered goes over the answer, as a quote,
+    // and nothing under it; so every mail program, and the chat on both sides, shows what it's
+    // for. Else the bubble answered is quoted under it, as replies are.
+    const body = chosen ? `<blockquote style="${QUOTE_STYLE}">${quoteOf(chosen.text)}</blockquote>${html(text)}${pictures}` : html(text) + pictures;
+    const quote = chosen ? null : quoteOf(ownText(shown().get(to.id)?.text ?? '')) || undefined;
+    return { body, quote };
+  }
+
   async function send() {
     const text = draft();
     const sending = files();
@@ -720,13 +833,21 @@ export function ChatView(props: {
     const chosen = answered();
     if (!canSend() || !to) return;
     setBusy(true);
-    const pictures = pasted.map((p) => `<p><img src="${p.src}" width="${p.width}" height="${p.height}"></p>`).join('');
-    // A bubble chosen (Reply on it): what of it is answered goes over the answer, as a quote,
-    // and nothing under it; so every mail program, and the chat on both sides, shows what it's
-    // for. Else the bubble answered is quoted under it, as replies are.
-    const body = chosen ? `<blockquote style="${QUOTE_STYLE}">${quoteOf(chosen.text)}</blockquote>${html(text)}${pictures}` : html(text) + pictures;
-    const quote = chosen ? null : quoteOf(ownText(shown().get(to.id)?.text ?? '')) || undefined;
+    const { body, quote } = replyOf(text, pasted, to, chosen);
     const stand = addPending(to, body, sending);
+    // Its draft is sent with it (a save still to come isn't made).
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    if (restoring) sentMeanwhile = true;
+    const sentDraft = kept.saving.then(async () => {
+      const id = await ownDraft();
+      kept.id = null;
+      return id;
+    });
+    kept.saving = sentDraft.then(
+      () => {},
+      () => {},
+    );
     // The box is empty at once, as in any chat (queuing the reply can wait for the core a moment);
     // what was in it comes back should it not go, or with Undo (unless something else is in it now).
     setDraft('');
@@ -751,8 +872,11 @@ export function ChatView(props: {
     };
     // Undo at once, with the bubble (its stand-in's id as its key until it's queued).
     offerUndo({ key: stand, qid: null, sendAt: Date.now() + undoSeconds() * 1000, on: stand, real: null, react: false, undone: takeBack, away: reopen });
+    let draftId: number | null = null;
     try {
-      const q = await sendReplyNow(to.id, people() > 1, body, sending, quote);
+      draftId = await sentDraft;
+      const q = await sendReplyNow(to.id, people() > 1, body, sending, quote, undefined, draftId);
+      draftId = null;
       // Taken back while it was being queued: canceled now, so it never goes.
       if (early.has(stand)) {
         void api.cancelSend(q.id).then(() => props.onSent(), (e) => showToast({ kind: 'error', text: errorMessage(e) }));
@@ -777,6 +901,14 @@ export function ChatView(props: {
       queued(stand, q.id, q.sendAt);
     } catch (e) {
       forget(stand);
+      // Not sent: its draft is still there, and what's put back is saved to it again; unless
+      // something else was written and saved since, then it's that one's.
+      const unsent = draftId;
+      if (unsent != null)
+        kept.saving = kept.saving.then(async () => {
+          if (kept.id == null) kept.id = unsent;
+          else if (kept.id !== unsent) await api.deleteDraft(unsent).catch(() => {});
+        });
       if (early.has(stand)) return;
       putBack();
       showToast({ kind: 'error', text: errorMessage(e) });
