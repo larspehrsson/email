@@ -860,6 +860,10 @@ pub struct LocalChange {
     /// (folder, message) entries to drop / add.
     pub remove: Vec<(i64, i64)>,
     pub add: Vec<(i64, i64)>,
+    /// (folder, message, id) of an added entry whose address is known already: a Microsoft
+    /// Graph id, which a message keeps when it moves, so a command for the new copy needn't
+    /// look it up (and can go with others in a batch).
+    pub add_known: Vec<(i64, i64, String)>,
     /// (message, flag bits to set, flag bits to clear).
     pub flags: Vec<(i64, i64, i64)>,
     /// (message, keyword, add?)
@@ -4598,6 +4602,13 @@ impl Store {
             )?;
             for (f, m) in &change.add {
                 add.execute(params![f, m])?;
+            }
+            let mut known = tx.prepare_cached(
+                "UPDATE entries SET remote_id=?3 WHERE folder_id=?1 AND message_id=?2 AND uid IS NULL AND remote_id IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM entries WHERE folder_id=?1 AND remote_id=?3)",
+            )?;
+            for (f, m, id) in &change.add_known {
+                known.execute(params![f, m, id])?;
             }
             let mut set = tx.prepare_cached("UPDATE messages SET flags=(flags | ?2) & ~?3 WHERE id=?1")?;
             for (m, on, off) in &change.flags {

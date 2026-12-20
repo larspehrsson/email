@@ -91,6 +91,7 @@ fn merge(parts: Vec<Planned>, delay_ms: i64) -> Planned {
         out.change.message_ids.extend(p.change.message_ids);
         out.change.remove.extend(p.change.remove);
         out.change.add.extend(p.change.add);
+        out.change.add_known.extend(p.change.add_known);
         out.change.flags.extend(p.change.flags);
         out.change.tags.extend(p.change.tags);
         out.ops.extend(p.ops);
@@ -724,6 +725,10 @@ fn plan_basic(
             }
             let (source, folder, at) =
                 primary.clone().ok_or_else(|| anyhow!("This message isn't on the server yet; try again after it syncs."))?;
+            // Graph's id goes with the message (an IMAP UID doesn't).
+            if let Remote::Id(kept) = &at {
+                change.add_known.push((target.id, id, kept.clone()));
+            }
             ops.push(wrap(ServerOp::Move { folder, at, target: target.raw_name.clone() }));
             if gmail {
                 // In Gmail a message lives in one of Inbox/labels/All Mail, Trash or Spam.
@@ -833,6 +838,9 @@ fn plan_basic(
                 // Revealed messages that aren't in Spam are left alone.
                 if let Some((folder, at)) = copy_in(context) {
                     spam_signals(store, account_id, gmail, id, false, Some((folder.clone(), at.clone())), &mut change, &mut ops, &wrap)?;
+                    if let Remote::Id(kept) = &at {
+                        change.add_known.push((inbox.id, id, kept.clone()));
+                    }
                     ops.push(wrap(ServerOp::Move { folder, at, target: inbox.raw_name.clone() }));
                     change.remove.push((context, id));
                     change.add.push((inbox.id, id));
@@ -1472,6 +1480,31 @@ mod tests {
                 on: true
             }]
         );
+    }
+
+    #[test]
+    fn mail_moved_through_graph_keeps_its_id_so_moving_it_back_needs_no_lookup() {
+        let env = Env::new(
+            "kept",
+            Provider::Outlook,
+            &[lf("AAMk-inbox", Some(FolderRole::Inbox)), lf("AAMk-archive", Some(FolderRole::Archive)), lf("AAMk-trash", Some(FolderRole::Trash))],
+        );
+        let none = HashMap::new();
+        let by_id = |rid: &str, mid: &str| HeaderRecord { uid: 0, remote_id: Some(rid.into()), ..rec(1, None, None, mid, 0) };
+        env.store.upsert_headers(env.acct, env.id("AAMk-archive"), &[by_id("AAMk-1", "a@x"), by_id("AAMk-2", "b@x")], &none).unwrap();
+        let ids = env.store.message_ids_for_remote_ids(env.id("AAMk-archive"), &["AAMk-1", "AAMk-2"]).unwrap();
+        let both = vec![Remote::Id("AAMk-1".into()), Remote::Id("AAMk-2".into())];
+
+        let p = plan(&env.store, env.acct, false, Action::Trash, &ids, env.id("AAMk-archive")).unwrap();
+        assert_eq!(p.ops, vec![ServerOp::MoveMany { folder: "AAMk-archive".into(), at: both.clone(), target: "AAMk-trash".into() }]);
+        env.store.apply_local(&p.change).unwrap();
+        // Back out of Trash before Trash has synced: by the same ids, together, not each looked up.
+        let p = plan(&env.store, env.acct, false, Action::Move { target_folder_id: env.id("AAMk-archive") }, &ids, env.id("AAMk-trash")).unwrap();
+        assert_eq!(p.ops, vec![ServerOp::MoveMany { folder: "AAMk-trash".into(), at: both, target: "AAMk-archive".into() }]);
+        // When Trash syncs, its copies are the ones already there, not new ones.
+        env.store.upsert_headers(env.acct, env.id("AAMk-trash"), &[by_id("AAMk-1", "a@x"), by_id("AAMk-2", "b@x")], &none).unwrap();
+        assert_eq!(env.store.message_ids_for_remote_ids(env.id("AAMk-trash"), &["AAMk-1", "AAMk-2"]).unwrap(), ids);
+        assert_eq!(env.folder_names(ids[0]), ["AAMk-trash"]);
     }
 
     #[test]
