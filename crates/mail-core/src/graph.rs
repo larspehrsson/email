@@ -399,6 +399,10 @@ impl Graph {
     /// none through, `BUSY_TRIES` times, it gives up (`GraphBusy`), and the caller tries again
     /// later.
     pub(crate) async fn batch(&self, requests: &[(&'static str, String, Option<Value>)], activity: &Activity) -> Result<Vec<Result<Value>>> {
+        // Nothing to ask (a delta with no messages in it): no call, and no line in the log.
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
         let started = std::time::Instant::now();
         let (mut calls, mut turned_away) = (0usize, 0usize);
         let mut out: Vec<Option<Result<Value>>> = (0..requests.len()).map(|_| None).collect();
