@@ -246,6 +246,18 @@ impl GraphSession {
         Ok(known)
     }
 
+    /// The same change to many messages, through `$batch` (`Graph::batch`): a refusal is kept
+    /// to report after the rest (`gone_ok`: a message no longer there counts as done), anything
+    /// else (the connection, Graph too busy) ends it, to be tried again.
+    async fn many(&self, requests: &[(&'static str, String, Option<Value>)], gone_ok: bool) -> Result<()> {
+        let mut failed = Vec::new();
+        for r in self.graph.batch(requests, &self.activity).await? {
+            let r = r.map(|_| ());
+            each(if gone_ok { gone_is_done(r) } else { r }, &mut failed)?;
+        }
+        refused(failed, requests.len())
+    }
+
     /// The message's whole MIME.
     async fn raw(&self, id: &str) -> Result<Vec<u8>> {
         self.graph.request("GET", &format!("/v1.0/me/messages/{}/$value", enc(id)), None, &self.activity).await
@@ -269,35 +281,24 @@ impl GraphSession {
             }
             ServerOp::FlagsMany { at, flag, on, .. } => {
                 if let Some(body) = flag_patch(flag, *on) {
-                    let mut failed = Vec::new();
-                    for at in at {
-                        let r = self.call("PATCH", &format!("/v1.0/me/messages/{}", enc(&id(at)?)), Some(&body)).await;
-                        each(gone_is_done(r), &mut failed)?;
-                    }
-                    refused(failed, at.len())?;
+                    let requests = at.iter().map(|at| Ok(("PATCH", format!("/v1.0/me/messages/{}", enc(&id(at)?)), Some(body.clone())))).collect::<Result<Vec<_>>>()?;
+                    self.many(&requests, true).await?;
                 }
             }
             ServerOp::Move { at, target, .. } => {
                 self.call("POST", &format!("/v1.0/me/messages/{}/move", enc(&id(at)?)), Some(&json!({ "destinationId": target }))).await?;
             }
             ServerOp::MoveMany { at, target, .. } => {
-                let mut failed = Vec::new();
-                for at in at {
-                    let r = self.call("POST", &format!("/v1.0/me/messages/{}/move", enc(&id(at)?)), Some(&json!({ "destinationId": target }))).await;
-                    each(r.map(|_| ()), &mut failed)?;
-                }
-                refused(failed, at.len())?;
+                let body = json!({ "destinationId": target });
+                let requests = at.iter().map(|at| Ok(("POST", format!("/v1.0/me/messages/{}/move", enc(&id(at)?)), Some(body.clone())))).collect::<Result<Vec<_>>>()?;
+                self.many(&requests, false).await?;
             }
             ServerOp::Expunge { at, .. } => {
                 gone_is_done(self.call("POST", &format!("/v1.0/me/messages/{}/permanentDelete", enc(&id(at)?)), None).await)?;
             }
             ServerOp::ExpungeMany { at, .. } => {
-                let mut failed = Vec::new();
-                for at in at {
-                    let r = self.call("POST", &format!("/v1.0/me/messages/{}/permanentDelete", enc(&id(at)?)), None).await;
-                    each(gone_is_done(r), &mut failed)?;
-                }
-                refused(failed, at.len())?;
+                let requests = at.iter().map(|at| Ok(("POST", format!("/v1.0/me/messages/{}/permanentDelete", enc(&id(at)?)), None))).collect::<Result<Vec<_>>>()?;
+                self.many(&requests, true).await?;
             }
             ServerOp::FindByMessageId { message_id, then } => {
                 let folder = match then.as_ref() {

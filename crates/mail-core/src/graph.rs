@@ -82,6 +82,70 @@ const BUSY_WAIT: u64 = 20;
 /// How many times it waits.
 const BUSY_TRIES: u64 = 2;
 
+/// The most requests one `$batch` call takes (Graph's limit).
+pub const BATCH: usize = 20;
+
+/// A `$batch` call's body for requests `ids` (indexes, which are also their ids in it), each
+/// `(method, path, body)` from `request`; paths lose their `/v1.0`.
+fn batch_body(ids: &[usize], request: impl Fn(usize) -> (&'static str, String, Option<Value>)) -> Value {
+    let requests: Vec<Value> = ids
+        .iter()
+        .map(|&i| {
+            let (method, path, body) = request(i);
+            let url = path.strip_prefix("/v1.0").unwrap_or(&path).replace(' ', "%20");
+            let mut r = serde_json::json!({ "id": i.to_string(), "method": method, "url": url, "headers": { "Prefer": "IdType=\"ImmutableId\"" } });
+            if let Some(body) = body {
+                r["body"] = body;
+                r["headers"]["Content-Type"] = "application/json".into();
+            }
+            r
+        })
+        .collect();
+    serde_json::json!({ "requests": requests })
+}
+
+/// One request's answer in a batch.
+enum Answer {
+    Done(Result<Value>),
+    /// Turned away for now: wait this many seconds and send it again.
+    Busy(u64),
+}
+
+/// The answers of a `$batch` call (`v`) to requests `ids`, by index. One it doesn't answer is
+/// sent again, as a turned-away one.
+fn batch_answers(v: &Value, ids: &[usize]) -> Vec<(usize, Answer)> {
+    let responses = v["responses"].as_array().cloned().unwrap_or_default();
+    ids.iter()
+        .map(|&i| {
+            let Some(r) = responses.iter().find(|r| r["id"].as_str() == Some(i.to_string().as_str())) else {
+                return (i, Answer::Busy(1));
+            };
+            let status = r["status"].as_u64().unwrap_or(0);
+            let body = r["body"].clone();
+            let why = || body["error"]["message"].as_str().unwrap_or("").chars().take(300).collect::<String>();
+            let answer = match status {
+                200..=299 => Answer::Done(Ok(body.clone())),
+                429 | 503 | 504 => {
+                    let wait = r["headers"]
+                        .as_object()
+                        .and_then(|h| h.iter().find(|(k, _)| k.eq_ignore_ascii_case("retry-after")))
+                        .and_then(|(_, v)| v.as_str().and_then(|s| s.trim().parse().ok()).or(v.as_u64()));
+                    Answer::Busy(wait.unwrap_or(2))
+                }
+                404 => Answer::Done(Err(anyhow::Error::new(GraphRejected(format!("Microsoft Graph refused ({status}): {}", why()))).context(GraphGone))),
+                400 | 403 => Answer::Done(Err(GraphRejected(format!("Microsoft Graph refused ({status}): {}", why())).into())),
+                401 => Answer::Done(Err(crate::oauth::SignInNeeded(format!(
+                    "Microsoft Graph turned down the sign-in ({}). Sign in again, and allow Email to read the mailbox",
+                    why()
+                ))
+                .into())),
+                _ => Answer::Done(Err(anyhow!("Microsoft Graph: HTTP {status}: {}", why()))),
+            };
+            (i, answer)
+        })
+        .collect()
+}
+
 /// Seconds from a response head's `Retry-After` (Graph sends seconds, not a date).
 fn retry_after(head: &str) -> Option<u64> {
     head.lines().find_map(|l| {
@@ -328,6 +392,52 @@ impl Graph {
         }
     }
 
+    /// Many requests (method, `/v1.0/me/…` path, JSON body) through Graph's `$batch`, [`BATCH`] a
+    /// call: each one's answer, in order, a refusal as [`Graph::request`] says it
+    /// (`GraphRejected`, `GraphGone`). Graph throttles a batch's requests one by one: those it
+    /// turns away (429, 503, 504) are sent again once it's waited as asked; when a round gets
+    /// none through, `BUSY_TRIES` times, it gives up (`GraphBusy`), and the caller tries again
+    /// later.
+    pub(crate) async fn batch(&self, requests: &[(&'static str, String, Option<Value>)], activity: &Activity) -> Result<Vec<Result<Value>>> {
+        let mut out: Vec<Option<Result<Value>>> = (0..requests.len()).map(|_| None).collect();
+        for start in (0..requests.len()).step_by(BATCH) {
+            let mut left: Vec<usize> = (start..(start + BATCH).min(requests.len())).collect();
+            let mut busy = 0;
+            while !left.is_empty() {
+                let body = batch_body(&left, |i| {
+                    let (method, path, body) = &requests[i];
+                    (*method, self.in_mailbox(path), body.clone())
+                });
+                let v = self.call_tracked("POST", "/v1.0/$batch", Some(&body), activity).await?;
+                let answers = batch_answers(&v, &left);
+                let before = left.len();
+                let mut wait = 0;
+                left.clear();
+                for (i, answer) in answers {
+                    match answer {
+                        Answer::Done(r) => out[i] = Some(r),
+                        Answer::Busy(w) => {
+                            wait = wait.max(w);
+                            left.push(i);
+                        }
+                    }
+                }
+                if left.is_empty() {
+                    break;
+                }
+                busy = if left.len() == before { busy + 1 } else { 0 };
+                if busy > BUSY_TRIES || wait > BUSY_WAIT {
+                    return Err(GraphBusy(format!("Microsoft Graph is busy: {} of a batch's requests were turned away, asked to wait {wait} s", left.len())).into());
+                }
+                tracing::info!(turned_away = left.len(), wait, "Microsoft Graph is busy with a batch; waiting");
+                activity.touch();
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                activity.touch();
+            }
+        }
+        Ok(out.into_iter().map(|r| r.unwrap_or_else(|| Err(anyhow!("Microsoft Graph's batch left a request unanswered")))).collect())
+    }
+
     /// GET a list, following its pages.
     pub(crate) async fn list(&self, first: &str) -> Result<Vec<Value>> {
         let mut out = Vec::new();
@@ -549,6 +659,42 @@ pub fn keywords_from(snap: &Snapshot, message_id: &str, tag_for: &HashMap<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_batch_asks_for_each_request_and_reads_each_answer() {
+        let reqs = [
+            ("POST", "/v1.0/users/sales%40example.com/messages/a/move".to_string(), Some(json!({ "destinationId": "arch" }))),
+            ("POST", "/v1.0/me/messages/b/permanentDelete".to_string(), None),
+        ];
+        let body = batch_body(&[3, 4], |i| reqs[i - 3].clone());
+        let r = &body["requests"];
+        assert_eq!(r[0]["id"], "3");
+        assert_eq!(r[0]["url"], "/users/sales%40example.com/messages/a/move");
+        assert_eq!(r[0]["body"]["destinationId"], "arch");
+        assert_eq!(r[0]["headers"]["Content-Type"], "application/json");
+        assert_eq!(r[0]["headers"]["Prefer"], "IdType=\"ImmutableId\"");
+        assert_eq!((r[1]["url"].as_str(), r[1].get("body")), (Some("/me/messages/b/permanentDelete"), None));
+
+        // In any order; one turned away says how long to wait; one not answered is sent again.
+        let v = json!({ "responses": [
+            { "id": "2", "status": 404, "body": { "error": { "message": "gone" } } },
+            { "id": "0", "status": 201, "body": { "id": "new" } },
+            { "id": "1", "status": 429, "headers": { "Retry-After": "7" }, "body": {} },
+            { "id": "3", "status": 403, "body": { "error": { "message": "Access is denied." } } },
+        ]});
+        let answers = batch_answers(&v, &[0, 1, 2, 3, 4]);
+        let kinds: Vec<String> = answers
+            .iter()
+            .map(|(i, a)| match a {
+                Answer::Done(Ok(v)) => format!("{i} ok {}", v["id"]),
+                Answer::Done(Err(e)) if e.is::<GraphGone>() => format!("{i} gone"),
+                Answer::Done(Err(e)) if e.is::<GraphRejected>() => format!("{i} refused: {e}"),
+                Answer::Done(Err(e)) => format!("{i} error: {e}"),
+                Answer::Busy(w) => format!("{i} busy {w}"),
+            })
+            .collect();
+        assert_eq!(kinds, ["0 ok \"new\"", "1 busy 7", "2 gone", "3 refused: Microsoft Graph refused (403): Access is denied.", "4 busy 1"]);
+    }
 
     #[test]
     fn a_shared_mailboxs_paths_are_its_own() {
