@@ -2075,6 +2075,17 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Whether the message stored as `remote_id` in `folder_id` is marked replied and forwarded
+    /// (false, false when it isn't there).
+    pub fn stored_marks(&self, folder_id: i64, remote_id: &str) -> Result<(bool, bool)> {
+        let db = self.rdb();
+        let row: Option<(i64, String)> = db
+            .prepare_cached("SELECT m.flags, m.keywords FROM entries e JOIN messages m ON m.id=e.message_id WHERE e.folder_id=?1 AND e.remote_id=?2")?
+            .query_row(params![folder_id, remote_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        Ok(row.map_or((false, false), |(f, k)| (f & crate::model::flags::ANSWERED != 0, crate::tags::parse(&k).iter().any(|x| x == "$forwarded"))))
+    }
+
     // ---- messages -------------------------------------------------------------------------
 
     /// Store a batch of headers fetched from `folder_id`. With Gmail labels, also records

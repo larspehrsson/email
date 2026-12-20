@@ -245,6 +245,17 @@ the same sync tasks as IMAP (see How sync works).
   stored without them lacks (`upsert_headers`: threading, size); an account listed before this
   was asked for is listed again once (`GraphService::relist_once`, `graph.fields.<id>` in
   `settings`), its messages kept.
+- **Replied and forwarded** marks have no Graph field either: they're Exchange's "last verb
+  executed" (`Integer 0x1081`: 102 reply, 103 reply all, 104 forward; `graph_mail::marks_of`),
+  asked for with the conversation headers, and shown as `\Answered` and `$forwarded`. Exchange
+  keeps only the last, so a message replied to and then forwarded shows as forwarded, as in
+  Outlook. The delta brings changed messages without it, so each page's messages are asked for
+  their properties in `$batch` calls (`Pages::get_many`); one whose properties don't come keeps
+  the marks it had (`Store::stored_marks`). Replying or forwarding here sets them as Outlook does
+  (`flag_patch`: the verb, its time `SystemTime 0x1082`, and the icon `Integer 0x1080`, 261 or
+  262), so Outlook shows "You replied on…" too. Nothing takes one off: Exchange has no
+  "not replied". An account listed before the marks were asked for is listed again once
+  (`relist_once`, `graph.marks.<id>`), its messages kept.
 - **A folder's sync** is Graph's delta query, its link kept in `folders.delta_link` (cleared by
   `reset_folder`). The first listing goes through every page on one session, the newest 100
   first, 10 pages a step; at its end the messages it didn't bring are removed, the link is kept

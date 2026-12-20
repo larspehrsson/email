@@ -9,11 +9,12 @@
 //!   The listing is complete (`MailService::lists_every_folder`).
 //! - **Messages** are addressed by their immutable Graph id (`entries.remote_id`), which a
 //!   message keeps when it moves.
-//!   Their In-Reply-To and References, which put them in their conversations, and their size
-//!   come as Exchange's own properties (`fields`), which the delta won't bring: a first listing
-//!   reads them from the folder's list before the delta's pages, and new mail asks for them
-//!   message by message. A listing brings the messages it already has too, so one stored
-//!   without them gets them (`GraphService::relist_once`).
+//!   Their In-Reply-To and References, which put them in their conversations, their size, and
+//!   their replied and forwarded marks (`LAST_VERB`) come as Exchange's own properties
+//!   (`fields`), which the delta won't bring: a first listing reads them from the folder's list
+//!   before the delta's pages, and the delta's new and changed messages ask for them in
+//!   batches. A listing brings the messages it already has too, so one stored without them
+//!   gets them (`GraphService::relist_once`).
 //! - **A folder's sync** is Graph's delta query. The first listing (or one after the delta link
 //!   expired) goes through every page on one session, newest 100 first; at its end the
 //!   messages it didn't bring are removed and the delta link is kept (`folders.delta_link`),
@@ -56,8 +57,19 @@ const SELECT: &str = "id,subject,from,toRecipients,ccRecipients,receivedDateTime
 const IN_REPLY_TO: &str = "String 0x1042";
 const REFERENCES: &str = "String 0x1039";
 const SIZE: &str = "Integer 0x0E08";
+/// Exchange's "last verb executed" (`PidTagLastVerbExecuted`): what was last done with a
+/// message, [`VERB_REPLY`], [`VERB_REPLY_ALL`] or [`VERB_FORWARD`]; Outlook's replied and
+/// forwarded marks, which Graph has no field for.
+const LAST_VERB: &str = "Integer 0x1081";
+/// When (`PidTagLastVerbExecutionTime`), and the icon Outlook shows for it (`PidTagIconIndex`).
+const LAST_VERB_TIME: &str = "SystemTime 0x1082";
+const ICON: &str = "Integer 0x1080";
+const VERB_REPLY: i64 = 102;
+const VERB_REPLY_ALL: i64 = 103;
+const VERB_FORWARD: i64 = 104;
 fn expand() -> String {
-    let expand = format!("singleValueExtendedProperties($filter=id eq '{IN_REPLY_TO}' or id eq '{REFERENCES}' or id eq '{SIZE}')");
+    let expand =
+        format!("singleValueExtendedProperties($filter=id eq '{IN_REPLY_TO}' or id eq '{REFERENCES}' or id eq '{SIZE}' or id eq '{LAST_VERB}')");
     format!("$expand={}", urlencode(&expand))
 }
 /// [`SELECT`] and those properties, for a list's query (not the delta's: see [`delta_fields`]).
@@ -141,13 +153,23 @@ struct Known {
 }
 
 impl GraphService {
-    /// Listings before this build didn't ask for what puts a message in its conversation
-    /// (`fields`): an account's folders are listed again once, to fill it in.
+    /// Listings before this build didn't ask for all a message's properties (`fields`): what
+    /// puts it in its conversation (`graph.fields`), then its replied and forwarded marks
+    /// (`graph.marks`, `LAST_VERB`). An account's folders are listed again once for those it
+    /// was listed without (once for both), its messages kept, to fill them in.
     pub fn relist_once(store: &crate::store::Store, account_id: i64) -> Result<()> {
-        let key = format!("graph.fields.{account_id}");
-        if !store.choice(&key, false)? {
+        let keys = ["graph.fields", "graph.marks"].map(|k| format!("{k}.{account_id}"));
+        let mut missing = Vec::new();
+        for key in &keys {
+            if !store.choice(key, false)? {
+                missing.push(key);
+            }
+        }
+        if !missing.is_empty() {
             store.relist_folders(account_id)?;
-            store.set_choice(&key, true)?;
+            for key in missing {
+                store.set_choice(key, true)?;
+            }
         }
         Ok(())
     }
@@ -339,11 +361,34 @@ impl GraphSession {
 /// The answer of a GET, for one folder's sync: a session's, or a test's.
 trait Pages: Send {
     fn get<'a>(&'a mut self, path: &'a str) -> BoxFuture<'a, Result<Value>>;
+
+    /// Many GETs at once: each one's answer, in order (a refusal is that one's; the connection
+    /// failing is all of them).
+    fn get_many<'a>(&'a mut self, paths: &'a [String]) -> BoxFuture<'a, Result<Vec<Result<Value>>>> {
+        Box::pin(async move {
+            let mut out = Vec::new();
+            for p in paths {
+                match self.get(p).await {
+                    Err(e) if !e.is::<GraphRejected>() => return Err(e),
+                    r => out.push(r),
+                }
+            }
+            Ok(out)
+        })
+    }
 }
 
 impl Pages for GraphSession {
     fn get<'a>(&'a mut self, path: &'a str) -> BoxFuture<'a, Result<Value>> {
         Box::pin(self.call("GET", path, None))
+    }
+
+    /// In `$batch` calls (`Graph::batch`).
+    fn get_many<'a>(&'a mut self, paths: &'a [String]) -> BoxFuture<'a, Result<Vec<Result<Value>>>> {
+        Box::pin(async move {
+            let requests: Vec<(&'static str, String, Option<Value>)> = paths.iter().map(|p| ("GET", p.clone(), None)).collect();
+            self.graph.batch(&requests, &self.activity).await
+        })
     }
 }
 
@@ -596,22 +641,21 @@ async fn changes(pages: &mut dyn Pages, ctx: &FolderCtx<'_>, link: String) -> Re
             }
             Err(e) => return Err(e),
         };
-        // New messages' properties, one by one (the delta doesn't bring them; few at a time).
+        // The properties of the messages it brings (the delta doesn't: see `delta_fields`), new
+        // ones for their conversation headers, changed ones for a replied or forwarded mark
+        // set elsewhere: in batches.
+        let ids: Vec<&str> = page_of(&v).iter().filter(|m| m.get("@removed").is_none()).filter_map(|m| m["id"].as_str()).collect();
+        let paths: Vec<String> = ids.iter().map(|mid| format!("/v1.0/me/messages/{}?{}", enc(mid), props_fields())).collect();
         let mut props = HashMap::new();
-        for m in page_of(&v) {
-            let Some(mid) = m["id"].as_str() else { continue };
-            if m.get("@removed").is_some() || known.contains(mid) {
-                continue;
-            }
-            match pages.get(&format!("/v1.0/me/messages/{}?{}", enc(mid), props_fields())).await {
+        for (mid, r) in ids.iter().zip(pages.get_many(&paths).await?) {
+            match r {
+                // None asked for: an empty list, so a mark taken off elsewhere goes here too.
                 Ok(p) => {
-                    if let Some(p) = p.get("singleValueExtendedProperties") {
-                        props.insert(mid.to_string(), p.clone());
-                    }
+                    props.insert(mid.to_string(), p.get("singleValueExtendedProperties").cloned().unwrap_or_else(|| json!([])));
                 }
-                // Gone meanwhile (the next changes say so), or refused: it comes without them.
-                Err(e) if e.is::<GraphRejected>() => tracing::debug!("no conversation headers for a new message: {e:#}"),
-                Err(e) => return Err(e),
+                // Gone meanwhile (the next changes say so), or refused: it comes without them,
+                // and a known one keeps its marks (`apply`).
+                Err(e) => tracing::debug!("no properties for a message from the delta: {e:#}"),
             }
         }
         apply(ctx, &with_props(page_of(&v), &props), &mut known, true, None)?;
@@ -759,7 +803,15 @@ fn apply(
             seen.insert(id.to_string());
         }
         if known.contains(id) && incremental {
-            changes.push(FlagChange { uid: 0, remote_id: Some(id.to_string()), flags: flags_of(m), keywords: Vec::new(), labels: None });
+            let (flags, keywords) = match marks_of(m) {
+                Some((marks, keywords)) => (flags_of(m) | marks, keywords),
+                // Its properties didn't come: the marks it had stay.
+                None => {
+                    let (answered, forwarded) = store.stored_marks(folder_id, id)?;
+                    (flags_of(m) | if answered { flags::ANSWERED } else { 0 }, forwarded.then(|| FORWARDED.to_string()).into_iter().collect())
+                }
+            };
+            changes.push(FlagChange { uid: 0, remote_id: Some(id.to_string()), flags, keywords, labels: None });
         } else if fresh.iter().all(|r| r.remote_id.as_deref() != Some(id)) {
             fresh.push(record(m));
         }
@@ -846,11 +898,38 @@ fn flags_of(m: &Value) -> i64 {
     f
 }
 
-/// The PATCH that sets an IMAP flag; None for one Graph doesn't keep.
+/// Thunderbird's keyword for a forwarded message, as the store keeps it.
+const FORWARDED: &str = "$forwarded";
+
+/// A message's replied and forwarded marks from Exchange's last verb ([`LAST_VERB`]): its flag
+/// bits and keywords. None when its properties didn't come.
+fn marks_of(m: &Value) -> Option<(i64, Vec<String>)> {
+    m.get("singleValueExtendedProperties")?;
+    Some(match property(m, LAST_VERB).and_then(|v| v.parse::<i64>().ok()) {
+        Some(VERB_REPLY | VERB_REPLY_ALL) => (flags::ANSWERED, Vec::new()),
+        Some(VERB_FORWARD) => (0, vec![FORWARDED.to_string()]),
+        _ => (0, Vec::new()),
+    })
+}
+
+/// The PATCH that sets an IMAP flag; None for one Graph doesn't keep. Replied and forwarded
+/// are set as Outlook sets them (the last verb, its time and the icon), not taken off: Exchange
+/// has no "not replied".
 fn flag_patch(flag: &str, on: bool) -> Option<Value> {
+    let verb = |verb: i64, icon: i64| {
+        let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        json!({ "singleValueExtendedProperties": [
+            { "id": LAST_VERB, "value": verb.to_string() },
+            { "id": LAST_VERB_TIME, "value": now },
+            { "id": ICON, "value": icon.to_string() },
+        ] })
+    };
     match flag {
         "\\Seen" => Some(json!({ "isRead": on })),
         "\\Flagged" => Some(json!({ "flag": { "flagStatus": if on { "flagged" } else { "notFlagged" } } })),
+        // Outlook's icons: 261 replied, 262 forwarded.
+        "\\Answered" if on => Some(verb(VERB_REPLY, 261)),
+        f if on && f.eq_ignore_ascii_case(FORWARDED) => Some(verb(VERB_FORWARD, 262)),
         _ => None,
     }
 }
@@ -905,6 +984,7 @@ fn property<'a>(m: &'a Value, id: &str) -> Option<&'a str> {
 }
 
 fn record(m: &Value) -> HeaderRecord {
+    let (marks, marked) = marks_of(m).unwrap_or_default();
     let (from_name, from_addr) = addr(&m["from"]);
     let to_addrs = ["toRecipients", "ccRecipients"]
         .iter()
@@ -930,7 +1010,7 @@ fn record(m: &Value) -> HeaderRecord {
         gm_msgid: None,
         email_id: None,
         gm_labels: None,
-        keywords: Vec::new(),
+        keywords: marked,
         message_id: m["internetMessageId"].as_str().map(|s| s.trim().trim_start_matches('<').trim_end_matches('>').to_string()),
         original_message_id: None,
         in_reply_to: ids(IN_REPLY_TO),
@@ -941,7 +1021,7 @@ fn record(m: &Value) -> HeaderRecord {
         to_addrs,
         date,
         size: property(m, SIZE).and_then(|v| v.parse().ok()).unwrap_or(0),
-        flags: flags_of(m),
+        flags: flags_of(m) | marks,
         has_attachments: m["hasAttachments"].as_bool().unwrap_or(false),
     }
 }
@@ -1368,7 +1448,15 @@ mod tests {
         assert!(r.has_attachments);
         assert_eq!(flags_of(&json!({ "isRead": true, "isDraft": true })), flags::SEEN | flags::DRAFT);
         assert_eq!(flag_patch("\\Seen", false), Some(json!({ "isRead": false })));
-        assert_eq!(flag_patch("\\Answered", true), None);
+        // Replied and forwarded go as Outlook sets them; Exchange has no taking them off.
+        let replied = flag_patch("\\Answered", true).unwrap();
+        let props = replied["singleValueExtendedProperties"].as_array().unwrap();
+        assert_eq!((props[0]["id"].as_str(), props[0]["value"].as_str()), (Some("Integer 0x1081"), Some("102")));
+        assert_eq!(props[1]["id"], "SystemTime 0x1082");
+        assert!(props[1]["value"].as_str().unwrap().ends_with('Z'));
+        assert_eq!((props[2]["id"].as_str(), props[2]["value"].as_str()), (Some("Integer 0x1080"), Some("261")));
+        assert_eq!(flag_patch("$forwarded", true).unwrap()["singleValueExtendedProperties"][0]["value"], "104");
+        assert_eq!(flag_patch("\\Answered", false), None);
     }
 
     #[test]
@@ -1429,6 +1517,21 @@ mod tests {
     }
 
     #[test]
+    fn an_account_listed_for_its_conversation_headers_is_listed_once_more_for_its_marks() {
+        let s = Setup::new("relist-marks");
+        let inbox = s.folder("AAMk-inbox");
+        listed(&s, &inbox);
+        // Listed again for the conversation headers by an earlier build.
+        s.store.set_choice(&format!("graph.fields.{}", s.account.id), true).unwrap();
+        assert!(s.store.delta_link(inbox.id).unwrap().is_some());
+        GraphService::relist_once(&s.store, s.account.id).unwrap();
+        assert_eq!(s.store.delta_link(inbox.id).unwrap(), None, "listed again, for the marks");
+        s.store.set_delta_link(inbox.id, Some("/delta-9")).unwrap();
+        GraphService::relist_once(&s.store, s.account.id).unwrap();
+        assert_eq!(s.store.delta_link(inbox.id).unwrap().as_deref(), Some("/delta-9"), "once");
+    }
+
+    #[test]
     fn a_listing_goes_on_without_the_conversation_headers_if_graph_refuses_them() {
         let s = Setup::new("props-refused");
         let inbox = s.folder("AAMk-inbox");
@@ -1443,6 +1546,43 @@ mod tests {
     }
 
     #[test]
+    fn replied_and_forwarded_marks_come_from_exchanges_last_verb_and_stay_when_it_doesnt_come() {
+        let s = Setup::new("marks");
+        let inbox = s.folder("AAMk-inbox");
+        let verb = |id: &str, v: &str| Ok(json!({ "id": id, "singleValueExtendedProperties": [{ "id": "Integer 0x1081", "value": v }] }));
+        let marks = |remote: &str| {
+            let id = s.store.message_ids_for_remote_ids(inbox.id, &[remote]).unwrap()[0];
+            (s.store.message_flags(id).unwrap() & flags::ANSWERED != 0, s.store.stored_marks(inbox.id, remote).unwrap().1)
+        };
+        // A first listing: from the folder's list of properties.
+        let mut pages = Fake::new(vec![
+            page(vec![msg("a", true), msg("b", true)], None, None),
+            page(vec![msg("a", true), msg("b", true)], None, Some("/delta-1")),
+        ]);
+        pages.props.push_back(Ok(json!({ "value": [
+            { "id": "a", "singleValueExtendedProperties": [{ "id": "Integer 0x1081", "value": "103" }] },
+            { "id": "b", "singleValueExtendedProperties": [{ "id": "Integer 0x1081", "value": "104" }] },
+        ]})));
+        let (r, _) = s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None);
+        assert_eq!(r.unwrap(), Step::Done);
+        assert_eq!((marks("a"), marks("b")), ((true, false), (false, true)));
+        // Changed elsewhere: read in Outlook (a, its properties not coming: its mark stays), b
+        // replied to there (the last verb now a reply: forwarded is no longer the last).
+        let mut pages = Fake::new(vec![page(vec![msg("a", false), msg("b", false)], None, Some("/delta-2"))]);
+        pages.props.push_back(Err(GraphRejected("refused".into()).into()));
+        pages.props.push_back(verb("b", "102"));
+        let (r, _) = s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None);
+        assert_eq!(r.unwrap(), Step::Done);
+        assert_eq!((marks("a"), marks("b")), ((true, false), (true, false)));
+        // None asked for comes back: no mark.
+        let mut pages = Fake::new(vec![page(vec![msg("b", true)], None, Some("/delta-3"))]);
+        pages.props.push_back(Ok(json!({ "id": "b" })));
+        let (r, _) = s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None);
+        assert_eq!(r.unwrap(), Step::Done);
+        assert_eq!(marks("b"), (false, false));
+    }
+
+    #[test]
     fn new_mail_from_the_delta_asks_for_its_conversation_headers() {
         let s = Setup::new("new-props");
         let inbox = s.folder("AAMk-inbox");
@@ -1451,8 +1591,10 @@ mod tests {
         pages.props.push_back(Ok(json!({ "id": "c", "singleValueExtendedProperties": [{ "id": "String 0x1042", "value": "<a@example.com>" }] })));
         let (r, _) = s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None);
         assert_eq!(r.unwrap(), Step::Done);
-        assert_eq!(pages.props_asked.len(), 1, "for the new one only: {:?}", pages.props_asked);
+        // The changed one is asked too, for a mark set elsewhere.
+        assert_eq!(pages.props_asked.len(), 2, "{:?}", pages.props_asked);
         assert!(pages.props_asked[0].starts_with("/v1.0/me/messages/c?$select=id&$expand="));
+        assert!(pages.props_asked[1].starts_with("/v1.0/me/messages/a?$select=id&$expand="));
         let thread = |remote: &str| {
             let id = s.store.message_ids_for_remote_ids(inbox.id, &[remote]).unwrap()[0];
             s.store.message_thread_id(id).unwrap().unwrap()
