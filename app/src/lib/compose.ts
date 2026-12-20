@@ -497,6 +497,13 @@ export async function saveChatDraft(
   return api.saveDraft(draftId, request(c, draftId));
 }
 
+/** A chat's draft let go: an ordinary draft in Drafts from now on, which the chat leaves alone
+ *  (a reply that didn't go, when something else has been written in the box since). */
+export async function letGoChatDraft(draftId: number): Promise<void> {
+  const { chat, ...d } = (await api.openDraft(draftId)) as ComposeState;
+  if (chat) await api.saveDraft(draftId, request(d, draftId));
+}
+
 /** A message taken back (undo, or edit after a failure): back into a compose window. */
 export function reopen(draft: unknown): void {
   const d = draft as ComposeState | null;

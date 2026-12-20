@@ -1174,6 +1174,8 @@ export const en = {
     /** Before the newest message in a chat's row: who wrote it. */
     lastFrom: '{name}:',
     noChats: 'No chats here. Turn on Chat in a conversation to find it here too: it stays where it is.',
+    /** After a reply that didn't go, when something else has been written in the box since. */
+    unsentInDrafts: 'What you wrote is in Drafts.',
   },
   /** The strip with the sender at the top of a message, once its header has scrolled away. */
   whoStrip: {

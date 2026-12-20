@@ -10926,7 +10926,8 @@ describe('a conversation as a chat', () => {
       });
       await page.keyboard.type(' more');
       await draftsAre(['Mine more', null]);
-      // Not sent, and something else written meanwhile: the draft it was goes, the new one stays.
+      // Not sent, and something else written meanwhile: the new draft stays the box's, and what
+      // didn't go stays in Drafts as an ordinary draft (not lost).
       await page.evaluate(() => {
         localStorage.setItem('mock.sendDelay', '4000');
         localStorage.setItem('mock.sendError', 'The server is not answering.');
@@ -10935,8 +10936,12 @@ describe('a conversation as a chat', () => {
       await page.waitForFunction(() => document.querySelector('.chat-box textarea')?.value === '');
       await page.keyboard.type('Second try');
       await draftsAre(['Mine more', 'Second try', null]);
-      await page.locator('.toast', { hasText: 'The server is not answering.' }).waitFor();
-      await draftsAre(['Second try', null]);
+      await page.locator('.toast', { hasText: 'The server is not answering. What you wrote is in Drafts.' }).waitFor();
+      await draftsAre(['Second try', null, null]);
+      assert.ok(
+        await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.drafts'))).some((r) => !r.draft.chat && r.html.includes('Mine more'))),
+        'the reply that did not go is in Drafts',
+      );
       assert.equal(await box.inputValue(), 'Second try');
       await page.evaluate(() => {
         localStorage.removeItem('mock.sendDelay');

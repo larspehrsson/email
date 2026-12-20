@@ -2,7 +2,7 @@ import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMo
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Attachment, type FileInfo, type MessageSummary } from '../api';
 import { PICTURE, commonTail, editText, mayBeReaction, newText, reactionEmoji, withoutSignOff, withoutTail } from '../lib/chat';
-import { chatEnter, chatSends, GMAIL_LIMIT, QUOTE_STYLE, reopen, saveChatDraft, sendingToast, sendReplyNow, undoSeconds, type ChatBox, type ComposeState } from '../lib/compose';
+import { chatEnter, chatSends, GMAIL_LIMIT, QUOTE_STYLE, letGoChatDraft, reopen, saveChatDraft, sendingToast, sendReplyNow, undoSeconds, type ChatBox, type ComposeState } from '../lib/compose';
 import { MOD } from '../lib/shortcuts';
 import { onFileDropOn, pickFiles } from '../lib/windows';
 import { pastedPictures, scalePicture } from '../lib/pictures';
@@ -1003,15 +1003,17 @@ export function ChatView(props: {
     setPics([]);
     setAnswering(null);
     stick = true;
+    /** Whether it's back in the box (not if something else is in it now). */
     const putBack = () => {
       dropPending(stand);
-      if (draft().trim() || files().length || pics().length) return;
+      if (draft().trim() || files().length || pics().length) return false;
       setDraft(text);
       setFiles(sending);
       setPics(pasted);
       if (!answering()) setAnswering(chosen);
       // What it answered, as when it was written (not what has come in since).
       if (!chosen) setHeld(to.id);
+      return true;
     };
     const takeBack = () => {
       putBack();
@@ -1049,17 +1051,21 @@ export function ChatView(props: {
       queued(stand, q.id, q.sendAt);
     } catch (e) {
       forget(stand);
-      // Not sent: its draft is still there, and what's put back is saved to it again; unless
-      // something else was written and saved since, then it's that one's.
+      // Not sent: its draft is still there. Put back in the box, it's saved to it again (or to
+      // the box's draft, if one was saved since). Something else in the box now: it stays in
+      // Drafts as an ordinary draft, which the chat leaves alone.
       const unsent = draftId;
+      const taken = early.has(stand);
+      const back = !taken && putBack();
       if (unsent != null)
         kept.saving = kept.saving.then(async () => {
-          if (kept.id == null) kept.id = unsent;
+          if (!taken && !back) await letGoChatDraft(unsent).catch(() => {});
+          else if (kept.id == null) kept.id = unsent;
           else if (kept.id !== unsent) await api.deleteDraft(unsent).catch(() => {});
         });
-      if (early.has(stand)) return;
-      putBack();
-      showToast({ kind: 'error', text: errorMessage(e) });
+      if (taken) return;
+      const why = errorMessage(e);
+      showToast({ kind: 'error', text: back || unsent == null ? why : `${why} ${t('chat.unsentInDrafts')}` });
     } finally {
       setBusy(false);
     }
