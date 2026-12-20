@@ -87,7 +87,7 @@ fn delta_fields() -> String {
 fn props_fields() -> String {
     format!("$select=id&{}", expand())
 }
-/// Pages (of up to 1000 messages) of one folder per step: a big folder doesn't hold up the
+/// Pages (of up to 1000 messages asked for: Exchange sends about 500) of one folder per step: a big folder doesn't hold up the
 /// others for long.
 const PAGES_PER_STEP: usize = 10;
 /// A folder other than the Inbox whose counts haven't changed is asked for its changes this
