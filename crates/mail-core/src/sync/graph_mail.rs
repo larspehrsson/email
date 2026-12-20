@@ -22,7 +22,8 @@
 //!   one broken off starts again, so a message is never removed for missing from half a
 //!   listing.
 //! - **Polling:** Graph tells of no changes on its own (`pushes` is false). Each pass of the
-//!   headers task asks the Inbox for its changes; another folder is asked when its counts in
+//!   headers task asks the Inbox for its changes, and so does the Inbox's own poll between
+//!   passes (`SyncOptions::inbox_poll`); another folder is asked when its counts in
 //!   the folder listing differ from what's stored, or every `QUIET_RECHECK` (flag changes
 //!   elsewhere don't change the counts).
 //! - **Bodies** come whole (`$value`, the MIME); the sync stores them without their

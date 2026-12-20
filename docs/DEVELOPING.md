@@ -265,7 +265,9 @@ the same sync tasks as IMAP (see How sync works).
   new unread mail is news (`Progress::NewMail`). An expired link (410, `graph::DeltaExpired`)
   lists the folder again.
 - **Polling:** Graph tells of no changes by itself (`pushes` is false: the IDLE tasks rest).
-  Each pass of the headers task (every 60 s) asks the Inbox for its changes; another folder is
+  Each pass of the headers task (every 60 s) asks the Inbox for its changes, and so does a poll
+  of the Inbox alone between passes (`SyncOptions::inbox_poll`, every 30 s, for any server
+  without IDLE: one request through Graph, where a pass lists every folder too); another folder is
   asked when its counts in that pass's listing differ from what's stored, or every 10 minutes
   (`QUIET_RECHECK`: flags changed elsewhere don't change the counts).
 - **Bodies** come whole (`/messages/{id}/$value`, the MIME) and are stored without their
