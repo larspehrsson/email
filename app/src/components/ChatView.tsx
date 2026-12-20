@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Attachment, type FileInfo, type MessageSummary } from '../api';
-import { PICTURE, commonTail, mayBeReaction, newText, reactionEmoji, withoutSignOff, withoutTail } from '../lib/chat';
+import { PICTURE, commonTail, editText, mayBeReaction, newText, reactionEmoji, withoutSignOff, withoutTail } from '../lib/chat';
 import { chatEnter, chatSends, GMAIL_LIMIT, QUOTE_STYLE, reopen, saveChatDraft, sendingToast, sendReplyNow, undoSeconds, type ChatBox, type ComposeState } from '../lib/compose';
 import { MOD } from '../lib/shortcuts';
 import { onFileDropOn, pickFiles } from '../lib/windows';
@@ -171,7 +171,7 @@ export function ChatView(props: {
     const index = new Map(props.messages.map((m, i) => [m.id, i]));
     props.messages.forEach((m, i) => {
       const on = m.repliesTo;
-      if (on == null || (index.get(on) ?? i) >= i || out.has(on)) return;
+      if (on == null || (index.get(on) ?? i) >= i || out.has(on) || m.edits != null) return;
       const s = shown().get(m.id);
       const emoji = m.reaction || (s ? reactionEmoji(s.text) : null);
       if (emoji) out.set(m.id, { on, emoji });
@@ -187,6 +187,47 @@ export function ChatView(props: {
     }
     return out;
   });
+  // ---- edits (#149): not bubbles of their own; the message edited shows its newest text, marked
+  // "edited", the earlier ones a click away (the core says which count: the sender's own).
+  /** Each message's edits here, oldest first. */
+  const editsOn = createMemo(() => {
+    const out = new Map<number, MessageSummary[]>();
+    for (const m of [...props.messages].sort((a, b) => a.date - b.date || a.id - b.id))
+      if (m.edits != null) out.set(m.edits, [...(out.get(m.edits) ?? []), m]);
+    return out;
+  });
+  /** Edits being sent, shown at once on the message they edit, until their copy's text is in. */
+  const [editsSent, setEditsSent] = createSignal<{ key: number; on: number; text: string; known: Set<number> }[]>([]);
+  createEffect(() => {
+    const s = shown();
+    const sent = editsSent();
+    const done = sent.filter((x) => (editsOn().get(x.on) ?? []).some((e) => !x.known.has(e.id) && s.has(e.id)));
+    if (done.length) setEditsSent(sent.filter((x) => !done.includes(x)));
+  });
+  /** A message's versions, oldest first (with their dates): its own text, then each edit's; null
+   *  until its text is in. */
+  const versionsOf = (m: MessageSummary) => {
+    const first = shown().get(m.id);
+    if (!first) return null;
+    const out = [{ text: first.text, date: m.date }];
+    for (const e of editsOn().get(m.id) ?? []) {
+      // (One the server refused isn't: its bubble says so, with Edit.)
+      if (e.sendFailed) continue;
+      const s = shown().get(e.id);
+      const text = s ? editText(ownText(s.text)) : '';
+      if (text) out.push({ text, date: e.date });
+    }
+    const sending = editsSent().filter((x) => x.on === m.id);
+    if (sending.length) out.push({ text: sending[sending.length - 1]!.text, date: Math.floor(Date.now() / 1000) });
+    return out;
+  };
+  /** What a bubble shows: its newest version, once edited. */
+  const shownOf = (m: MessageSummary): Shown | undefined => {
+    const v = versionsOf(m);
+    if (!v || v.length < 2) return shown().get(m.id);
+    const text = v[v.length - 1]!.text;
+    return { text, full: text, cut: false };
+  };
   /** Bubbles whose reactions are shown as messages too (their badge clicked). */
   const [revealed, setRevealed] = createSignal(new Set<number>());
   /** Messages that came in while the chat is open, until their body is in (at most a few
@@ -246,7 +287,7 @@ export function ChatView(props: {
   // once the chat is closed, where a toast offers it for the time left. A reply's Undo is there
   // with its bubble, before the core has queued it (`qid` null: that can wait a moment behind
   // other reads): taken back then, it's canceled as soon as it's queued (`early`), and never goes.
-  type Undoable = { key: number; qid: number | null; sendAt: number; on: number; real: number | null; react: boolean; undone: () => void; away: (draft: unknown) => void };
+  type Undoable = { key: number; qid: number | null; sendAt: number; on: number; real: number | null; react: boolean; edit?: boolean; undone: () => void; away: (draft: unknown) => void };
   const [undoable, setUndoable] = createSignal<Undoable[]>([]);
   const forget = (key: number) => setUndoable(undoable().filter((u) => u.key !== key));
   /** Replies taken back before they were queued, by key. */
@@ -278,7 +319,9 @@ export function ChatView(props: {
   /** A reply whose copy turned out to be a reaction (only an emoji): the bubble it's shown on. */
   const reactsOn = (u: Undoable) => (u.real != null ? (reactions().get(u.real)?.on ?? null) : null);
   /** Undo for a reply's bubble `id` (its stand-in or its copy). */
-  const replyUndo = (id: number) => undoable().find((u) => !u.react && reactsOn(u) == null && (u.on === id || u.real === id));
+  const replyUndo = (id: number) => undoable().find((u) => !u.react && !u.edit && reactsOn(u) == null && (u.on === id || u.real === id));
+  /** Undo beside "edited" on bubble `id`: its edit being sent (#149). */
+  const editUndo = (id: number) => undoable().find((u) => u.edit && u.on === id);
   /** Undo beside the reactions on bubble `id`: one sent from its menu, or a reply of only an emoji. */
   const reactUndo = (id: number) => undoable().find((u) => (u.react ? u.on === id : reactsOn(u) === id));
   onCleanup(() => {
@@ -313,7 +356,8 @@ export function ChatView(props: {
         let changed = false;
         const next = ps.map((p) => {
           if (p.real != null) return p;
-          const real = msgs.find((m) => m.id > 0 && mine(m) && !p.known.has(m.id) && !taken.has(m.id));
+          // (Not an edit sent meanwhile, #149: that's no bubble.)
+          const real = msgs.find((m) => m.id > 0 && mine(m) && m.edits == null && !p.known.has(m.id) && !taken.has(m.id));
           if (!real) return p;
           taken.add(real.id);
           replaced.add(real.id);
@@ -338,6 +382,7 @@ export function ChatView(props: {
    *  is read, so a reaction doesn't show as a bubble and then go. */
   const hidden = (m: MessageSummary) => {
     if (pending().some((p) => p.real === m.id)) return true;
+    if (m.edits != null) return true;
     const r = reactions().get(m.id);
     if (r) return !revealed().has(r.on);
     if (!m.hasBody && arriving().has(m.id)) return true;
@@ -346,7 +391,7 @@ export function ChatView(props: {
   /** The messages shown as bubbles, and those being sent. */
   const list = createMemo(() => [...props.messages.slice(bubblesFrom()).filter((m) => !hidden(m)), ...pending().map((p) => p.m)]);
 
-  const people = createMemo(() => new Set(props.messages.filter((m) => !mine(m) && !reactions().has(m.id)).map((m) => m.fromAddr.toLowerCase())).size);
+  const people = createMemo(() => new Set(props.messages.filter((m) => !mine(m) && !reactions().has(m.id) && m.edits == null).map((m) => m.fromAddr.toLowerCase())).size);
   /** A bubble chosen to answer (Reply on its menu), and what of it: the part selected, else
    *  all it shows. Shown over the box, and quoted in the reply. */
   const [answering, setAnswering] = createSignal<{ id: number; text: string } | null>(null);
@@ -373,6 +418,7 @@ export function ChatView(props: {
     return a && list().some((m) => m.id === a.id) ? a : null;
   });
   function answer(id: number, text: string) {
+    if (editing()) stopEdit();
     setAnswering({ id, text: ownText(text).trim() });
     box?.focus();
   }
@@ -444,7 +490,7 @@ export function ChatView(props: {
     if (reserveEl) reserveEl.style.height = `${reserve}px`;
   };
   const estimate = () => {
-    const n = props.messages.slice(0, bubblesFrom()).filter((m) => !reactions().has(m.id)).length;
+    const n = props.messages.slice(0, bubblesFrom()).filter((m) => !reactions().has(m.id) && m.edits == null).length;
     const rows = inner?.querySelectorAll<HTMLElement>('.chat-row');
     if (!n || !rows?.length) return 0;
     const span = rows[rows.length - 1]!.getBoundingClientRect().bottom - rows[0]!.getBoundingClientRect().top;
@@ -553,6 +599,8 @@ export function ChatView(props: {
   // most servers take, it says so and doesn't send.
   const [files, setFiles] = createSignal<FileInfo[]>([]);
   const addFiles = (fs: FileInfo[]) => {
+    // (An edit is text only, #149.)
+    if (editing()) return;
     const fresh = fs.filter((f) => !files().some((x) => x.path === f.path));
     if (fresh.length) setFiles([...files(), ...fresh]);
     box?.focus();
@@ -564,7 +612,8 @@ export function ChatView(props: {
   const [pics, setPics] = createSignal<{ src: string; width: number; height: number }[]>([]);
   const onPaste = (e: ClipboardEvent) => {
     const found = pastedPictures(e.clipboardData);
-    if (!found.length) return;
+    // (An edit is text only, #149.)
+    if (!found.length || editing()) return;
     e.preventDefault();
     for (const f of found) {
       scalePicture(f, { max: 1600, budget: 900_000, showMax: 480 }).then(
@@ -577,6 +626,44 @@ export function ChatView(props: {
   // draft put back brings back the one it held.
   const writing = () => !!draft().trim() || files().length > 0 || pics().length > 0;
   createEffect(on(writing, (w) => setHeld(w ? (untrack(held) ?? untrack(newest)?.id ?? null) : null)));
+
+  // ---- editing one's own message (#149): Edit on its menu puts its text in the box, "Editing"
+  // over it with × to stop; what was in the box is set aside meanwhile (not saved over its
+  // draft) and back once it's sent or stopped. Text only.
+  const [editing, setEditing] = createSignal<{ id: number; old: string } | null>(null);
+  type Aside = { text: string; files: FileInfo[]; pics: ChatBox['pics']; answering: { id: number; text: string } | null; held: number | null };
+  let aside: Aside | null = null;
+  const canEdit = (m: MessageSummary) => mine(m) && m.id > 0 && !m.sending && !m.sendFailed && !!versionsOf(m);
+  function startEdit(m: MessageSummary, text?: string) {
+    const v = versionsOf(m);
+    if (!v) return;
+    if (!untrack(editing)) {
+      if (saveTimer !== undefined) saveDraft();
+      aside = { text: draft(), files: files(), pics: pics(), answering: untrack(answering), held: untrack(held) };
+    }
+    const old = v[v.length - 1]!.text;
+    batch(() => {
+      setEditing({ id: m.id, old });
+      setDraft(text ?? old);
+      setFiles([]);
+      setPics([]);
+      setAnswering(null);
+    });
+    box?.focus();
+    box?.setSelectionRange(box.value.length, box.value.length);
+  }
+  function stopEdit() {
+    const a = aside;
+    aside = null;
+    batch(() => {
+      setEditing(null);
+      setDraft(a?.text ?? '');
+      setFiles(a?.files ?? []);
+      setPics(a?.pics ?? []);
+      setAnswering(a?.answering ?? null);
+      setHeld(a?.held ?? null);
+    });
+  }
 
   // ---- the box kept as a draft (#164): saved a moment after a change and when the chat closes,
   // in Drafts like any draft (Edit draft opens it in a compose window); put back in the box when
@@ -602,6 +689,8 @@ export function ChatView(props: {
   function saveDraft() {
     clearTimeout(saveTimer);
     saveTimer = undefined;
+    // (What's in the box is an edit: the draft is what was set aside, saved as it was.)
+    if (untrack(editing)) return;
     const to = untrack(replyTo);
     const chat: ChatBox = { text: draft(), pics: pics(), answering: untrack(answered), held: held() };
     const sending = files();
@@ -628,6 +717,7 @@ export function ChatView(props: {
           changed = true;
           return;
         }
+        if (untrack(editing)) return;
         clearTimeout(saveTimer);
         saveTimer = setTimeout(saveDraft, 1500);
       },
@@ -656,7 +746,12 @@ export function ChatView(props: {
         const touched = changed;
         // What was written or sent meanwhile wins, and is saved over it below; a bubble chosen
         // meanwhile stays chosen, with the rest put back.
-        if (found && !closed && !writing() && !sentMeanwhile) {
+        const busyAside = !!aside && (!!aside.text.trim() || aside.files.length > 0 || aside.pics.length > 0);
+        if (found && !closed && !sentMeanwhile && untrack(editing)) {
+          // Being edited meanwhile (#149): it's what was set aside, back once that's done.
+          const { d, c } = found;
+          if (!busyAside) aside = { text: c.text, files: d.files ?? [], pics: c.pics, answering: aside?.answering ?? c.answering, held: c.held };
+        } else if (found && !closed && !writing() && !sentMeanwhile) {
           const { d, c } = found;
           batch(() => {
             setDraft(c.text);
@@ -675,7 +770,7 @@ export function ChatView(props: {
       }
     });
   });
-  const canSend = () => (!!draft().trim() || files().length > 0 || pics().length > 0) && !tooLarge() && !busy();
+  const canSend = () => (editing() ? !!draft().trim() && !files().length && !pics().length : !!draft().trim() || files().length > 0 || pics().length > 0) && !tooLarge() && !busy();
   const [dropping, setDropping] = createSignal(false);
   // The emoji picker, over the box: a pick goes in where the cursor was; a click outside or Esc
   // closes it, back in the box.
@@ -756,7 +851,7 @@ export function ChatView(props: {
   async function react(m: MessageSummary, emoji: string) {
     setReacting(null);
     try {
-      const quote = quoteOf(ownText(shown().get(m.id)?.text ?? ''));
+      const quote = quoteOf(ownText(shownOf(m)?.text ?? ''));
       const q = await sendReplyNow(m.id, people() > 1, quote ? `<blockquote style="${QUOTE_STYLE}">${quote}</blockquote>` : '', [], null, emoji);
       props.onSent();
       claim(q.id, null);
@@ -821,11 +916,64 @@ export function ChatView(props: {
     // and nothing under it; so every mail program, and the chat on both sides, shows what it's
     // for. Else the bubble answered is quoted under it, as replies are.
     const body = chosen ? `<blockquote style="${QUOTE_STYLE}">${quoteOf(chosen.text)}</blockquote>${html(text)}${pictures}` : html(text) + pictures;
-    const quote = chosen ? null : quoteOf(ownText(shown().get(to.id)?.text ?? '')) || undefined;
+    const quote = chosen ? null : quoteOf(ownText(shownOf(to)?.text ?? '')) || undefined;
     return { body, quote };
   }
 
+  /** Send an edit of the user's own message (#149): a reply to it with Chat-Edit, its new text
+   *  after ✏️ under a quote of the old, so other mail programs show what it corrects. Shown on
+   *  the message at once, with Undo by "edited", as a reply has by "Sending…". */
+  async function sendEdit() {
+    const e = editing();
+    const text = draft().trim();
+    if (!e || !canSend()) return;
+    stopEdit();
+    if (text === e.old.trim()) return;
+    const body = `<blockquote style="${QUOTE_STYLE}">${quoteOf(e.old)}</blockquote>${html(`\u270F\uFE0F ${text}`)}`;
+    const key = -++pendingSeq;
+    setEditsSent([...editsSent(), { key, on: e.id, text, known: new Set((editsOn().get(e.id) ?? []).map((x) => x.id)) }]);
+    const dropSent = () => setEditsSent(editsSent().filter((x) => x.key !== key));
+    // Taken back, or not sent: the edit is back in the box (unless something else is in it now).
+    const putBack = () => {
+      dropSent();
+      const m = props.messages.find((x) => x.id === e.id);
+      if (m && !editing() && !writing()) startEdit(m, text);
+    };
+    offerUndo({ key, qid: null, sendAt: Date.now() + undoSeconds() * 1000, on: e.id, real: null, react: false, edit: true, undone: () => (putBack(), props.onSent()), away: () => {} });
+    try {
+      const q = await sendReplyNow(e.id, people() > 1, body, [], null, undefined, null, true);
+      if (early.has(key)) {
+        void api.cancelSend(q.id).then(() => props.onSent(), (err) => showToast({ kind: 'error', text: errorMessage(err) }));
+        return;
+      }
+      if (closed) return sendingToast(q.id, q.sendAt, () => {});
+      props.onSent();
+      // Refused by the server: on the message's bubble, why, and Edit (the edit back in the box).
+      claim(q.id, (message) => {
+        const f: Failed = {
+          on: e.id,
+          message: message ?? t('composer.unknownError'),
+          edit: () => {
+            setFailed(failed().filter((x) => x !== f));
+            void api.cancelSend(q.id).then(
+              () => (props.onSent(), putBack()),
+              (err) => showToast({ kind: 'error', text: errorMessage(err) }),
+            );
+          },
+        };
+        setFailed([...failed(), f]);
+      });
+      queued(key, q.id, q.sendAt);
+    } catch (err) {
+      forget(key);
+      if (early.has(key)) return;
+      putBack();
+      showToast({ kind: 'error', text: errorMessage(err) });
+    }
+  }
+
   async function send() {
+    if (editing()) return sendEdit();
     const text = draft();
     const sending = files();
     const pasted = pics();
@@ -967,10 +1115,13 @@ export function ChatView(props: {
                           first={at(m.id).first}
                           last={at(m.id).last}
                           group={people() > 1}
-                          shown={shown().get(m.id)}
+                          shown={shownOf(m)}
+                          edited={((v) => (v && v.length > 1 ? v.slice(0, -1) : undefined))(versionsOf(m))}
+                          onEdit={canEdit(m) ? () => startEdit(m) : undefined}
+                          undoEdit={((u) => (u ? () => undo(u) : undefined))(editUndo(m.id))}
                           pending={pending().find((p) => p.m.id === m.id)?.files}
                           where={whereOf(m)}
-                          actions={{ ...props.actions(m), onReply: () => answer(m.id, shown().get(m.id)?.text ?? '') }}
+                          actions={{ ...props.actions(m), onReply: () => answer(m.id, shownOf(m)?.text ?? '') }}
                           onAct={holdPlace}
                           menu={bubbleMenu}
                           onReply={(text) => answer(m.id, text)}
@@ -1043,6 +1194,18 @@ export function ChatView(props: {
             </Show>
           </div>
         )}
+      </Show>
+      {/* Editing one's own message (#149): over the box, with × to stop (what was in the box
+          comes back). */}
+      <Show when={editing()}>
+        <div class="chat-files chat-answering chat-editing">
+          <span class="chat-answer">
+            <span class="chat-answer-text">{t('chat.editing')}</span>
+            <button type="button" class="addr-x" aria-label={t('chat.stopEditing')} title={t('chat.stopEditing')} onClick={() => (stopEdit(), box?.focus())}>
+              <CloseIcon size={9} />
+            </button>
+          </span>
+        </div>
       </Show>
       {/* The bubble (or the part of it) the reply answers, over the box, with × to answer the
           newest again. */}
@@ -1146,8 +1309,9 @@ export function ChatView(props: {
                 }
               } else if (e.key === 'Escape') {
                 e.preventDefault();
-                // First the bubble being answered goes; then the box is left.
-                if (answered()) setAnswering(null);
+                // First an edit stops, or the bubble being answered goes; then the box is left.
+                if (editing()) stopEdit();
+                else if (answered()) setAnswering(null);
                 else scrollEl.focus({ preventScroll: true });
               }
             }}

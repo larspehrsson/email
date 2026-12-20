@@ -183,6 +183,12 @@ export function reactionEmoji(text: string): string | null {
   return REACTION.test(text) ? text.replace(/\s+/g, '') : null;
 }
 
+/** An edit's new text (#149): its bubble's text (the quote of what it corrects already gone)
+ *  without the ✏️ before it, with or without its variation selector, as Delta Chat's spec has it. */
+export function editText(text: string): string {
+  return text.replace(/^\s*\u270F\uFE0F?\s*/u, '').trim();
+}
+
 /** Whether a message's first words (its snippet) are one to three emoji: it may be a reaction,
  *  so it isn't shown as a bubble while its text is read. */
 export function mayBeReaction(snippet: string | null | undefined): boolean {

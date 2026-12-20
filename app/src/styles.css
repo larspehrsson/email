@@ -2239,6 +2239,54 @@ body.resizing iframe {
   justify-content: flex-end;
   color: color-mix(in srgb, var(--on-accent) 75%, transparent);
 }
+/* Edited (#149): "edited" under its text, the earlier versions under that when it's clicked. */
+.chat-edited {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 14px;
+}
+.chat-row.mine .chat-edited {
+  justify-content: flex-end;
+  color: color-mix(in srgb, var(--on-accent) 75%, transparent);
+}
+.chat-edited-mark {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.chat-edited-mark:hover,
+.chat-edited-mark[aria-expanded='true'] {
+  text-decoration: underline;
+}
+.chat-row.mine .chat-edited .chat-undo {
+  color: inherit;
+}
+.chat-versions {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  font-size: 12px;
+  opacity: 0.8;
+}
+.chat-version {
+  display: flex;
+  gap: 6px;
+}
+.chat-version-time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.chat-version-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .chat-meta .send-state {
   font-size: 11px;
 }
