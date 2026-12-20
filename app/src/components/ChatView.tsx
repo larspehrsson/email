@@ -982,7 +982,7 @@ export function ChatView(props: {
             </span>
           )}
         </Show>
-        {/* The field: the text and, inside its border, the emoji button. */}
+        {/* The field: the text and, inside its border at the bottom right, the paperclip and emoji buttons. */}
         <div class="chat-field">
           <textarea
             ref={box}
@@ -1012,33 +1012,35 @@ export function ChatView(props: {
               }
             }}
           />
-          <button
-            type="button"
-            class="chat-emoji-btn chat-attach-btn"
-            title={t('composer.toolbar.attach')}
-            aria-label={t('composer.toolbar.attach')}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => void pickFiles().then(addFiles)}
-          >
-            <PaperclipIcon size={17} />
-          </button>
-          <span class="chat-emoji">
+          <span class="chat-tools">
             <button
               type="button"
-              class="chat-emoji-btn"
-              classList={{ on: emojiOpen() }}
-              title={t('composer.toolbar.emoji')}
-              aria-label={t('composer.toolbar.emoji')}
-              aria-haspopup="dialog"
-              aria-expanded={emojiOpen()}
+              class="chat-emoji-btn chat-attach-btn"
+              title={t('composer.toolbar.attach')}
+              aria-label={t('composer.toolbar.attach')}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => (emojiOpen() ? closeEmoji() : setEmojiOpen(true))}
+              onClick={() => void pickFiles().then(addFiles)}
             >
-              <SmileIcon size={18} />
+              <PaperclipIcon size={17} />
             </button>
-            <Show when={emojiOpen()}>
-              <EmojiPicker ref={(el) => (emojiEl = el)} onPick={insertEmoji} />
-            </Show>
+            <span class="chat-emoji">
+              <button
+                type="button"
+                class="chat-emoji-btn"
+                classList={{ on: emojiOpen() }}
+                title={t('composer.toolbar.emoji')}
+                aria-label={t('composer.toolbar.emoji')}
+                aria-haspopup="dialog"
+                aria-expanded={emojiOpen()}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => (emojiOpen() ? closeEmoji() : setEmojiOpen(true))}
+              >
+                <SmileIcon size={18} />
+              </button>
+              <Show when={emojiOpen()}>
+                <EmojiPicker ref={(el) => (emojiEl = el)} onPick={insertEmoji} />
+              </Show>
+            </span>
           </span>
         </div>
         <button class="chat-send" type="submit" disabled={!canSend()} title={t('chat.send')} aria-label={t('chat.send')}>

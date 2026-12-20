@@ -10154,6 +10154,36 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a long reply scrolls with its scrollbar at the field’s edge, above the buttons, not between them and the text', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const box = page.locator('.chat-box textarea');
+      const field = page.locator('.chat-box .chat-field');
+      const oneLine = (await field.boundingBox()).height;
+      // (Filled: Enter would send.)
+      await box.fill(Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of a long reply`).join('\n'));
+      await page.waitForFunction(() => {
+        const b = document.querySelector('.chat-box textarea');
+        return b && getComputedStyle(b).overflowY === 'auto';
+      });
+      const [f, b, tools] = await Promise.all([field.boundingBox(), box.boundingBox(), page.locator('.chat-box .chat-tools').boundingBox()]);
+      // The text box (and so its scrollbar) reaches the field's right edge; the buttons sit over
+      // its bottom right, and its text is kept clear of them.
+      assert.ok(Math.abs(b.x + b.width - (f.x + f.width - 1)) <= 1, `the box ends ${f.x + f.width - (b.x + b.width)}px short of the field's edge`);
+      assert.ok(Math.abs(tools.y + tools.height - (f.y + f.height - 1)) <= 1, 'the buttons stay at the bottom');
+      assert.ok(Math.abs(tools.x + tools.width - (f.x + f.width - 1)) <= 1, 'the buttons stay at the right');
+      const padRight = await box.evaluate((el) => parseFloat(getComputedStyle(el).paddingRight));
+      assert.ok(padRight >= tools.width, `text ${padRight}px from the edge, under buttons ${tools.width}px wide`);
+      // Back to one line, the field is as tall as it was.
+      await box.fill('');
+      await page.waitForFunction((h) => Math.abs(document.querySelector('.chat-box .chat-field').getBoundingClientRect().height - h) < 1, oneLine);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('emoji in the box: a pick goes in at the cursor, Enter in the search picks without sending, Esc goes back', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
