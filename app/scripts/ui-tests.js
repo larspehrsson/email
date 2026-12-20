@@ -9908,6 +9908,59 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('Enter in a chat sends, or starts a new line as Settings › General says; ⌘↵ / Ctrl+Enter sends either way', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      const queued = () => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length);
+      const sentAfter = (n) => page.waitForFunction((n) => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > n, n);
+      await openChat(page, 'Seed library');
+      const box = page.locator('.chat-field textarea');
+      const button = page.locator('.chat-send');
+      // As it was: Enter sends, Shift+Enter is a new line.
+      assert.equal(await button.getAttribute('title'), 'Send (Enter)');
+      await box.click();
+      await page.keyboard.type('One');
+      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type('two');
+      assert.equal(await box.inputValue(), 'One\ntwo');
+      let n = await queued();
+      await page.keyboard.press('Enter');
+      await sentAfter(n);
+      assert.equal(await box.inputValue(), '');
+      // Settings › General › Sending: Enter starts a new line.
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      // (Scrolled to first: scrolling closes an open menu.)
+      await page.locator('.st-chat-enter').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      await choose(page.locator('.st-chat-enter'), 'Starts a new line');
+      await page.locator('.st-field-note', { hasText: /^(⌘↵|Ctrl\+Enter) sends the message/ }).waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.st-nav-item').first().waitFor({ state: 'detached' });
+      assert.match(await button.getAttribute('title'), /^Send \((⌘↵|Ctrl\+Enter)\)$/);
+      await box.click();
+      await page.keyboard.type('Three');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('four');
+      assert.equal(await box.inputValue(), 'Three\nfour');
+      n = await queued();
+      await page.waitForTimeout(300);
+      assert.equal(await queued(), n, 'Enter sent nothing');
+      await page.keyboard.press('ControlOrMeta+Enter');
+      await sentAfter(n);
+      assert.equal(await box.inputValue(), '');
+      // Remembered.
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      assert.equal((await page.locator('.st-chat-enter').textContent()).trim(), 'Starts a new line');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a quote of a quote, from another mail program, shows each level inside the one before', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {

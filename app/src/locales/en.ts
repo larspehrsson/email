@@ -259,6 +259,12 @@ export const en = {
       undoOff: 'Off: sent at once',
       undoSeconds: '{n} seconds',
       undoNote: 'How long a sent message waits before it goes out, so Undo can take it back.',
+      chatEnter: 'Enter in a chat',
+      chatEnterSend: 'Sends the message',
+      chatEnterLine: 'Starts a new line',
+      chatEnterSendNote: 'Shift+Enter starts a new line.',
+      /** {keys}: ⌘↵ (Ctrl+Enter elsewhere). */
+      chatEnterLineNote: '{keys} sends the message, as in the compose window.',
       emailLinks: 'Email links',
       defaultApp: 'Default mail app',
       inSystemSettings: 'Set it in your system’s settings.',
@@ -1154,7 +1160,8 @@ export const en = {
     reactedBy: '{names} reacted with {emoji}',
     you: 'You',
     box: 'Your reply',
-    send: 'Send (Enter)',
+    /** {keys}: the key that sends, Enter or ⌘↵ (Ctrl+Enter elsewhere), as Settings › General says. */
+    send: 'Send ({keys})',
     showAll: 'Show the whole message',
     showLess: 'Show less',
     from: 'Replying from {account}',

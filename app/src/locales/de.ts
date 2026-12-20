@@ -239,6 +239,12 @@ export const de = {
       undoOff: 'Aus: sofort gesendet',
       undoSeconds: '{n} Sekunden',
       undoNote: 'Wie lange eine gesendete Nachricht wartet, bevor sie hinausgeht, damit Rückgängig sie zurückholen kann.',
+      chatEnter: 'Eingabe in einem Chat',
+      chatEnterSend: 'Sendet die Nachricht',
+      chatEnterLine: 'Beginnt eine neue Zeile',
+      chatEnterSendNote: 'Umschalt+Eingabe beginnt eine neue Zeile.',
+      /** {keys}: ⌘↵ (Ctrl+Enter elsewhere). */
+      chatEnterLineNote: '{keys} sendet die Nachricht, wie im Editor.',
       emailLinks: 'E-Mail-Links',
       defaultApp: 'Standard-E-Mail-Programm',
       inSystemSettings: 'Stellen Sie es in den Einstellungen Ihres Systems ein.',

@@ -236,6 +236,12 @@ export const zhCN = {
       undoOff: '关闭：立即发送',
       undoSeconds: '{n} 秒',
       undoNote: '已发送的邮件在发出前等待的时间，以便“撤销”将其收回。',
+      chatEnter: '聊天中的 Enter',
+      chatEnterSend: '发送消息',
+      chatEnterLine: '换行',
+      chatEnterSendNote: 'Shift+Enter 换行。',
+      /** {keys}: ⌘↵ (Ctrl+Enter elsewhere). */
+      chatEnterLineNote: '{keys} 发送消息，与撰写窗口相同。',
       emailLinks: '邮件链接',
       defaultApp: '默认邮件应用',
       inSystemSettings: '请在系统设置中设置。',
