@@ -2498,8 +2498,11 @@ body.resizing iframe {
   left: auto;
   right: 0;
 }
-/* The field's border holds the text and the emoji button. */
+/* The field's border holds the text and, over its bottom right, the paperclip and emoji
+   buttons (.chat-tools): the text runs the field's full width, so a long reply's scrollbar is
+   at the field's edge, above the buttons, not between the text and them. */
 .chat-field {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -2518,7 +2521,8 @@ body.resizing iframe {
   min-width: 0;
   min-height: 36px;
   max-height: 158px;
-  padding: 8px 4px 8px 12px;
+  /* Clear of the buttons (two of 30px, and the emoji's 3px inset each side) on every line. */
+  padding: 8px 70px 8px 12px;
   border: 0;
   background: transparent;
   color: var(--text);
@@ -2529,6 +2533,17 @@ body.resizing iframe {
   overflow: hidden;
   outline: none;
   box-sizing: border-box;
+}
+/* The scrollbar stays inside the rounded corner at the top, and stops above the buttons. */
+.chat-box textarea::-webkit-scrollbar-track {
+  margin: 6px 0 38px;
+}
+.chat-tools {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: flex-end;
 }
 /* The field's border shows the focus, around the buttons too: not a ring of the text's own. */
 .chat-box textarea:focus-visible {
