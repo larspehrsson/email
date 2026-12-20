@@ -67,6 +67,12 @@ export const [undoSeconds, setUndoSeconds] = localSetting<number>('send.undoSeco
   UNDO_SECONDS.includes(raw as (typeof UNDO_SECONDS)[number]) ? (raw as number) : 10,
 );
 
+/** What Enter does in a chat's box (Settings › General › Sending): 'send' sends, Shift+Enter
+ *  starting a new line; 'newline' starts a new line, as in the compose window. ⌘↵ / Ctrl+Enter
+ *  sends either way. */
+export type ChatEnter = 'send' | 'newline';
+export const [chatEnter, setChatEnter] = localSetting<ChatEnter>('send.chatEnter', (raw) => (raw === 'newline' ? 'newline' : 'send'));
+
 /** What the core needs to build (save or send) the message this state describes. */
 function request(c: ComposeState, draftId: number | null): SendRequest {
   return {

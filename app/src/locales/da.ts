@@ -239,6 +239,12 @@ export const da = {
       undoOff: 'Fra: sendes med det samme',
       undoSeconds: '{n} sekunder',
       undoNote: 'Hvor længe en sendt besked venter, før den sendes, så Fortryd kan tage den tilbage.',
+      chatEnter: 'Enter i en chat',
+      chatEnterSend: 'Sender beskeden',
+      chatEnterLine: 'Starter en ny linje',
+      chatEnterSendNote: 'Shift+Enter starter en ny linje.',
+      /** {keys}: ⌘↵ (Ctrl+Enter elsewhere). */
+      chatEnterLineNote: '{keys} sender beskeden, som i skrivevinduet.',
       emailLinks: 'Maillinks',
       defaultApp: 'Standardprogram til mail',
       inSystemSettings: 'Vælg det i systemets indstillinger.',
