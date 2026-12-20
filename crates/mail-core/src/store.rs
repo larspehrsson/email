@@ -5522,7 +5522,10 @@ impl Store {
             ServerOp::Labels { folder, at, .. } | ServerOp::Move { folder, at, .. } | ServerOp::Flags { folder, at, .. } | ServerOp::Expunge { folder, at } => {
                 by_address(folder, std::slice::from_ref(at))
             }
-            ServerOp::FlagsMany { folder, at, .. } | ServerOp::ExpungeMany { folder, at } => by_address(folder, at),
+            ServerOp::FlagsMany { folder, at, .. }
+            | ServerOp::MoveMany { folder, at, .. }
+            | ServerOp::LabelsMany { folder, at, .. }
+            | ServerOp::ExpungeMany { folder, at } => by_address(folder, at),
             ServerOp::Find { gm_msgid, .. } => {
                 let mut stmt = db.prepare_cached("SELECT id FROM messages WHERE account_id=?1 AND gm_msgid=?2")?;
                 let ids: Vec<i64> = stmt.query_map(params![account_id, *gm_msgid as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;

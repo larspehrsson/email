@@ -280,6 +280,14 @@ impl GraphSession {
             ServerOp::Move { at, target, .. } => {
                 self.call("POST", &format!("/v1.0/me/messages/{}/move", enc(&id(at)?)), Some(&json!({ "destinationId": target }))).await?;
             }
+            ServerOp::MoveMany { at, target, .. } => {
+                let mut failed = Vec::new();
+                for at in at {
+                    let r = self.call("POST", &format!("/v1.0/me/messages/{}/move", enc(&id(at)?)), Some(&json!({ "destinationId": target }))).await;
+                    each(r.map(|_| ()), &mut failed)?;
+                }
+                refused(failed, at.len())?;
+            }
             ServerOp::Expunge { at, .. } => {
                 gone_is_done(self.call("POST", &format!("/v1.0/me/messages/{}/permanentDelete", enc(&id(at)?)), None).await)?;
             }
@@ -319,7 +327,7 @@ impl GraphSession {
             ServerOp::Graph { .. } | ServerOp::GraphReport { .. } => {
                 return Err(GraphRejected(format!("{} isn't for the mail session", op.describe())).into());
             }
-            ServerOp::Labels { .. } | ServerOp::Find { .. } => {
+            ServerOp::Labels { .. } | ServerOp::LabelsMany { .. } | ServerOp::Find { .. } => {
                 return Err(GraphRejected(format!("{} is Gmail's", op.describe())).into());
             }
         }

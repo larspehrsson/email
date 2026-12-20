@@ -458,6 +458,67 @@ async fn a_move_the_server_made_but_refused_is_done_not_put_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn many_messages_deleted_at_once_all_reach_the_server() {
+    let Some(s) = servers() else { return };
+    let user = new_user("move-many");
+    let mut other = other_client(&s, &user).await;
+    for n in 1..=3 {
+        append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, &format!("Many {n}"), n), None).await;
+    }
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    until("the messages", 30, || a.messages(FolderRole::Inbox).len() == 3).await;
+    let ids: Vec<i64> = a.messages(FolderRole::Inbox).iter().map(|m| m.id).collect();
+    a.core.apply_action(Action::Trash, &ids, a.folder(FolderRole::Inbox).id).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let mut there = 0;
+        for n in 1..=3 {
+            there += usize::from(!on_server(&mut other, "Trash", &format!("Many {n}")).await.is_empty());
+        }
+        if there == 3 {
+            break;
+        }
+        assert!(Instant::now() < end, "not every message reached the Trash on the server");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    until("the Trash synced", 30, || a.messages(FolderRole::Trash).len() == 3).await;
+    assert!(a.messages(FolderRole::Inbox).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_of_many_the_server_made_but_refused_is_done_not_put_back() {
+    let Some(mut s) = servers() else { return };
+    let user = new_user("move-many-no");
+    let mut other = other_client(&s, &user).await;
+    for n in 1..=2 {
+        append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, &format!("Gone {n}"), n), None).await;
+    }
+    let relay = DroppingRelay::start(s.imap.clone()).await;
+    relay.refuse_moves();
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    until("the messages", 30, || a.messages(FolderRole::Inbox).len() == 2).await;
+    let ids: Vec<i64> = a.messages(FolderRole::Inbox).iter().map(|m| m.id).collect();
+    let mut events = a.core.subscribe();
+    a.core.apply_action(Action::Trash, &ids, a.folder(FolderRole::Inbox).id).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while on_server(&mut other, "Trash", "Gone 1").await.is_empty() || on_server(&mut other, "Trash", "Gone 2").await.is_empty() {
+        assert!(Instant::now() < end, "the move never reached the server");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        assert!(a.messages(FolderRole::Inbox).is_empty(), "put back in the Inbox");
+        while let Ok(e) = events.try_recv() {
+            assert!(!matches!(e, CoreEvent::ActionFailed { .. }), "said to have failed: {e:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_change_made_after_the_connection_went_quiet_goes_on_a_new_one() {
     let Some(mut s) = servers() else { return };
     let user = new_user("quiet");
