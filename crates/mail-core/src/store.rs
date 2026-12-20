@@ -4048,6 +4048,12 @@ impl Store {
     /// stay; the next folder list takes the folders over by role, else by path
     /// (`sync_folder_list_from`); once a folder's listing is whole, the copies it didn't bring
     /// go (`drop_switch_leftovers`).
+    /// The account's mail was switched and its next folder list hasn't taken its folders over
+    /// yet (`begin_switch`): its folders still have the other way's names.
+    pub fn switch_pending(&self, account_id: i64) -> Result<bool> {
+        self.choice(&switching_key(account_id), false)
+    }
+
     fn begin_switch(&self, account_id: i64) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -7258,14 +7264,20 @@ mod tests {
         let a = id_of(inbox, "a@example.com").unwrap();
         store.store_body(a, b"Subject: a\r\n\r\nHello", None, false, None).unwrap();
 
+        assert!(!store.switch_pending(acct.id).unwrap());
         assert!(store.set_mail_graph(acct.id, true).unwrap());
-        // Shown meanwhile, waiting for their new addresses.
+        // Shown meanwhile, waiting for their new addresses; the folders still IMAP's names, so
+        // sync's other tasks wait (`switch_pending`), even past a listing that can't be trusted.
         assert_eq!(store.list_messages(inbox, 0, 50).unwrap().messages.len(), 2);
+        assert!(store.switch_pending(acct.id).unwrap());
+        store.sync_folder_list_from(acct.id, &[], true).unwrap();
+        assert!(store.switch_pending(acct.id).unwrap(), "a list without the Inbox takes nothing over");
         // Graph's folder list: its own names, taken over by role and by path; "Old" isn't there.
         store
             .sync_folder_list_from(acct.id, &[lf("AAMk-in", &["Inbox"], Some(FolderRole::Inbox)), lf("AAMk-acme", &["projects", "Acme"], None)], true)
             .unwrap();
         assert_eq!((folder("AAMk-in"), folder("AAMk-acme"), folder("Old")), (Some(inbox), Some(acme), None));
+        assert!(!store.switch_pending(acct.id).unwrap());
         // Graph's listing: its ids and sizes; a is the same message, body and all.
         let graph = |id: &str, mid: &str| HeaderRecord { uid: 0, remote_id: Some(id.into()), size: 7, ..imap(0, mid) };
         store.upsert_headers(acct.id, inbox, &[graph("g-a", "a@example.com")], &none).unwrap();

@@ -1185,7 +1185,18 @@ fn wake_snoozed(shared: &Shared) -> Result<()> {
 /// A push is handled right here (see `sync_pushed_folder`). IDLE is restarted every 25
 /// minutes, under the 29-minute limit servers enforce. The focus watcher holds a connection
 /// only while the folder on screen isn't the Inbox (which has its own watcher).
+/// Right after the account's mail is switched (IMAP to Graph or back), its stored folders keep
+/// the other way's names until the headers task's first folder list takes them over (about a
+/// second): a task that names folders to the server waits for that, rather than asking for one
+/// by a name this way doesn't know. Otherwise it goes on at once.
+async fn folders_taken_over(shared: &Shared) {
+    while shared.store.switch_pending(shared.account.id).unwrap_or(false) {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 async fn idle_task(shared: Arc<Shared>, follow_focus: bool) -> Result<()> {
+    folders_taken_over(&shared).await;
     let mut focus = shared.focus.clone();
     let mut conn: Option<Box<dyn MailSession>> = None;
     // The (folder, server count, server change counter) last caught up on: a difference that a
@@ -1466,6 +1477,7 @@ impl Retry {
 /// Connected up front and kept alive, never busy with background downloads, and it fetches
 /// from the folder on screen (already selected, small) rather than Gmail's huge All Mail.
 async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<Job>) {
+    folders_taken_over(&shared).await;
     const KEEPALIVE: Duration = Duration::from_secs(4 * 60);
     let mut conn: Option<Box<dyn MailSession>> = None;
     let mut woke = imap::wake_watch();
@@ -1801,6 +1813,7 @@ async fn folder_job(shared: &Shared, c: &mut dyn MailSession, op: &FolderOp) -> 
 /// marks the original replied/forwarded. A refusal leaves it
 /// queued as failed (with its draft) and is reported; connection trouble retries with backoff.
 async fn send_task(shared: Arc<Shared>) {
+    folders_taken_over(&shared).await;
     // Built on first use; its pool keeps the signed-in connection between messages.
     let mut mailer: Option<(crate::smtp::Mailer, Option<String>)> = None;
     let mut warmed_for: Option<i64> = None;
@@ -2283,6 +2296,7 @@ const BODY_STALL: Duration = Duration::from_secs(60);
 const MAX_BODY_FAILURES: u32 = 3;
 
 async fn body_task(shared: Arc<Shared>) -> Result<()> {
+    folders_taken_over(&shared).await;
     // Connected only while there is work; closed as soon as the queue is empty.
     let mut conn: Option<Box<dyn MailSession>> = None;
     loop {

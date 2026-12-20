@@ -221,7 +221,10 @@ the same sync tasks as IMAP (see How sync works).
   the other way's listing takes it over by Message-ID (`upsert_headers`' stand-in match: the two
   ways' sizes differ, so the identity can't), body, tags and conversation included. The next
   folder list takes each stored folder over by role, else by path, case aside (`take_folders_over`,
-  while `switching.<account>` is in `settings`), instead of dropping it for a new one. Once a
+  while `switching.<account>` is in `settings`), instead of dropping it for a new one. Until
+  then the folders have the other way's names, so the sync tasks that name folders to the server
+  (IDLE, bodies, the user's requests, sending) wait for it (`folders_taken_over`,
+  `Store::switch_pending`); the headers task, which lists them, doesn't. Once a
   folder's listing is whole and no action is queued, the copies it didn't bring go
   (`drop_switch_leftovers`, in the sync's full sweep; `switching.folder.<id>`).
   Signing in again is Graph's sign-in (`enable_graph`, renewing Graph's own token too), and the
