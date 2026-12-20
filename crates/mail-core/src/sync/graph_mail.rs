@@ -818,7 +818,9 @@ fn apply(
         }
     }
     let none = HashMap::new();
-    let mut changed = store.upsert_headers_since(Some(ctx.epoch), ctx.account.id, folder_id, &fresh, &none)?;
+    // (Only with something to add: it counts its folder as changed whatever it's given, and an
+    // empty delta, every poll of a quiet Inbox, would reload its list for nothing.)
+    let mut changed = if fresh.is_empty() { Vec::new() } else { store.upsert_headers_since(Some(ctx.epoch), ctx.account.id, folder_id, &fresh, &none)? };
     if !changes.is_empty() {
         changed.extend(store.update_flags_since(Some(ctx.epoch), folder_id, &changes, &none)?);
     }
@@ -1328,6 +1330,18 @@ mod tests {
         let news: Vec<&Vec<Address>> =
             reported.iter().filter_map(|p| if let Progress::NewMail { at, .. } = p { Some(at) } else { None }).collect();
         assert_eq!(news, [&vec![Address::Remote("c".into())]], "new and unread: c only");
+        assert_eq!(s.store.delta_link(inbox.id).unwrap().as_deref(), Some("https://graph.microsoft.com/delta-2"));
+    }
+
+    #[test]
+    fn a_delta_with_nothing_in_it_reports_no_change() {
+        let s = Setup::new("empty-delta");
+        let inbox = s.folder("AAMk-inbox");
+        listed(&s, &inbox);
+        let mut pages = Fake::new(vec![page(vec![], None, Some("/delta-2"))]);
+        let (r, reported) = s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None);
+        assert_eq!(r.unwrap(), Step::Done);
+        assert!(!reported.iter().any(|p| matches!(p, Progress::Changed(_))), "nothing came, so the list isn't reloaded");
         assert_eq!(s.store.delta_link(inbox.id).unwrap().as_deref(), Some("https://graph.microsoft.com/delta-2"));
     }
 

@@ -262,7 +262,8 @@ the same sync tasks as IMAP (see How sync works).
   and the folder is `complete`. Its pages aren't kept: a listing broken off (a dropped connection,
   a restart) starts again, so a message is never removed for missing from half a listing. After
   that each step brings what changed (new, changed, removed), each page's link kept as it goes;
-  new unread mail is news (`Progress::NewMail`). An expired link (410, `graph::DeltaExpired`)
+  new unread mail is news (`Progress::NewMail`), and a step that brought nothing reports no
+  change (no list reloaded for a quiet poll). An expired link (410, `graph::DeltaExpired`)
   lists the folder again.
 - **Polling:** Graph tells of no changes by itself (`pushes` is false: the IDLE tasks rest).
   Each pass of the headers task (every 60 s) asks the Inbox for its changes, and so does a poll
