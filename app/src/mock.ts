@@ -3666,7 +3666,10 @@ export function createMockBackend(): Backend {
       await sleep(3);
     },
     async send_message({ request }) {
-      await sleep(20);
+      // `mock.sendDelay` (ms) and `mock.sendError`: a slow core, and a message it won't take.
+      await sleep(Number(localStorage.getItem('mock.sendDelay')) || 20);
+      const refused = localStorage.getItem('mock.sendError');
+      if (refused) throw refused;
       if (request.to.length + request.cc.length + request.bcc.length === 0) throw 'Add at least one recipient.';
       // Unique across preview pages (a compose popup sends, the main page may undo).
       const id = Date.now() * 10 + (++sendSeq % 10);
@@ -3789,7 +3792,8 @@ export function createMockBackend(): Backend {
       return did;
     },
     async open_draft({ id }) {
-      await sleep(3);
+      // `mock.draftDelay` (ms): a slow answer, as from a busy core.
+      await sleep(Number(localStorage.getItem('mock.draftDelay')) || 3);
       const d = loadMockDrafts()[id];
       if (!d) throw 'That draft no longer exists.';
       return d.draft;

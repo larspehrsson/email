@@ -583,9 +583,22 @@ export function ChatView(props: {
   // the chat opens again. Emptying the box deletes it, and sending sends it (the core deletes it).
   const kept = keptDrafts.get(props.threadId) ?? { id: null, saving: Promise.resolve() };
   keptDrafts.set(props.threadId, kept);
+  // Saving, putting back and sending take turns in `kept.saving`, so each sees the draft as the
+  // one before left it.
   /** Until the draft, if there is one, is back: nothing is saved over it. */
   let restoring = true;
+  /** The box changed while it was being put back (written in, sent, a bubble chosen). */
+  let changed = false;
+  let sentMeanwhile = false;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The chat's draft, in turn: none once a compose window has saved it (Edit draft), without
+   *  its chat part, or it's gone; then it's left to that window, and the chat starts another. */
+  async function ownDraft(): Promise<number | null> {
+    if (kept.id == null) return null;
+    const d = (await api.openDraft(kept.id).catch(() => null)) as ComposeState | null;
+    if (!d?.chat) kept.id = null;
+    return kept.id;
+  }
   function saveDraft() {
     clearTimeout(saveTimer);
     saveTimer = undefined;
@@ -596,9 +609,9 @@ export function ChatView(props: {
     const r = writing() && to ? replyOf(chat.text, chat.pics, to, chat.answering) : null;
     kept.saving = kept.saving.then(async () => {
       try {
-        if (r && to) kept.id = await saveChatDraft(kept.id, to.id, all, r.body, sending, r.quote, chat);
-        else if (kept.id != null) {
-          const id = kept.id;
+        const id = await ownDraft();
+        if (r && to) kept.id = await saveChatDraft(id, to.id, all, r.body, sending, r.quote, chat);
+        else if (id != null) {
           kept.id = null;
           await api.deleteDraft(id);
         }
@@ -611,7 +624,10 @@ export function ChatView(props: {
     on(
       () => [draft(), files(), pics(), answering()],
       () => {
-        if (restoring) return;
+        if (restoring) {
+          changed = true;
+          return;
+        }
         clearTimeout(saveTimer);
         saveTimer = setTimeout(saveDraft, 1500);
       },
@@ -619,33 +635,45 @@ export function ChatView(props: {
     ),
   );
   onCleanup(() => {
-    if (saveTimer !== undefined) saveDraft();
+    // (Changed while being put back: saved once that's done, over the draft it found.)
+    if (saveTimer !== undefined || (restoring && changed)) saveDraft();
   });
   onMount(() => {
-    void (async () => {
-      await kept.saving;
-      // Its own, the newest with a chat part: one saved from a compose window since (Edit
-      // draft) has none, and is left to it.
-      const ids = [...new Set([...(kept.id != null ? [kept.id] : []), ...untrack(() => props.draftIds ?? [])])];
-      kept.id = null;
-      for (const id of ids) {
-        const d = (await api.openDraft(id).catch(() => null)) as ComposeState | null;
-        const c = d?.chat;
-        if (!c) continue;
-        kept.id = id;
-        // (Unless something was written meanwhile: then that's saved over it.)
-        if (!closed && !writing())
+    kept.saving = kept.saving.then(async () => {
+      try {
+        // Its own, the newest with a chat part: one saved from a compose window since (Edit
+        // draft) has none, and is left to it.
+        const ids = [...new Set([...(kept.id != null ? [kept.id] : []), ...untrack(() => props.draftIds ?? [])])];
+        let found: { id: number; d: ComposeState; c: ChatBox } | null = null;
+        for (const id of ids) {
+          const d = (await api.openDraft(id).catch(() => null)) as ComposeState | null;
+          if (d?.chat) {
+            found = { id, d, c: d.chat };
+            break;
+          }
+        }
+        kept.id = found?.id ?? null;
+        const touched = changed;
+        // What was written or sent meanwhile wins, and is saved over it below; a bubble chosen
+        // meanwhile stays chosen, with the rest put back.
+        if (found && !closed && !writing() && !sentMeanwhile) {
+          const { d, c } = found;
           batch(() => {
             setDraft(c.text);
             setFiles(d.files ?? []);
             setPics(c.pics);
-            setAnswering(c.answering);
-            setHeld(c.held);
+            if (!untrack(answering)) {
+              setAnswering(c.answering);
+              setHeld(c.held);
+            }
           });
-        break;
+        }
+        restoring = false;
+        if (touched && !closed) saveDraft();
+      } finally {
+        restoring = false;
       }
-      restoring = false;
-    })();
+    });
   });
   const canSend = () => (!!draft().trim() || files().length > 0 || pics().length > 0) && !tooLarge() && !busy();
   const [dropping, setDropping] = createSignal(false);
@@ -810,11 +838,16 @@ export function ChatView(props: {
     // Its draft is sent with it (a save still to come isn't made).
     clearTimeout(saveTimer);
     saveTimer = undefined;
-    const sentDraft = kept.saving.then(() => {
-      const id = kept.id;
+    if (restoring) sentMeanwhile = true;
+    const sentDraft = kept.saving.then(async () => {
+      const id = await ownDraft();
       kept.id = null;
       return id;
     });
+    kept.saving = sentDraft.then(
+      () => {},
+      () => {},
+    );
     // The box is empty at once, as in any chat (queuing the reply can wait for the core a moment);
     // what was in it comes back should it not go, or with Undo (unless something else is in it now).
     setDraft('');
@@ -868,8 +901,14 @@ export function ChatView(props: {
       queued(stand, q.id, q.sendAt);
     } catch (e) {
       forget(stand);
-      // Not sent: its draft is still there, and what's put back is saved to it again.
-      if (draftId != null && kept.id == null) kept.id = draftId;
+      // Not sent: its draft is still there, and what's put back is saved to it again; unless
+      // something else was written and saved since, then it's that one's.
+      const unsent = draftId;
+      if (unsent != null)
+        kept.saving = kept.saving.then(async () => {
+          if (kept.id == null) kept.id = unsent;
+          else if (kept.id !== unsent) await api.deleteDraft(unsent).catch(() => {});
+        });
       if (early.has(stand)) return;
       putBack();
       showToast({ kind: 'error', text: errorMessage(e) });
