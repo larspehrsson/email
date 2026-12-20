@@ -399,6 +399,8 @@ impl Graph {
     /// none through, `BUSY_TRIES` times, it gives up (`GraphBusy`), and the caller tries again
     /// later.
     pub(crate) async fn batch(&self, requests: &[(&'static str, String, Option<Value>)], activity: &Activity) -> Result<Vec<Result<Value>>> {
+        let started = std::time::Instant::now();
+        let (mut calls, mut turned_away) = (0usize, 0usize);
         let mut out: Vec<Option<Result<Value>>> = (0..requests.len()).map(|_| None).collect();
         for start in (0..requests.len()).step_by(BATCH) {
             let mut left: Vec<usize> = (start..(start + BATCH).min(requests.len())).collect();
@@ -409,6 +411,7 @@ impl Graph {
                     (*method, self.in_mailbox(path), body.clone())
                 });
                 let v = self.call_tracked("POST", "/v1.0/$batch", Some(&body), activity).await?;
+                calls += 1;
                 let answers = batch_answers(&v, &left);
                 let before = left.len();
                 let mut wait = 0;
@@ -425,6 +428,7 @@ impl Graph {
                 if left.is_empty() {
                     break;
                 }
+                turned_away += left.len();
                 busy = if left.len() == before { busy + 1 } else { 0 };
                 if busy > BUSY_TRIES || wait > BUSY_WAIT {
                     return Err(GraphBusy(format!("Microsoft Graph is busy: {} of a batch's requests were turned away, asked to wait {wait} s", left.len())).into());
@@ -435,7 +439,11 @@ impl Graph {
                 activity.touch();
             }
         }
-        Ok(out.into_iter().map(|r| r.unwrap_or_else(|| Err(anyhow!("Microsoft Graph's batch left a request unanswered")))).collect())
+        let out: Vec<Result<Value>> =
+            out.into_iter().map(|r| r.unwrap_or_else(|| Err(anyhow!("Microsoft Graph's batch left a request unanswered")))).collect();
+        let failed = out.iter().filter(|r| r.is_err()).count();
+        tracing::info!(requests = requests.len(), calls, turned_away, failed, ms = started.elapsed().as_millis() as u64, "Microsoft Graph batch");
+        Ok(out)
     }
 
     /// GET a list, following its pages.
