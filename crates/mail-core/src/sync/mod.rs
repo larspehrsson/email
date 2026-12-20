@@ -158,6 +158,17 @@ impl Default for SyncOptions {
     }
 }
 
+/// Every account's running sync, by account id: a queued transfer (#107) goes to the account
+/// it's for through its own (`run_transfer`).
+#[derive(Default)]
+pub struct Syncs(Mutex<HashMap<i64, std::sync::Weak<Shared>>>);
+
+impl Syncs {
+    fn get(&self, account_id: i64) -> Option<Arc<Shared>> {
+        self.0.lock().unwrap().get(&account_id).and_then(std::sync::Weak::upgrade)
+    }
+}
+
 struct Shared {
     store: Arc<Store>,
     account: Account,
@@ -219,6 +230,8 @@ struct Shared {
     count_mismatch: Mutex<HashMap<i64, ((u32, u32), std::time::Instant)>>,
     urgent: mpsc::UnboundedSender<Job>,
     options: SyncOptions,
+    /// The other accounts' syncs (see [`Syncs`]).
+    syncs: Arc<Syncs>,
 }
 
 impl Shared {
@@ -458,6 +471,7 @@ impl AccountSync {
         strategy: Arc<dyn HeaderSync>,
         events: broadcast::Sender<CoreEvent>,
         options: SyncOptions,
+        syncs: Arc<Syncs>,
     ) -> AccountSync {
         let (focus_tx, focus) = watch::channel(None);
         let (urgent_tx, urgent_rx) = mpsc::unbounded_channel();
@@ -506,7 +520,9 @@ impl AccountSync {
             count_mismatch: Mutex::new(HashMap::new()),
             urgent: urgent_tx.clone(),
             options,
+            syncs,
         });
+        shared.syncs.0.lock().unwrap().insert(shared.account.id, Arc::downgrade(&shared));
 
         if waiting_for_graph {
             tracing::info!(account = shared.account.email, "mail through Microsoft Graph, which isn't allowed yet");
@@ -2035,6 +2051,8 @@ async fn run_outbox(
     // Commands sent in this call: it steps aside only after at least one, so a stream of jobs
     // (new mail's bodies come through the same channel) can't keep it from sending anything.
     let mut sent_now = 0usize;
+    // The account a transfer goes to (#107), connected for the first and kept for the rest.
+    let mut other: Option<(i64, Box<dyn MailSession>)> = None;
     // A connection quiet for a while, asked before it gets anything due (the user waits on it).
     // Without an answer, a new one at once: nothing claimed or tried, so it counts as no attempt.
     // (A folder change asks its connection itself, before sending `only`.)
@@ -2067,17 +2085,23 @@ async fn run_outbox(
                 break;
             }
             let activity = conn.activity();
-            let sent = if let ServerOp::Graph { .. } | ServerOp::GraphReport { .. } = &ops[0] {
+            let sent = if let ServerOp::Transfer { .. } = &ops[0] {
+                run_transfer(shared, &ops[0], &mut other).await
+            } else if let ServerOp::Graph { .. } | ServerOp::GraphReport { .. } = &ops[0] {
                 run_graph_op(shared, &ops[0]).await
             } else {
                 imap::stall_timeout(&activity, STALL_TIMEOUT, "sending an action", conn.run_op(&ops[0])).await.and_then(|r| r)
             };
             match sent {
                 Ok(()) => {
-                    ops.remove(0);
+                    let sent_op = ops.remove(0);
                     done += 1;
                     sent_now += 1;
                     shared.store.update_op(op.id, &serde_json::to_string(&ops)?)?;
+                    // Recorded as done first: its message isn't needed any more.
+                    if let ServerOp::Transfer { body, .. } = sent_op {
+                        shared.store.drop_transfer_body(body)?;
+                    }
                 }
                 Err(e) => {
                     if e.chain().any(|c| c.is::<imap::KeywordsNotKept>()) {
@@ -2195,6 +2219,63 @@ async fn run_outbox(
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// Send a transfer (#107) to the account it's for, over a connection of that account's (kept in
+/// `other` for the next), and have it sync the folder. Not through that account's own
+/// `connect`: one whose sign-in was refused parks there, and this would wait with it.
+async fn run_transfer(shared: &Shared, op: &crate::actions::ServerOp, other: &mut Option<(i64, Box<dyn MailSession>)>) -> Result<()> {
+    use std::sync::atomic::Ordering;
+    let crate::actions::ServerOp::Transfer { account_id, folder, body, flags, date, message_id } = op else {
+        return Err(anyhow::anyhow!("not a transfer"));
+    };
+    let Some((raw, tried)) = shared.store.transfer_body(*body)? else {
+        return Err(imap::OpRejected("The message to send isn't kept here any more (an action queued by an older version of the app), so nothing was added or taken out.".into()).into());
+    };
+    // Not running yet (just started) or any more (removed): tried again, then undone.
+    let Some(target) = shared.syncs.get(*account_id) else {
+        return Err(anyhow::anyhow!("the account it's going to isn't running: it was removed, or hasn't started yet"));
+    };
+    // A refused sign-in won't come right by trying again: undone now, saying whose.
+    let sign_in = |e: Option<anyhow::Error>| {
+        let why = e.map(|e| format!(" ({})", crate::imap::readable(&e))).unwrap_or_default();
+        anyhow::Error::from(imap::OpRejected(format!(
+            "{}, the account it's going to, needs its sign-in again{why}: sign in to it in Settings › Accounts, then try again.",
+            target.account.email
+        )))
+    };
+    if target.auth_failed.load(Ordering::SeqCst) {
+        return Err(sign_in(None));
+    }
+    if other.as_ref().is_none_or(|(id, _)| id != account_id) {
+        *other = None;
+        let conn = match target.service.connect().await {
+            Ok(conn) => conn,
+            Err(e) if imap::is_auth_error(&e) || e.is::<crate::oauth::SignInNeeded>() => return Err(sign_in(Some(e))),
+            Err(e) => return Err(e.context(format!("couldn't connect to {}, the account it's going to", target.account.email))),
+        };
+        *other = Some((*account_id, conn));
+    }
+    // Noted before the APPEND goes: from then on it may be there without that being recorded.
+    if !tried {
+        shared.store.mark_transfer_tried(*body)?;
+    }
+    let look_first = if tried { message_id.as_deref() } else { None };
+    let conn = &mut other.as_mut().expect("connected above").1;
+    let activity = conn.activity();
+    let sent = imap::stall_timeout(&activity, STALL_TIMEOUT, "adding a message to another account", conn.add_whole(folder, &raw, flags, *date, look_first))
+        .await
+        .and_then(|r| r);
+    if sent.is_err() {
+        *other = None;
+    }
+    sent?;
+    if let Some(f) = target.store.folders(*account_id)?.into_iter().find(|f| f.raw_name == *folder) {
+        target.dirty.lock().unwrap().insert(f.id);
+        target.counts_dirty.lock().unwrap().insert(f.id);
+        target.refresh.notify_one();
     }
     Ok(())
 }

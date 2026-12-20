@@ -54,7 +54,6 @@ pub struct Account {
     pub graph: bool,
     /// A Microsoft account whose mail goes through Microsoft Graph, not IMAP (`sync::graph`):
     /// for a mailbox Microsoft won't open over IMAP. Needs `graph` too.
-    #[serde(skip)]
     pub mail_graph: bool,
     /// Its marker (the tinted letter in the sidebar) as the user set it; None: automatic.
     pub mark_letter: Option<String>,

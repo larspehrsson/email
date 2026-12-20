@@ -577,6 +577,8 @@ export const da = {
       folders: 'Mapper',
       noMatch: 'Ingen mappe passer',
       fromSender: '{count} fra denne afsender her',
+      gmailOut: '{account} er en Gmail-konto: flyttet til en anden konto bliver denne mail fjernet fra alle etiketter dér og lagt i papirkurven, som Gmails egen Slet gør.',
+      moveOut: 'Flyt',
     },
     done: {
       archived: { one: 'Arkiveret', other: 'Arkiverede {count} beskeder' },

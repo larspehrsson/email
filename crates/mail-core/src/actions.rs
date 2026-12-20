@@ -331,6 +331,14 @@ pub enum ServerOp {
     /// Store a message (base64 of the raw message) in `folder`, marked read: a copy of mail we
     /// sent, on servers that don't file it themselves.
     Append { folder: String, raw: String },
+    /// Store a message of this account in `folder` of another, `account_id` (#107): the whole
+    /// message kept as `body` (`transfer_bodies`), with its flags (an IMAP flag list) and its
+    /// date (Unix seconds, as its internal date). Sent first, over a connection of that account
+    /// (`sync::run_transfer`): the commands after it, removing the message here, only go once
+    /// it's there. One tried before (an APPEND that may have got there without being recorded,
+    /// as when the app quit meanwhile) is looked for first, by its `message_id` (no brackets)
+    /// and its size (`MailSession::add_whole`).
+    Transfer { account_id: i64, folder: String, body: i64, flags: String, date: i64, message_id: Option<String> },
     /// Microsoft Graph, on an account whose tags and snooze go there (`crate::graph`): a tag,
     /// as the category `category` (name, colour), or else one of the app's markers, on every
     /// copy of the message with this Message-ID.
@@ -360,6 +368,7 @@ impl ServerOp {
             ServerOp::Find { folder, gm_msgid, then } => format!("find X-GM-MSGID {gm_msgid} in {folder:?}, then {}", then.describe()),
             ServerOp::FindByMessageId { then, .. } => format!("find by Message-ID, then {}", then.describe()),
             ServerOp::Append { folder, raw } => format!("append {} bytes (base64) to {folder:?}", raw.len()),
+            ServerOp::Transfer { account_id, folder, body, .. } => format!("transfer message {body} to account {account_id}'s {folder:?}"),
             ServerOp::Graph { keyword, on, .. } => format!("Graph: {} {keyword}", if *on { "set" } else { "clear" }),
             ServerOp::GraphReport { junk, .. } => format!("Graph: report as {}", if *junk { "junk" } else { "not junk" }),
         }
@@ -373,6 +382,7 @@ impl ServerOp {
             ServerOp::Find { .. }
             | ServerOp::FindByMessageId { .. }
             | ServerOp::Append { .. }
+            | ServerOp::Transfer { .. }
             | ServerOp::Graph { .. }
             | ServerOp::GraphReport { .. }
             | ServerOp::FlagsMany { .. }
@@ -390,6 +400,7 @@ impl ServerOp {
             ServerOp::Find { .. }
             | ServerOp::FindByMessageId { .. }
             | ServerOp::Append { .. }
+            | ServerOp::Transfer { .. }
             | ServerOp::Graph { .. }
             | ServerOp::GraphReport { .. }
             | ServerOp::FlagsMany { .. }
@@ -411,7 +422,8 @@ impl ServerOp {
             | ServerOp::Expunge { folder, .. }
             | ServerOp::ExpungeMany { folder, .. }
             | ServerOp::Find { folder, .. }
-            | ServerOp::Append { folder, .. } => folder,
+            | ServerOp::Append { folder, .. }
+            | ServerOp::Transfer { folder, .. } => folder,
             ServerOp::FindByMessageId { then, .. } => then.folder(),
             ServerOp::Graph { .. } | ServerOp::GraphReport { .. } => "",
         }

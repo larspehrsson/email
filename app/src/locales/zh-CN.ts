@@ -574,6 +574,8 @@ export const zhCN = {
       folders: '文件夹',
       noMatch: '没有匹配的文件夹',
       fromSender: '此处有 {count} 封来自此发件人',
+      gmailOut: '{account} 是 Gmail 账户：移动到其他账户后，这些邮件会从该账户的所有标签中移除并放入其废纸篓，与 Gmail 自己的删除相同。',
+      moveOut: '移动',
     },
     done: {
       archived: { other: '已归档 {count} 封邮件' },

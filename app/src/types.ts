@@ -25,6 +25,9 @@ export interface Account {
   markColor: string | null;
   /** muted (#110, its Notifications tab): its counts subdued, Next unread passes it by */
   muted: boolean;
+  /** Microsoft: its mail goes through Microsoft Graph, not IMAP (takes no mail moved from
+   *  another account, #107) */
+  mailGraph?: boolean;
 }
 
 /** What exporting an account involves (its dialog). */
@@ -939,6 +942,7 @@ export interface CommandMap {
   set_start_at_login: { args: { on: boolean }; ret: void };
   draft_attachment_files: { args: { messageId: number }; ret: string[] };
   apply_action: { args: { action: Action; messageIds: number[]; folderId: number }; ret: ActionResult };
+  move_to_account: { args: { messageIds: number[]; folderId: number; targetFolderId: number }; ret: ActionResult };
   undo_action: { args: { opId: number }; ret: void };
   mark_folder_read: { args: { folderId: number }; ret: number };
   empty_folder: { args: { folderId: number }; ret: FolderEmptied };
