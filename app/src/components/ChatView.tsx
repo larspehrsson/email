@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Attachment, type FileInfo, type MessageSummary } from '../api';
-import { PICTURE, commonTail, editText, mayBeReaction, newText, reactionEmoji, withoutSignOff, withoutTail } from '../lib/chat';
+import { PICTURE, commonTail, editText, mayBeReaction, newText, reactionEmoji, readsAsEdit, withoutSignOff, withoutTail } from '../lib/chat';
 import { chatEnter, chatSends, GMAIL_LIMIT, QUOTE_STYLE, letGoChatDraft, reopen, saveChatDraft, sendingToast, sendReplyNow, undoSeconds, type ChatBox, type ComposeState } from '../lib/compose';
 import { MOD } from '../lib/shortcuts';
 import { onFileDropOn, pickFiles } from '../lib/windows';
@@ -236,8 +236,19 @@ export function ChatView(props: {
   };
   /** Bubbles whose reactions are shown as messages too (their badge clicked). */
   const [revealed, setRevealed] = createSignal(new Set<number>());
-  /** Messages that came in while the chat is open, until their body is in (at most a few
-   *  seconds): one may turn out to be a reaction, so it isn't shown as a bubble first. */
+  /** Each message here, by id. */
+  const byId = createMemo(() => new Map(props.messages.map((m) => [m.id, m])));
+  /** A reply to a message from the same sender whose body wasn't stored when the list was read:
+   *  it may be an edit (#149), which the core knows only once the body is (and the list is read
+   *  again), so it isn't shown as a bubble of its own and then go. */
+  const mayBeEdit = (m: MessageSummary) => {
+    if (m.hasBody || m.edits != null || m.repliesTo == null || m.repliesTo === m.id) return false;
+    const on = byId().get(m.repliesTo);
+    return on != null && on.fromAddr.toLowerCase() === m.fromAddr.toLowerCase();
+  };
+  /** Messages that came in while the chat is open, and those that may be edits when it opens,
+   *  until their body is in (at most a few seconds): one may turn out to be a reaction or an
+   *  edit, so it isn't shown as a bubble first. */
   const [arriving, setArriving] = createSignal(new Set<number>());
   /** Messages that came in while the chat is open: they slide in (older ones loaded above don't). */
   const cameIn = new Set<number>();
@@ -248,7 +259,7 @@ export function ChatView(props: {
         () => props.messages,
         (list) => {
           if (seen) for (const m of list) if (!seen.has(m.id)) cameIn.add(m.id);
-          const fresh = seen ? list.filter((m) => !seen!.has(m.id) && !m.hasBody).map((m) => m.id) : [];
+          const fresh = (seen ? list.filter((m) => !seen!.has(m.id) && !m.hasBody) : list.filter(mayBeEdit)).map((m) => m.id);
           seen = new Set(list.map((m) => m.id));
           if (!fresh.length) return;
           setArriving(new Set([...arriving(), ...fresh]));
@@ -384,12 +395,17 @@ export function ChatView(props: {
     const ps = pending();
     if (ps.some((p) => p.real != null && s.has(p.real))) setPending(ps.filter((p) => p.real == null || !s.has(p.real)));
   });
-  /** Not a bubble: a reaction (unless its bubble's are shown); and, until that's known, a
-   *  message just come in without its body, or one whose first words are emoji while its text
-   *  is read, so a reaction doesn't show as a bubble and then go. */
+  /** Not a bubble: a reaction (unless its bubble's are shown), or an edit; and, until that's
+   *  known, a message just come in without its body, or one whose first words are emoji while
+   *  its text is read, so a reaction doesn't show as a bubble and then go; and one that may be
+   *  an edit while its text is read, then, if that reads as one, until the core has said. */
   const hidden = (m: MessageSummary) => {
     if (pending().some((p) => p.real === m.id)) return true;
     if (m.edits != null) return true;
+    if (mayBeEdit(m)) {
+      const s = shown().get(m.id);
+      if (s && readsAsEdit(ownText(s.text))) return true;
+    }
     const r = reactions().get(m.id);
     if (r) return !revealed().has(r.on);
     if (!m.hasBody && arriving().has(m.id)) return true;
