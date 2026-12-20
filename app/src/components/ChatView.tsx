@@ -320,8 +320,9 @@ export function ChatView(props: {
   const reactsOn = (u: Undoable) => (u.real != null ? (reactions().get(u.real)?.on ?? null) : null);
   /** Undo for a reply's bubble `id` (its stand-in or its copy). */
   const replyUndo = (id: number) => undoable().find((u) => !u.react && !u.edit && reactsOn(u) == null && (u.on === id || u.real === id));
-  /** Undo beside "edited" on bubble `id`: its edit being sent (#149). */
-  const editUndo = (id: number) => undoable().find((u) => u.edit && u.on === id);
+  /** Undo beside "edited" on bubble `id`: its edit being sent (#149); the newest, the one shown,
+   *  when it was edited again within the time to undo. */
+  const editUndo = (id: number) => [...undoable()].reverse().find((u) => u.edit && u.on === id);
   /** Undo beside the reactions on bubble `id`: one sent from its menu, or a reply of only an emoji. */
   const reactUndo = (id: number) => undoable().find((u) => (u.react ? u.on === id : reactsOn(u) === id));
   onCleanup(() => {

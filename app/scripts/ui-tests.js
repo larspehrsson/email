@@ -10825,6 +10825,43 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a chat message edited twice within the time to undo: Undo takes back the newer, the one shown, and the earlier still goes', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Hike on Sunday?');
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      const box = page.locator('.chat-box textarea');
+      const mine = page.locator(`.chat-row[data-mid="${await page.locator('.chat-row', { hasText: '7:30 at the trailhead' }).getAttribute('data-mid')}"]`);
+      const editTo = async (time) => {
+        await mine.locator('.chat-bubble').click({ button: 'right' });
+        await page.locator('.ctx-menu .vm-item', { hasText: /^Edit$/ }).click();
+        await page.locator('.chat-editing').waitFor();
+        await box.fill(`Count me in too.\n${time} at the trailhead? I’ll bring the map.`);
+        await box.press('Enter');
+        await page.locator('.chat-editing').waitFor({ state: 'detached' });
+        await mine.locator('.chat-bubble', { hasText: `${time} at the trailhead` }).waitFor();
+      };
+      await editTo('7:45');
+      await editTo('8:00');
+      assert.match(await mine.locator('.chat-bubble').innerText(), /8:00 at the trailhead/);
+      // Undo: the 8:00 edit taken back (in the box again), the bubble back to 7:45.
+      await mine.locator('.chat-edited .chat-undo').click();
+      await page.locator('.chat-editing').waitFor();
+      assert.match(await box.inputValue(), /8:00/);
+      await mine.locator('.chat-bubble', { hasText: '7:45 at the trailhead' }).waitFor();
+      assert.doesNotMatch(await mine.locator('.chat-bubble').innerText(), /8:00/);
+      await box.press('Escape');
+      // Only the 7:45 edit is queued.
+      await page.waitForFunction(() => {
+        const edits = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).filter((o) => o.edit);
+        return edits.length === 1 && edits[0].html.includes('7:45') && !edits[0].html.includes('8:00');
+      });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a chat edit the server refuses (#149): the message as it was, why on its bubble, and Edit puts the edit back in the box', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
