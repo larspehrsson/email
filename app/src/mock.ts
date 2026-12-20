@@ -882,6 +882,9 @@ export function createMockBackend(): Backend {
   const meta = new Map<number, Meta>();
   const downloaded = new Set<number>();
   const pendingDownloads = new Set<number>();
+  /** Chat edits (#149) whose body isn't stored yet: what each edits, known (as the core knows
+   *  it, from the body's `Chat-Edit`) once it is. */
+  const editsOnceStored = new Map<number, number>();
   const statuses = new Map<number, SyncStatus>();
 
   let nextFolderId = 1;
@@ -1797,6 +1800,7 @@ export function createMockBackend(): Backend {
       __stopBusySync: () => void;
       __newInboxMail: () => string;
       __chatArrival: (subject: string, text: string) => number | null;
+      __chatEditNotStored: (subject: string) => number | null;
       __chatListReads: () => number;
       __countsChecked: () => void;
       __bodiesRead: () => number[];
@@ -1897,6 +1901,18 @@ export function createMockBackend(): Backend {
     };
     // New mail in the first account's Inbox; the newest one's subject.
     w.__chatArrival = (subject, text) => chatArrival?.(subject, text) ?? null;
+    // The edit in the chat with this subject, its body not stored yet (as a chat opened before
+    // a sync read it): what it edits isn't known until it is. Its id.
+    w.__chatEditNotStored = (subject) => {
+      const m = [...threads.values()].find((l) => l[0]?.subject === subject)?.find((x) => x.edits != null);
+      if (!m) return null;
+      editsOnceStored.set(m.id, m.edits!);
+      delete m.edits;
+      downloaded.delete(m.id);
+      m.hasBody = false;
+      m.snippet = null;
+      return m.id;
+    };
     w.__chatListReads = () => chatListReads;
     // A sync pass that found nothing new: "folders changed" for each account, as it says for its
     // counts every time.
@@ -2941,6 +2957,11 @@ export function createMockBackend(): Backend {
             pendingDownloads.delete(id);
             downloaded.add(id);
             m.hasBody = true;
+            const edits = editsOnceStored.get(id);
+            if (edits != null) {
+              editsOnceStored.delete(id);
+              m.edits = edits;
+            }
             emit('message-ready', { id });
             // As the core does once a body is stored, what shows it looks again: for a reply (a
             // chat's reaction is one, known only from its body), not every message, so the

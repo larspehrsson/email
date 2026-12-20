@@ -10825,6 +10825,32 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a received chat edit whose body isn’t stored yet (#149) shows as no bubble of its own, then or once its text is in; the message it edits takes the new text', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      // As a chat opened before a sync stored the edit's body: what it edits isn't known yet.
+      const id = await page.evaluate(() => window.__chatEditNotStored('Hike on Sunday?'));
+      assert.ok(id != null);
+      // Whether its row was ever there, a skeleton or its text, while the chat was open.
+      await page.evaluate((id) => {
+        window.__editRow = false;
+        const look = () => { if (document.querySelector(`.chat-row[data-mid="${id}"]`)) window.__editRow = true; };
+        new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true });
+      }, id);
+      await openChat(page, 'Hike on Sunday?');
+      const janes = page.locator('.chat-row', { hasText: 'can we start early' });
+      await janes.locator('.chat-edited-mark').waitFor();
+      assert.match(await janes.locator('.chat-bubble').innerText(), /back by 3\./);
+      await page.waitForTimeout(1000);
+      assert.equal(await page.evaluate(() => window.__editRow), false);
+      assert.equal(await page.locator('.chat-row', { hasText: '✏' }).count(), 0);
+      assert.equal(await page.locator('.chat-row', { hasText: 'can we start early' }).count(), 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a chat message edited twice within the time to undo: Undo takes back the newer, the one shown, and the earlier still goes', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
