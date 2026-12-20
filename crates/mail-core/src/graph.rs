@@ -348,7 +348,7 @@ impl Graph {
         loop {
             let token = self.session.access_token().await?;
             let auth = format!("Bearer {token}");
-            let mut headers = vec![("Authorization", auth.as_str()), ("Prefer", "IdType=\"ImmutableId\", odata.maxpagesize=200")];
+            let mut headers = vec![("Authorization", auth.as_str()), ("Prefer", "IdType=\"ImmutableId\", odata.maxpagesize=1000")];
             if let Some((kind, _)) = body {
                 headers.push(("Content-Type", kind));
             }
