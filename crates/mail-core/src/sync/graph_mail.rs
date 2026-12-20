@@ -211,6 +211,11 @@ struct Listing {
     /// Those properties by message id (`singleValueExtendedProperties`), for the delta's
     /// messages, which come without them.
     props: HashMap<String, Value>,
+    /// For the log, once it's done: when it started, and the pages of each kind with the time
+    /// spent asking for them (other folders' steps come in between).
+    started: Instant,
+    props_pages: (u32, Duration),
+    delta_pages: (u32, Duration),
 }
 
 pub struct GraphSession {
@@ -699,6 +704,9 @@ async fn first_listing(
                 seen: HashSet::new(),
                 props_next: Some(format!("{ROOT}/{raw}/messages?$top=1000&{}", props_fields())),
                 props: HashMap::new(),
+                started: Instant::now(),
+                props_pages: (0, Duration::ZERO),
+                delta_pages: (0, Duration::ZERO),
             },
         );
     }
@@ -706,7 +714,11 @@ async fn first_listing(
     for _ in 0..PAGES_PER_STEP {
         let listing = listings.get_mut(&folder.id).expect("listing under way");
         if let Some(path) = listing.props_next.take() {
-            let v = match pages.get(&path).await {
+            let asked = Instant::now();
+            let got = pages.get(&path).await;
+            listing.props_pages.0 += 1;
+            listing.props_pages.1 += asked.elapsed();
+            let v = match got {
                 Ok(v) => v,
                 // Refused: the messages come without them, rather than not at all.
                 Err(e) if e.is::<GraphRejected>() => {
@@ -726,7 +738,11 @@ async fn first_listing(
             listing.props_next = v["@odata.nextLink"].as_str().map(path_of);
             continue;
         }
-        let v = match pages.get(&listing.next).await {
+        let asked = Instant::now();
+        let got = pages.get(&listing.next).await;
+        listing.delta_pages.0 += 1;
+        listing.delta_pages.1 += asked.elapsed();
+        let v = match got {
             Ok(v) => v,
             Err(e) => {
                 // Whatever went wrong, the listing starts again: its pages can't be trusted to
@@ -750,6 +766,18 @@ async fn first_listing(
             }
             store.set_delta_link(folder.id, Some(done))?;
             store.set_folder_sync_state(folder.id, &FolderSyncState { complete: true, ..store.folder_sync_state(folder.id)? })?;
+            let per_page = listing.seen.len() as u32 / listing.delta_pages.0.max(1);
+            tracing::info!(
+                folder = folder.raw_name,
+                messages = listing.seen.len(),
+                props_pages = listing.props_pages.0,
+                props_ms = listing.props_pages.1.as_millis() as u64,
+                delta_pages = listing.delta_pages.0,
+                delta_ms = listing.delta_pages.1.as_millis() as u64,
+                per_page,
+                total_ms = listing.started.elapsed().as_millis() as u64,
+                "first listing done"
+            );
             return Ok(Step::Done);
         } else {
             listings.remove(&folder.id);
