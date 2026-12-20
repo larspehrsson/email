@@ -10765,7 +10765,8 @@ describe('a conversation as a chat', () => {
       await box.press('Escape');
       await page.locator('.chat-editing').waitFor({ state: 'detached' });
       assert.equal(await box.inputValue(), '');
-      assert.equal(await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).filter((o) => o.edit).length), 0, 'canceled');
+      // Canceled (taken back before it was queued, as soon as it is).
+      await page.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).every((o) => !o.edit));
 
       // With something written in the box: set aside (its draft left as it was), back once sent.
       await box.click();
