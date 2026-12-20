@@ -10887,6 +10887,37 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a chat’s draft that can’t be saved says so once, not at each pause in typing', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const box = page.locator('.chat-box textarea');
+      await page.evaluate(() => localStorage.setItem('mock.draftSaveError', 'The disk is full.'));
+      await box.click();
+      await page.keyboard.type('First words');
+      const toast = page.locator('.toast', { hasText: 'The disk is full.' });
+      await toast.waitFor();
+      await toast.locator('.toast-close').click();
+      await toast.waitFor({ state: 'detached' });
+      // Another pause, still failing: no second toast.
+      await box.press('End');
+      await page.keyboard.type(' and more');
+      await page.waitForTimeout(2500);
+      assert.equal(await toast.count(), 0);
+      // Saved again, then failing again: said once more.
+      await page.evaluate(() => localStorage.removeItem('mock.draftSaveError'));
+      await page.keyboard.type('.');
+      await page.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).some((r) => r.draft.chat?.text === 'First words and more.'));
+      await page.evaluate(() => localStorage.setItem('mock.draftSaveError', 'The disk is full.'));
+      await page.keyboard.type('!');
+      await toast.waitFor();
+      await page.evaluate(() => localStorage.removeItem('mock.draftSaveError'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a chat’s draft and what is done meanwhile take turns: written, sent or a bubble chosen while it is put back, edited in a compose window, or a send that fails', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {

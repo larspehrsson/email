@@ -3800,6 +3800,9 @@ export function createMockBackend(): Backend {
     },
     async save_draft({ id, request }) {
       await sleep(5);
+      // `mock.draftSaveError`: a draft the core won't save.
+      const refused = localStorage.getItem('mock.draftSaveError');
+      if (refused) throw refused;
       const all = loadMockDrafts();
       const did = id ?? Math.max(0, ...Object.keys(all).map(Number)) + 1;
       all[did] = request;

@@ -681,6 +681,8 @@ export function ChatView(props: {
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   /** The chat's draft, in turn: none once a compose window has saved it (Edit draft), without
    *  its chat part, or it's gone; then it's left to that window, and the chat starts another. */
+  /** The last save of the box's draft failed (its toast shown). */
+  let saveFailed = false;
   async function ownDraft(): Promise<number | null> {
     if (kept.id == null) return null;
     const d = (await api.openDraft(kept.id).catch(() => null)) as ComposeState | null;
@@ -705,8 +707,11 @@ export function ChatView(props: {
           kept.id = null;
           await api.deleteDraft(id);
         }
+        saveFailed = false;
       } catch (e) {
-        showToast({ kind: 'error', text: errorMessage(e) });
+        // Once, not at each pause in typing, until a save works again.
+        if (!saveFailed) showToast({ kind: 'error', text: errorMessage(e) });
+        saveFailed = true;
       }
     });
   }
