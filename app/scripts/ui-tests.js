@@ -10951,6 +10951,29 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('an edited chat message’s caret shows its edit’s message whole: what it quotes too', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Hike on Sunday?');
+      const janes = page.locator('.chat-row', { hasText: 'can we start early' });
+      await janes.locator('.chat-edited-mark').waitFor();
+      const more = janes.locator('.chat-more');
+      assert.equal(await more.isEnabled(), true, 'there is more to it');
+      await janes.hover();
+      await more.click();
+      await janes.locator('.chat-bubble.whole').waitFor();
+      const whole = await janes.locator('.chat-bubble').innerText();
+      assert.match(whole, /back by 2\./, 'the quote of what it corrects');
+      assert.match(whole, /back by 3\./);
+      await more.click();
+      await janes.locator('.chat-bubble.whole').waitFor({ state: 'detached' });
+      assert.doesNotMatch(await janes.locator('.chat-bubble').innerText(), /back by 2/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a chat message edited twice within the time to undo: Undo takes back the newer, the one shown, and the earlier still goes', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
