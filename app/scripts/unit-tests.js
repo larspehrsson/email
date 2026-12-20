@@ -819,3 +819,14 @@ test('each Linux row links its architecture’s Flatpak, with how to install it'
   assert.doesNotMatch(row('x86-64'), /aarch64\.flatpak/);
   for (const system of ['x86-64', 'ARM64']) assert.match(row(system), /flatpak install --user --reinstall/);
 });
+
+test('each user-select in the styles has its -webkit- form too (WebKit, the Linux app, reads only that)', () => {
+  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+  const missing = [];
+  for (const m of css.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+    const plain = [...m[2].matchAll(/(?<![-\w])user-select:\s*([\w-]+)/g)].map((x) => x[1]).sort();
+    const webkit = [...m[2].matchAll(/-webkit-user-select:\s*([\w-]+)/g)].map((x) => x[1]).sort();
+    if (plain.join() !== webkit.join()) missing.push(m[1].trim().split('\n').pop());
+  }
+  assert.deepEqual(missing, []);
+});
