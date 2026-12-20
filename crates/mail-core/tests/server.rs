@@ -180,6 +180,11 @@ async fn app(s: &Servers, user: &str) -> App {
 
 /// `app`, downloading bodies in the background or only when a message is opened.
 async fn app_with(s: &Servers, user: &str, download_bodies: bool) -> App {
+    app_polling(s, user, download_bodies, Duration::from_secs(600)).await
+}
+
+/// `app_with`, asking the Inbox every `inbox_poll` where the server has no IDLE.
+async fn app_polling(s: &Servers, user: &str, download_bodies: bool, inbox_poll: Duration) -> App {
     let dir = std::env::temp_dir().join(format!("mail-server-test-{}", user.split('@').next().unwrap()));
     let _ = std::fs::remove_dir_all(&dir);
     // Small header chunks, so a modest mailbox already takes several; one body worker; the
@@ -188,7 +193,7 @@ async fn app_with(s: &Servers, user: &str, download_bodies: bool) -> App {
         &dir,
         Secrets::memory(),
         Arc::new(mail_core::sync::chunked::ChunkedNewestFirst::new(40)),
-        SyncOptions { body_workers: 1, download_bodies, refresh_interval: Duration::from_secs(600) },
+        SyncOptions { body_workers: 1, download_bodies, refresh_interval: Duration::from_secs(600), inbox_poll },
     )
     .expect("opening the store");
     let account = core
@@ -1274,6 +1279,26 @@ async fn reading_a_large_folder_keeps_only_what_it_needs() {
     let (mb, headers) = memory_peak(c.fetch_headers_seq("1:5000")).await;
     assert_eq!(headers.unwrap().len(), 5_000);
     assert!(mb < 8.0, "{mb:.1} MB at once for the headers");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_idle_new_mail_in_the_inbox_comes_by_its_own_poll_between_passes() {
+    let Some(mut s) = servers() else { return };
+    let user = new_user("no-idle");
+    let mut other = other_client(&s, &user).await;
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Before", 1), None).await;
+    // A server that can't tell of new mail (as Microsoft Graph can't): no IDLE.
+    let relay = DroppingRelay::start(s.imap.clone()).await;
+    relay.rewrite(" IDLE", "");
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app_polling(&s, &user, true, Duration::from_secs(2)).await;
+    folders_listed(&a).await;
+    until("the first message", 30, || a.subjects(FolderRole::Inbox) == ["Before"]).await;
+    // Past the first pass (its count check would find it).
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    // The next pass is ten minutes away: the Inbox's own poll brings it.
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "After", 2), None).await;
+    until("new mail by the Inbox's poll", 15, || a.subjects(FolderRole::Inbox).first().map(String::as_str) == Some("After")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

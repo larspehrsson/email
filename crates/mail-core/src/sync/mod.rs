@@ -147,11 +147,14 @@ pub struct SyncOptions {
     pub body_workers: usize,
     pub download_bodies: bool,
     pub refresh_interval: Duration,
+    /// Where the server can't tell of new mail itself (no IDLE: Microsoft Graph), how often
+    /// the Inbox alone is asked between passes.
+    pub inbox_poll: Duration,
 }
 
 impl Default for SyncOptions {
     fn default() -> Self {
-        SyncOptions { body_workers: 3, download_bodies: true, refresh_interval: Duration::from_secs(60) }
+        SyncOptions { body_workers: 3, download_bodies: true, refresh_interval: Duration::from_secs(60), inbox_poll: Duration::from_secs(30) }
     }
 }
 
@@ -887,6 +890,14 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
                     }
                     _ = shared.refresh.notified() => continue,
                     _ = tokio::time::sleep_until(refresh) => break,
+                    // No push for new mail: the Inbox alone, sooner than the next pass (one
+                    // request through Graph; the whole pass lists every folder too).
+                    _ = tokio::time::sleep(shared.options.inbox_poll), if !conn.pushes() => {
+                        if let Some(inbox) = folders.iter().find(|f| f.role == Some(FolderRole::Inbox)) {
+                            shared.dirty.lock().unwrap().insert(inbox.id);
+                        }
+                        continue;
+                    }
                 }
             };
             let folder = folders.iter().find(|f| f.id == next).expect("planned folder exists");
