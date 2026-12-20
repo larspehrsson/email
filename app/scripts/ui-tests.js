@@ -7879,6 +7879,31 @@ describe('move list', () => {
       await close();
     }
   });
+
+  test('what is typed stays when the open message changes meanwhile (marked read as its body comes)', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => window.__bodyDelay(1100));
+      const row = page.locator('.folder-layer .row.unread').first();
+      await row.click();
+      // The bar's, there while the body loads.
+      await page.locator('.reader [aria-label^="Move to"]').first().click({ timeout: 800 });
+      const filter = page.locator('.move-picker .mp-filter');
+      await filter.fill('Receipts');
+      await page.locator('.move-picker .mp-row', { hasText: 'Receipts' }).first().waitFor();
+      // The body comes, and with it the message is read: the same picker, still filtered.
+      await page.locator('.folder-layer .row.selected:not(.unread)').waitFor({ timeout: 5000 });
+      await page.waitForTimeout(300);
+      assert.equal(await filter.inputValue(), 'Receipts');
+      const names = await page.locator('.move-picker .mp-row .mp-name').allTextContents();
+      assert.ok(names.length > 0 && names.every((n) => /Receipts/.test(n)), names.join(' | '));
+      await page.keyboard.press('Enter');
+      await page.locator('.toast', { hasText: 'Moved to Receipts' }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe('several messages', () => {
@@ -10676,6 +10701,414 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('what is written in a chat’s box is kept as a draft: back when you return to the chat, also after a restart; sent, it is gone', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const box = page.locator('.chat-box textarea');
+      const answering = page.locator('.chat-answering .chat-answer-text');
+      /** The drafts kept (the mock's), as their texts in the box. */
+      const drafts = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).map((r) => r.draft.chat?.text ?? null));
+      // Chats as it is, to compare once there are drafts.
+      const chatsButton = page.locator('.sidebar-top-btns button[aria-label^="Chats"]');
+      const chatRows = () =>
+        page.locator('.chat-list-row').evaluateAll((rows) => rows.map((r) => `${r.querySelector('.chat-list-subject').textContent} | ${r.querySelector('.chat-list-snippet').textContent}`));
+      await chatsButton.click();
+      await page.locator('.chat-list-row').first().waitFor();
+      const chatsBefore = await chatRows();
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await page.locator('.folder-layer .row', { hasText: 'Seed library' }).first().click();
+      await page.locator('.chat-row').first().waitFor();
+      // Reply on the first bubble, two lines written, a picture pasted.
+      const first = page.locator('.chat-row').first();
+      await first.locator('.chat-p').first().waitFor();
+      await first.locator('.chat-bubble').click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Reply$/ }).click();
+      await answering.waitFor();
+      const answer = await answering.innerText();
+      await box.click();
+      await page.keyboard.type('Half a thought');
+      await page.keyboard.press('Shift+Enter');
+      // Saved a moment after typing stops; typing on joins it, in the same box.
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).length === 1);
+      await page.waitForTimeout(300);
+      await page.keyboard.type('and the rest');
+      assert.equal(await box.inputValue(), 'Half a thought\nand the rest');
+      assert.ok(await box.evaluate((el) => el === document.activeElement), 'still in the box');
+      await page.evaluate(async () => {
+        const c = document.createElement('canvas');
+        c.width = 40;
+        c.height = 30;
+        c.getContext('2d').fillRect(0, 0, 40, 30);
+        const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+        const dt = new DataTransfer();
+        dt.items.add(new File([blob], 'shot.png', { type: 'image/png' }));
+        document.querySelector('.chat-box textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      });
+      await page.locator('.chat-pasted img').waitFor();
+      const isBack = async () => {
+        await page.locator('.chat-row').first().waitFor();
+        await page.waitForFunction(() => document.querySelector('.chat-box textarea')?.value === 'Half a thought\nand the rest');
+        assert.equal(await answering.innerText(), answer);
+        await page.locator('.chat-pasted img').waitFor();
+      };
+      // Another conversation, and back: at once, before it was saved.
+      await page.locator('.folder-layer .row', { hasText: 'Hike on Sunday?' }).first().click();
+      await page.locator('.chat-box').waitFor({ state: 'detached' });
+      await page.locator('.folder-layer .row', { hasText: 'Seed library' }).first().click();
+      await isBack();
+      // Another chat: its box its own, each kept.
+      await openChat(page, 'Hike on Sunday?');
+      assert.equal(await box.inputValue(), '');
+      assert.equal(await page.locator('.chat-answering').count(), 0);
+      await box.click();
+      await page.keyboard.type('See you at 9');
+      await page.locator('.folder-layer .row', { hasText: 'Seed library' }).first().click();
+      await isBack();
+      await page.locator('.folder-layer .row', { hasText: 'Hike on Sunday?' }).first().click();
+      await page.waitForFunction(() => document.querySelector('.chat-box textarea')?.value === 'See you at 9');
+      // Another folder, and back.
+      await page.locator('.folder-layer .row', { hasText: 'Seed library' }).first().click();
+      await isBack();
+      const folderName = (await page.locator('.sidebar .folder.selected').innerText()).trim().split('\n')[0];
+      await page.locator('.sidebar button.folder', { hasText: /^Sent/ }).first().click();
+      await page.locator('.chat-box').waitFor({ state: 'detached' });
+      // Both in Drafts, as replies, like any draft.
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).length === 2);
+      assert.deepEqual((await drafts()).sort(), ['Half a thought\nand the rest', 'See you at 9']);
+      await page.locator('.sidebar button.folder', { hasText: /^Drafts/ }).first().click();
+      await page.locator('.folder-layer .row', { hasText: 'Half a thought' }).first().waitFor();
+      await page.locator('.folder-layer .row', { hasText: 'See you at 9' }).first().waitFor();
+      await page.locator('.sidebar button.folder', { hasText: folderName }).first().click();
+      await page.locator('.folder-layer .row', { hasText: 'Seed library' }).first().click();
+      await isBack();
+      // After a restart too, the picture and the bubble answered with it.
+      await page.reload();
+      await page.locator('.folder-layer .row', { hasText: 'Seed library' }).first().click();
+      await isBack();
+      // A draft isn't something said: Chats keeps its order, without either one in it.
+      await chatsButton.click();
+      await page.locator('.chat-list-row').first().waitFor();
+      const chatsAfter = await chatRows();
+      assert.deepEqual(chatsAfter.filter((r) => chatsBefore.includes(r)), chatsBefore);
+      assert.ok(chatsAfter.every((r) => !r.includes('Half a thought') && !r.includes('See you at 9')), chatsAfter.join('\n'));
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await page.locator('.folder-layer .row', { hasText: 'Seed library' }).first().click();
+      await isBack();
+      // Sent: its draft goes (Hike's stays).
+      await box.press('Enter');
+      await page.locator('.chat-answering').waitFor({ state: 'detached' });
+      assert.equal(await box.inputValue(), '');
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).length === 1);
+      assert.deepEqual(await drafts(), ['See you at 9']);
+      await page.locator('.folder-layer .row', { hasText: 'Hike on Sunday?' }).first().click();
+      await page.waitForFunction(() => document.querySelector('.chat-box textarea')?.value === 'See you at 9');
+      await page.locator('.folder-layer .row', { hasText: 'Seed library' }).first().click();
+      await page.locator('.chat-row').first().waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(await box.inputValue(), '');
+      // Emptied by hand: its draft goes too.
+      await page.locator('.folder-layer .row', { hasText: 'Hike on Sunday?' }).first().click();
+      await page.waitForFunction(() => document.querySelector('.chat-box textarea')?.value === 'See you at 9');
+      await box.fill('');
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).length === 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a chat message edited (#149): Edit on one’s own puts it in the box; sent, its bubble shows the new text, marked “edited”, the earlier a click away; Undo; a received edit too; Chats unchanged', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      // Chats as it is: an edit doesn't move a chat, nor show as its newest message.
+      const chatRows = () =>
+        page.locator('.chat-list-row').evaluateAll((rows) => rows.map((r) => `${r.querySelector('.chat-list-subject').textContent} | ${r.querySelector('.chat-list-snippet').textContent}`));
+      await openChat(page, 'Saturday');
+      await openChat(page, 'Hike on Sunday?');
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
+      await page.locator('.chat-list-row').nth(1).waitFor();
+      const chatsBefore = await chatRows();
+      assert.ok(chatsBefore.every((r) => !r.includes('✏')), chatsBefore.join('\n'));
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await page.locator('.folder-layer .row', { hasText: 'Hike on Sunday?' }).first().click();
+      await page.locator('.chat-row').first().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      const box = page.locator('.chat-box textarea');
+      const bubble = (text) => page.locator('.chat-row', { hasText: text });
+      // Jane's correction, received: her bubble says so, and isn't one of its own.
+      const janes = bubble('can we start early');
+      await janes.locator('.chat-edited-mark').waitFor();
+      assert.match(await janes.locator('.chat-bubble').innerText(), /back by 3\./);
+      assert.doesNotMatch(await janes.locator('.chat-bubble').innerText(), /back by 2/);
+      assert.equal(await page.locator('.chat-row', { hasText: 'can we start early' }).count(), 1);
+      await janes.locator('.chat-edited-mark').click();
+      assert.match(await janes.locator('.chat-versions').innerText(), /back by 2\./);
+      await janes.locator('.chat-edited-mark').click();
+      await janes.locator('.chat-versions').waitFor({ state: 'detached' });
+      const rows = await page.locator('.chat-row').count();
+
+      // Edit on one's own: its text in the box; sent, then taken back with Undo.
+      // (By its id: its text changes.)
+      const mine = page.locator(`.chat-row[data-mid="${await bubble('7:30 at the trailhead').getAttribute('data-mid')}"]`);
+      const edit = async () => {
+        await mine.locator('.chat-bubble').click({ button: 'right' });
+        await page.locator('.ctx-menu .vm-item', { hasText: /^Edit$/ }).click();
+        await page.locator('.chat-editing').waitFor();
+      };
+      // Someone else's has no Edit.
+      await janes.locator('.chat-bubble').click({ button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      assert.equal(await page.locator('.ctx-menu .vm-item', { hasText: /^Edit$/ }).count(), 0);
+      await page.keyboard.press('Escape');
+      await edit();
+      assert.match(await box.inputValue(), /^Count me in too\.\s+7:30 at the trailhead\? I’ll bring the map\.$/);
+      await box.fill('Count me in too.\n7:45 at the trailhead? I’ll bring the map.');
+      await box.press('Enter');
+      await page.locator('.chat-editing').waitFor({ state: 'detached' });
+      assert.equal(await box.inputValue(), '');
+      await mine.locator('.chat-edited-mark').waitFor();
+      assert.match(await mine.locator('.chat-bubble').innerText(), /7:45 at the trailhead/);
+      await mine.locator('.chat-edited .chat-undo').click();
+      await mine.locator('.chat-edited').waitFor({ state: 'detached' });
+      assert.match(await mine.locator('.chat-bubble').innerText(), /7:30 at the trailhead/);
+      // Taken back: the edit is in the box again; Esc stops it.
+      await page.locator('.chat-editing').waitFor();
+      assert.match(await box.inputValue(), /7:45/);
+      await box.press('Escape');
+      await page.locator('.chat-editing').waitFor({ state: 'detached' });
+      assert.equal(await box.inputValue(), '');
+      // Canceled (taken back before it was queued, as soon as it is).
+      await page.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).every((o) => !o.edit));
+
+      // With something written in the box: set aside (its draft left as it was), back once sent.
+      await box.click();
+      await page.keyboard.type('Unsent words');
+      await page.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).some((r) => r.draft.chat?.text === 'Unsent words'));
+      await edit();
+      await box.fill('Count me in too.\n7:45 at the trailhead? I’ll bring the map.');
+      await page.waitForTimeout(2000);
+      assert.deepEqual(await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).map((r) => r.draft.chat?.text)), ['Unsent words']);
+      await box.press('Enter');
+      await page.waitForFunction(() => document.querySelector('.chat-box textarea')?.value === 'Unsent words');
+      // Sent as an edit: a reply with ✏️ and the new text under a quote of the old.
+      await page.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).some((o) => o.edit));
+      const sent = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).find((o) => o.edit).html);
+      assert.match(sent, /^<blockquote[^>]*><p>Count me in too\.<\/p><p>7:30 at the trailhead\? I’ll bring the map\.<\/p><\/blockquote><p>✏️ Count me in too\.<\/p><p>7:45/);
+      // Its copy in: still the one bubble, the new text in it, the earlier a click away.
+      await page.waitForTimeout(1500);
+      assert.equal(await page.locator('.chat-row').count(), rows);
+      assert.match(await mine.locator('.chat-bubble').innerText(), /7:45 at the trailhead/);
+      await mine.locator('.chat-edited-mark').click();
+      assert.match(await mine.locator('.chat-versions').innerText(), /7:30 at the trailhead/);
+      // Chats keeps its order, without the edits.
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
+      await page.locator('.chat-list-row').first().waitFor();
+      const chatsAfter = await chatRows();
+      assert.ok(chatsAfter.every((r) => !r.includes('✏') && !r.includes('7:45')), chatsAfter.join('\n'));
+      assert.deepEqual(chatsAfter.map((r) => r.split(' | ')[0]), chatsBefore.map((r) => r.split(' | ')[0]));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a chat message edited twice within the time to undo: Undo takes back the newer, the one shown, and the earlier still goes', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Hike on Sunday?');
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      const box = page.locator('.chat-box textarea');
+      const mine = page.locator(`.chat-row[data-mid="${await page.locator('.chat-row', { hasText: '7:30 at the trailhead' }).getAttribute('data-mid')}"]`);
+      const editTo = async (time) => {
+        await mine.locator('.chat-bubble').click({ button: 'right' });
+        await page.locator('.ctx-menu .vm-item', { hasText: /^Edit$/ }).click();
+        await page.locator('.chat-editing').waitFor();
+        await box.fill(`Count me in too.\n${time} at the trailhead? I’ll bring the map.`);
+        await box.press('Enter');
+        await page.locator('.chat-editing').waitFor({ state: 'detached' });
+        await mine.locator('.chat-bubble', { hasText: `${time} at the trailhead` }).waitFor();
+      };
+      await editTo('7:45');
+      await editTo('8:00');
+      assert.match(await mine.locator('.chat-bubble').innerText(), /8:00 at the trailhead/);
+      // Undo: the 8:00 edit taken back (in the box again), the bubble back to 7:45.
+      await mine.locator('.chat-edited .chat-undo').click();
+      await page.locator('.chat-editing').waitFor();
+      assert.match(await box.inputValue(), /8:00/);
+      await mine.locator('.chat-bubble', { hasText: '7:45 at the trailhead' }).waitFor();
+      assert.doesNotMatch(await mine.locator('.chat-bubble').innerText(), /8:00/);
+      await box.press('Escape');
+      // Only the 7:45 edit is queued.
+      await page.waitForFunction(() => {
+        const edits = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).filter((o) => o.edit);
+        return edits.length === 1 && edits[0].html.includes('7:45') && !edits[0].html.includes('8:00');
+      });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a chat edit the server refuses (#149): the message as it was, why on its bubble, and Edit puts the edit back in the box', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Hike on Sunday?');
+      const box = page.locator('.chat-box textarea');
+      const mine = page.locator(`.chat-row[data-mid="${await page.locator('.chat-row', { hasText: '7:30 at the trailhead' }).getAttribute('data-mid')}"]`);
+      await page.evaluate(() => window.__failSends('535 Authentication failed'));
+      await mine.locator('.chat-bubble').click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Edit$/ }).click();
+      await box.fill('Count me in too.\n7:45 at the trailhead? I’ll bring the map.');
+      await box.press('Enter');
+      const failed = mine.locator('.chat-meta', { hasText: "Couldn't send" });
+      await failed.waitFor({ timeout: 15000 });
+      assert.match(await failed.innerText(), /^Couldn't send: 535 Authentication failed\s*·\s*Edit$/);
+      assert.match(await mine.locator('.chat-bubble').innerText(), /7:30 at the trailhead/);
+      assert.equal(await mine.locator('.chat-edited').count(), 0);
+      await failed.getByRole('button', { name: 'Edit' }).click();
+      await page.locator('.chat-editing').waitFor();
+      assert.match(await box.inputValue(), /7:45 at the trailhead/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a chat’s draft that can’t be saved says so once, not at each pause in typing', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const box = page.locator('.chat-box textarea');
+      await page.evaluate(() => localStorage.setItem('mock.draftSaveError', 'The disk is full.'));
+      await box.click();
+      await page.keyboard.type('First words');
+      const toast = page.locator('.toast', { hasText: 'The disk is full.' });
+      await toast.waitFor();
+      await toast.locator('.toast-close').click();
+      await toast.waitFor({ state: 'detached' });
+      // Another pause, still failing: no second toast.
+      await box.press('End');
+      await page.keyboard.type(' and more');
+      await page.waitForTimeout(2500);
+      assert.equal(await toast.count(), 0);
+      // Saved again, then failing again: said once more.
+      await page.evaluate(() => localStorage.removeItem('mock.draftSaveError'));
+      await page.keyboard.type('.');
+      await page.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).some((r) => r.draft.chat?.text === 'First words and more.'));
+      await page.evaluate(() => localStorage.setItem('mock.draftSaveError', 'The disk is full.'));
+      await page.keyboard.type('!');
+      await toast.waitFor();
+      await page.evaluate(() => localStorage.removeItem('mock.draftSaveError'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a chat’s draft and what is done meanwhile take turns: written, sent or a bubble chosen while it is put back, edited in a compose window, or a send that fails', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const box = page.locator('.chat-box textarea');
+      const answering = page.locator('.chat-answering .chat-answer-text');
+      const drafts = () =>
+        page.evaluate(() =>
+          Object.values(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}'))
+            .map((r) => r.draft.chat?.text ?? null)
+            .sort(),
+        );
+      const draftsAre = (want) =>
+        page.waitForFunction(
+          (want) => JSON.stringify(Object.values(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).map((r) => r.draft.chat?.text ?? null).sort()) === JSON.stringify(want),
+          want,
+        );
+      const away = async () => {
+        await page.locator('.folder-layer .row', { hasText: 'Hike on Sunday?' }).first().click();
+        await page.locator('.chat-box').waitFor({ state: 'detached' });
+      };
+      /** Back to the chat, its draft slow to come (a busy core). */
+      const slowBack = async () => {
+        await page.evaluate(() => localStorage.setItem('mock.draftDelay', '1500'));
+        await page.locator('.folder-layer .row', { hasText: 'Seed library' }).first().click();
+        await page.locator('.chat-row').first().waitFor();
+      };
+      const fast = () => page.evaluate(() => localStorage.removeItem('mock.draftDelay'));
+      await box.click();
+      await page.keyboard.type('Old words');
+      await draftsAre(['Old words']);
+      await away();
+      // Written while it's being put back, and closed at once: what was written is kept.
+      await slowBack();
+      await box.click();
+      await page.keyboard.type('New words');
+      await away();
+      await fast();
+      await draftsAre(['New words']);
+      await page.locator('.folder-layer .row', { hasText: 'Seed library' }).first().click();
+      await page.waitForFunction(() => document.querySelector('.chat-box textarea')?.value === 'New words');
+      await away();
+      // A bubble chosen meanwhile stays chosen; the text comes back with it.
+      await slowBack();
+      const first = page.locator('.chat-row').first();
+      await first.locator('.chat-bubble').click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Reply$/ }).click();
+      await answering.waitFor();
+      const answer = await answering.innerText();
+      await page.waitForFunction(() => document.querySelector('.chat-box textarea')?.value === 'New words');
+      await page.waitForTimeout(300);
+      assert.equal(await answering.innerText(), answer);
+      await page.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).some((r) => r.draft.chat?.answering));
+      await fast();
+      await away();
+      // Sent meanwhile: its draft goes with it, and nothing comes back into the box.
+      await slowBack();
+      await box.click();
+      await page.keyboard.type('Sent now');
+      await box.press('Enter');
+      await fast();
+      await draftsAre([]);
+      await page.waitForTimeout(2000);
+      assert.equal(await box.inputValue(), '');
+      assert.deepEqual(await drafts(), []);
+      // Saved from a compose window (Edit draft: without its chat part): left to it, and the
+      // chat starts another.
+      await page.keyboard.type('Mine');
+      await draftsAre(['Mine']);
+      await page.evaluate(() => {
+        const all = JSON.parse(localStorage.getItem('mock.drafts'));
+        for (const r of Object.values(all)) delete r.draft.chat;
+        localStorage.setItem('mock.drafts', JSON.stringify(all));
+      });
+      await page.keyboard.type(' more');
+      await draftsAre(['Mine more', null]);
+      // Not sent, and something else written meanwhile: the new draft stays the box's, and what
+      // didn't go stays in Drafts as an ordinary draft (not lost).
+      await page.evaluate(() => {
+        localStorage.setItem('mock.sendDelay', '4000');
+        localStorage.setItem('mock.sendError', 'The server is not answering.');
+      });
+      await box.press('Enter');
+      await page.waitForFunction(() => document.querySelector('.chat-box textarea')?.value === '');
+      await page.keyboard.type('Second try');
+      await draftsAre(['Mine more', 'Second try', null]);
+      await page.locator('.toast', { hasText: 'The server is not answering. What you wrote is in Drafts.' }).waitFor();
+      await draftsAre(['Second try', null, null]);
+      assert.ok(
+        await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.drafts'))).some((r) => !r.draft.chat && r.html.includes('Mine more'))),
+        'the reply that did not go is in Drafts',
+      );
+      assert.equal(await box.inputValue(), 'Second try');
+      await page.evaluate(() => {
+        localStorage.removeItem('mock.sendDelay');
+        localStorage.removeItem('mock.sendError');
+      });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a picture pasted into the box: a thumbnail over it, sent in the reply; Undo brings it back', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
@@ -10737,7 +11170,8 @@ describe('a conversation as a chat', () => {
       assert.equal(await page.locator('.chat-box textarea').getAttribute('placeholder'), 'Reply to everyone…');
       assert.deepEqual((await bubbles(page)).map(([, text]) => text), [
         'Anyone up for the ridge trail on Sunday? Weather looks perfect.',
-        'Oh, and can we start early? I need to be back by 2.',
+        // (Corrected by her a minute later: an edit, #149.)
+        'Oh, and can we start early? I need to be back by 3.\n\nedited',
         'Count me in too.\n\n7:30 at the trailhead? I’ll bring the map.',
         '7:30 it is. I’ll bring snacks.',
       ]);

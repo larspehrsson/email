@@ -2196,6 +2196,10 @@ impl Core {
             if let Some(e) = &msg.reaction {
                 msg.html = format!("{}{}", msg.html, compose::reaction_html(e));
             }
+            // An edit corrects the message it replies to, its text only (#149).
+            if req.edit && req.attachments.is_empty() && req.forwarding.is_none() {
+                msg.edit_of = msg.in_reply_to.clone();
+            }
         }
         Ok(msg)
     }
@@ -3277,6 +3281,7 @@ impl Core {
                     attachments: Vec::new(),
                     replying_to: None,
                     reaction: None,
+                    edit: false,
                     forwarding: None,
                     forward_attachments: Vec::new(),
                     forward_messages: Vec::new(),
@@ -4752,6 +4757,107 @@ mod chat_tests {
         assert!(core.list_chats(None, &[], 0, 50).unwrap().threads.is_empty());
         // Marked on this computer (a server that keeps no keywords): listed all the same.
         assert_eq!(core.list_chats(None, &[thread], 0, 50).unwrap().threads.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A reply being written in a chat (its box is kept as a draft, #164) isn't something said
+    /// yet: it doesn't move the chat to the top of Chats, isn't shown as its newest message,
+    /// and doesn't take its mark. The conversation still has it, for the chat to find.
+    #[test]
+    fn a_chats_draft_doesnt_move_it_or_show_as_said() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-draft-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Core::open(&dir, Secrets::memory()).unwrap();
+        let acct = core.store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
+        let folder = |raw: &str, role| ListedFolder { raw_name: raw.into(), path: vec![raw.into()], role: Some(role), selectable: true };
+        core.store.sync_folder_list(acct.id, &[folder("INBOX", FolderRole::Inbox), folder("Drafts", FolderRole::Drafts)]).unwrap();
+        let inbox = core.store.folders(acct.id).unwrap().into_iter().find(|f| f.role == Some(FolderRole::Inbox)).unwrap().id;
+        let msg = |uid: u32, id: &str, re: Option<&str>, date: i64| HeaderRecord {
+            uid,
+            subject: "Lunch".into(),
+            from_addr: "jane.doe@example.net".into(),
+            message_id: Some(format!("{id}@example.net")),
+            in_reply_to: re.map(|r| format!("<{r}@example.net>")),
+            date,
+            ..Default::default()
+        };
+        core.store.upsert_headers(acct.id, inbox, &[msg(1, "a", None, 1_700_000_000), msg(2, "b", Some("a"), 1_700_000_100)], &std::collections::HashMap::new()).unwrap();
+        let ids = core.store.message_ids_for_uids(inbox, &[1, 2]).unwrap();
+        let thread = core.store.message_thread_id(ids[0]).unwrap().unwrap();
+        // A reply to the newest, kept as a draft (written now: newer than both).
+        let req: SendRequest = serde_json::from_value(serde_json::json!({
+            "accountId": acct.id, "to": [{ "addr": "jane.doe@example.net" }], "subject": "Re: Lunch",
+            "html": "<p>Half a thought</p>", "replyingTo": ids[1], "forwarding": null, "draft": { "chat": { "text": "Half a thought" } }, "listed": true,
+        }))
+        .unwrap();
+        let draft = core.save_draft(None, req).unwrap();
+        let scope = ThreadScope { all_folders: true, include_trash: false };
+        let view = core.thread_messages(thread, inbox, scope).unwrap();
+        assert!(view.messages.iter().any(|m| m.draft_id == Some(draft)), "in the conversation");
+
+        core.set_chat(thread, true).unwrap();
+        assert_eq!(core.store.chat_marks(thread).unwrap(), [(ids[1], inbox)], "the mark on the newest message, not the draft");
+        let chats = core.list_chats(None, &[], 0, 50).unwrap();
+        assert_eq!(chats.threads.len(), 1);
+        let t = &chats.threads[0];
+        assert_eq!((t.id, t.folder_id, t.message_count, t.date, t.latest_message_id), (thread, inbox, 2, 1_700_000_100, ids[1]));
+        assert_ne!(t.snippet.as_deref(), Some("Half a thought"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An edit of one's own message in a chat (#149): sent with `Chat-Edit` naming it, text only;
+    /// shown on it, and not something new said: the Chats list keeps its order and newest
+    /// message.
+    #[test]
+    fn a_chat_edit_goes_with_chat_edit_and_isnt_something_new_said() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-edit-send-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Core::open(&dir, Secrets::memory()).unwrap();
+        let acct = core.store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
+        let folder = |raw: &str, role| ListedFolder { raw_name: raw.into(), path: vec![raw.into()], role: Some(role), selectable: true };
+        core.store.sync_folder_list(acct.id, &[folder("INBOX", FolderRole::Inbox), folder("Sent", FolderRole::Sent)]).unwrap();
+        let folders = core.store.folders(acct.id).unwrap();
+        let inbox = folders.iter().find(|f| f.role == Some(FolderRole::Inbox)).unwrap().id;
+        let sent = folders.iter().find(|f| f.role == Some(FolderRole::Sent)).unwrap().id;
+        let msg = |uid: u32, id: &str, from: &str, re: Option<&str>, date: i64| HeaderRecord {
+            uid,
+            subject: "Lunch".into(),
+            from_addr: from.into(),
+            message_id: Some(format!("{id}@example.net")),
+            in_reply_to: re.map(|r| format!("<{r}@example.net>")),
+            date,
+            ..Default::default()
+        };
+        core.store.upsert_headers(acct.id, inbox, &[msg(1, "a", "jane.doe@example.net", None, 1_700_000_000)], &std::collections::HashMap::new()).unwrap();
+        core.store.upsert_headers(acct.id, sent, &[msg(1, "b", "john.doe@example.com", Some("a"), 1_700_000_100)], &std::collections::HashMap::new()).unwrap();
+        let (a, b) = (core.store.message_ids_for_uids(inbox, &[1]).unwrap()[0], core.store.message_ids_for_uids(sent, &[1]).unwrap()[0]);
+        let thread = core.store.message_thread_id(a).unwrap().unwrap();
+        let req = |extra: serde_json::Value| -> SendRequest {
+            let mut v = serde_json::json!({
+                "accountId": acct.id, "to": [{ "addr": "jane.doe@example.net" }], "subject": "Re: Lunch",
+                "html": "<blockquote><p>See you at 12</p></blockquote><p>\u{270f}\u{fe0f} See you at 1</p>", "replyingTo": b, "edit": true, "forwarding": null, "draft": null,
+            });
+            v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(v).unwrap()
+        };
+        let edit = core.outgoing_of(&acct, &req(serde_json::json!({}))).unwrap();
+        assert_eq!(edit.edit_of.as_deref(), Some("b@example.net"));
+        let raw = compose::build(&edit, "c@example.com", 1_700_000_200).unwrap();
+        assert!(String::from_utf8_lossy(&raw).contains("\r\nChat-Edit: b@example.net\r\n"), "{}", String::from_utf8_lossy(&raw));
+        // Text only, and only of the message it replies to.
+        assert_eq!(core.outgoing_of(&acct, &req(serde_json::json!({ "attachments": ["/tmp/x.png"] }))).map(|m| m.edit_of).ok().flatten(), None);
+        assert_eq!(core.outgoing_of(&acct, &req(serde_json::json!({ "replyingTo": null }))).unwrap().edit_of, None);
+        assert_eq!(core.outgoing_of(&acct, &req(serde_json::json!({ "edit": false }))).unwrap().edit_of, None);
+
+        // Its copy in Sent (the user's own: vouched for) is shown on what it edits.
+        let c = core.store.insert_local_copy(acct.id, sent, &raw, 0).unwrap();
+        let view = core.thread_messages(thread, inbox, ThreadScope { all_folders: true, include_trash: false }).unwrap();
+        assert_eq!(view.messages.iter().map(|m| (m.id, m.edits)).collect::<Vec<_>>(), [(a, None), (b, None), (c, Some(b))]);
+        core.set_chat(thread, true).unwrap();
+        assert_eq!(core.store.chat_marks(thread).unwrap(), [(b, sent)], "the mark on the message, not its edit");
+        let chats = core.list_chats(None, &[], 0, 50).unwrap();
+        let t = &chats.threads[0];
+        assert_eq!((t.message_count, t.date, t.latest_message_id), (2, 1_700_000_100, b));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

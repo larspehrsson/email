@@ -92,6 +92,7 @@ fn placed_summary(r: &rusqlite::Row) -> rusqlite::Result<MessageSummary> {
         sender_failed: r.get(16)?,
         reaction: None,
         replies_to: None,
+        edits: None,
     })
 }
 
@@ -180,7 +181,10 @@ CREATE TABLE IF NOT EXISTS messages (
     sender_auth     INTEGER,
     -- a reaction to the message it replies to (#131, `mime::reaction_of`): its emoji; '' it isn't
     -- one, NULL no body yet
-    reaction        TEXT
+    reaction        TEXT,
+    -- a chat edit (#149, `mime::edit_of`): the Message-ID of the message it corrects; '' it isn't
+    -- one, NULL no body yet. Whether it counts is decided where it's shown (`thread_messages`).
+    edit_of         TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS messages_gm ON messages(account_id, gm_msgid) WHERE gm_msgid IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_nobody ON messages(account_id, has_body, date DESC);
@@ -708,6 +712,15 @@ const MIGRATIONS: &[(&str, fn(&Connection) -> Result<()>)] = &[
     // the messages marked as a chat, indexed: Chats read every message each time (see `SCHEMA`)
     ("chat index", |db| {
         Ok(db.execute_batch("CREATE INDEX IF NOT EXISTS messages_chat ON messages(thread_id) WHERE keywords LIKE '% $chat %';")?)
+    }),
+    // what a chat edit corrects (#149), so a chat shows the new text in its place (filled in as
+    // bodies are stored; one stored before shows as the reply it also is)
+    ("chat edits", |db| {
+        let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='edit_of'")?.exists([])?;
+        if !has {
+            db.execute_batch("ALTER TABLE messages ADD COLUMN edit_of TEXT;")?;
+        }
+        Ok(())
     }),
 ];
 const SCHEMA_VERSION: i64 = BASE_VERSION + MIGRATIONS.len() as i64;
@@ -1278,6 +1291,21 @@ fn thread_summary(
 /// A message `{m}` is somewhere outside Trash and Spam.
 const LIVE: &str = "EXISTS (SELECT 1 FROM entries le JOIN folders lf ON lf.id = le.folder_id
                     WHERE le.message_id = {m}.id AND coalesce(lf.role, '') NOT IN ('trash', 'junk'))";
+
+/// Not a draft (`{m}` the messages alias): not one written here, not flagged \Draft (8,
+/// `flags::DRAFT`), not in Drafts. A chat's order, its newest message and its mark leave drafts out: a reply being
+/// written (a chat's box is saved as one, #164) isn't something said yet.
+const NOT_DRAFT: &str = "({m}.flags & 8) = 0 AND {m}.draft_id IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM entries de JOIN folders df ON df.id = de.folder_id
+                                    WHERE de.message_id = {m}.id AND df.role = 'drafts')";
+
+/// Not a chat edit that counts (#149, `{m}` the messages alias; the rule `thread_messages`
+/// applies: vouched for, of a message in the conversation from the same address): it changes
+/// what was said, so a chat's order, its newest message and its mark leave it out, as they do
+/// drafts. One that doesn't count is shown as the reply it is, and counts as one here too.
+const NOT_EDIT: &str = "NOT (coalesce({m}.edit_of, '') <> '' AND {m}.from_vouched IS 1
+                    AND EXISTS (SELECT 1 FROM messages et WHERE et.thread_id = {m}.thread_id AND et.id <> {m}.id
+                                AND et.message_id = {m}.edit_of AND lower(et.from_addr) = lower({m}.from_addr)))";
 
 /// Conversation scope filter over `messages m`; params ?2 = current folder, ?3 = all folders,
 /// ?4 = include Trash/Spam. See [`ThreadScope`].
@@ -2577,6 +2605,7 @@ impl Store {
                 sender_failed: r.get(16)?,
                 reaction: None,
                 replies_to: None,
+                edits: None,
             })
         })?;
         Ok(MessagePage { total, messages: rows.collect::<rusqlite::Result<_>>()?, hidden_trash: 0 })
@@ -2643,12 +2672,14 @@ impl Store {
         let db = self.rdb();
         let extra = serde_json::to_string(extra)?;
         let from = format!(
-            "messages m WHERE (?1 IS NULL OR m.account_id = ?1) AND {live}
+            "messages m WHERE (?1 IS NULL OR m.account_id = ?1) AND {live} AND {not_draft} AND {not_edit}
                AND m.thread_id IN (SELECT c.thread_id FROM messages c WHERE c.keywords LIKE '% {k} %' AND {live_c}
                                    UNION SELECT value FROM json_each(?2))",
             k = crate::tags::CHAT_KEYWORD,
             live = LIVE.replace("{m}", "m"),
             live_c = LIVE.replace("{m}", "c"),
+            not_draft = NOT_DRAFT.replace("{m}", "m"),
+            not_edit = NOT_EDIT.replace("{m}", "m"),
         );
         let page: Vec<(i64, i64)> = {
             let mut stmt = db.prepare_cached(&format!(
@@ -2664,17 +2695,21 @@ impl Store {
         } else {
             db.query_row(&format!("SELECT count(DISTINCT m.thread_id) FROM {from}"), params![account_id, extra], |r| r.get(0))?
         };
-        let mut place = db.prepare_cached(
+        let mut place = db.prepare_cached(&format!(
             "SELECT e.folder_id, lower(a.email) FROM messages m
                JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id JOIN accounts a ON a.id = f.account_id
-             WHERE m.thread_id = ?1 AND coalesce(f.role, '') NOT IN ('trash', 'junk')
+             WHERE m.thread_id = ?1 AND coalesce(f.role, '') NOT IN ('trash', 'junk') AND {} AND {}
              ORDER BY coalesce(f.role, '') = 'inbox' DESC, m.date DESC, m.id DESC LIMIT 1",
-        )?;
+            NOT_DRAFT.replace("{m}", "m"),
+            NOT_EDIT.replace("{m}", "m"),
+        ))?;
         let mut members = db.prepare_cached(&format!(
             "SELECT m.id, m.subject, m.from_name, m.from_addr, m.flags, m.has_attachments, m.snippet, m.message_id,
                     m.keywords, (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.to_addrs,
                     m.from_vouched IS 1, m.sender_auth IS 3
-             FROM messages m WHERE m.thread_id=?1 AND {SCOPE_FILTER} ORDER BY m.date, m.id"
+             FROM messages m WHERE m.thread_id=?1 AND {SCOPE_FILTER} AND {} AND {} ORDER BY m.date, m.id",
+            NOT_DRAFT.replace("{m}", "m"),
+            NOT_EDIT.replace("{m}", "m"),
         ))?;
         let scope = ThreadScope { all_folders: true, include_trash: false };
         let mut threads = Vec::with_capacity(page.len());
@@ -2726,10 +2761,14 @@ impl Store {
         let db = self.rdb();
         Ok(db
             .query_row(
-                "SELECT m.id, e.folder_id FROM messages m JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id
-                 WHERE m.thread_id = ?1 AND coalesce(f.role, '') NOT IN ('trash', 'junk')
-                   AND m.id NOT IN (SELECT value FROM json_each(?2))
-                 ORDER BY m.date DESC, m.id DESC, coalesce(f.role, '') = 'all' DESC LIMIT 1",
+                &format!(
+                    "SELECT m.id, e.folder_id FROM messages m JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id
+                     WHERE m.thread_id = ?1 AND coalesce(f.role, '') NOT IN ('trash', 'junk') AND {} AND {}
+                       AND m.id NOT IN (SELECT value FROM json_each(?2))
+                     ORDER BY m.date DESC, m.id DESC, coalesce(f.role, '') = 'all' DESC LIMIT 1",
+                    NOT_DRAFT.replace("{m}", "m"),
+                    NOT_EDIT.replace("{m}", "m"),
+                ),
                 params![thread_id, serde_json::to_string(except)?],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -2761,7 +2800,8 @@ impl Store {
                     nullif(m.reaction, ''),
                     (SELECT t.id FROM messages t WHERE t.thread_id = m.thread_id AND t.id <> m.id
                         AND t.message_id = CASE WHEN instr(m.in_reply_to, ' ') > 0 THEN substr(m.in_reply_to, 1, instr(m.in_reply_to, ' ') - 1) ELSE m.in_reply_to END
-                        ORDER BY t.id LIMIT 1)
+                        ORDER BY t.id LIMIT 1),
+                    nullif(m.edit_of, '')
              FROM messages m WHERE m.thread_id = ?1
              ORDER BY m.date, m.has_body DESC, m.id",
         )?;
@@ -2796,13 +2836,47 @@ impl Store {
                     sender_failed: r.get(20)?,
                     reaction: r.get(21)?,
                     replies_to: r.get(22)?,
+                    edits: None,
                 },
+                r.get::<_, Option<String>>(23)?,
             ))
         })?;
+        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        // Edits (#149), by Message-ID: each message's id here (the copy shown), sender and what it
+        // edits. An edit counts only from the address the message it edits came from, vouched for
+        // (the user's own are), so nobody outside the sender's domain can put words in their
+        // mouth (the domain is what's vouched for, not the person); one of an edit names the
+        // message first edited.
+        let mut by_mid: std::collections::HashMap<&str, (i64, String, Option<&str>)> = std::collections::HashMap::new();
+        for (mid, _, s, edit_of) in &rows {
+            if let Some(m) = mid {
+                by_mid.entry(m.as_str()).or_insert((s.id, s.from_addr.to_ascii_lowercase(), edit_of.as_deref()));
+            }
+        }
+        let edits_of = |s: &MessageSummary, edit_of: Option<&str>| -> Option<i64> {
+            if !s.from_vouched {
+                return None;
+            }
+            // (ASCII case, as SQL's `lower` in `NOT_EDIT`.)
+            let from = s.from_addr.to_ascii_lowercase();
+            let (mut id, mut next) = (None, edit_of);
+            for _ in 0..16 {
+                let Some(target) = next.and_then(|m| by_mid.get(m)) else { break };
+                // A link that doesn't count ends the chain at the one before: whether it's an
+                // edit at all goes by the message it names, as Chats has it (`NOT_EDIT`).
+                if target.1 != from || target.0 == s.id {
+                    break;
+                }
+                id = Some(target.0);
+                next = target.2;
+            }
+            id
+        };
+        let edits: Vec<Option<i64>> = rows.iter().map(|(_, _, s, edit_of)| edits_of(s, edit_of.as_deref())).collect();
         let mut seen = std::collections::HashSet::new();
         let mut view = ThreadView { messages: Vec::new(), hidden_other: 0, hidden_trash: 0, chat: false };
-        for row in rows {
-            let (mid, (in_folder, in_other, in_trash), summary) = row?;
+        for ((mid, (in_folder, in_other, in_trash), mut summary, _), edits) in rows.into_iter().zip(edits) {
+            summary.edits = edits;
             if !mid.is_none_or(|m| seen.insert(m)) {
                 continue;
             }
@@ -4313,11 +4387,12 @@ impl Store {
         let (vouched, auth) = self.sender_marks(id, raw)?;
         let list_id = crate::unsubscribe::list_headers_of(raw).list_id.unwrap_or_default();
         let reaction = crate::mime::reaction_of(raw).unwrap_or_default();
+        let edit_of = crate::mime::edit_of(raw).unwrap_or_default();
         self.db().execute(
             "UPDATE messages SET has_body=1, snippet=?2, has_attachments=?3, omitted=?4, attachments_stored=?5, body_indexed=0, head_indexed=0,
-                                 from_vouched=?6, list_id=?7, sender_auth=?8, reaction=?9
+                                 from_vouched=?6, list_id=?7, sender_auth=?8, reaction=?9, edit_of=?10
              WHERE id=?1",
-            params![id, snippet, has_attachments, omitted, stored, vouched, list_id, auth, reaction],
+            params![id, snippet, has_attachments, omitted, stored, vouched, list_id, auth, reaction, edit_of],
         )?;
         Ok(())
     }
@@ -6923,6 +6998,135 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A chat edit (#149) counts only from the address the message it edits came from, vouched
+    /// for, in the same conversation; an edit of an edit names the message first edited, and
+    /// the Message-ID may come with or without its angle brackets. The rest are ordinary replies.
+    #[test]
+    fn a_chat_edit_counts_only_from_its_messages_sender_vouched_for_in_the_conversation() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let mk = |uid: u32, mid: &str, from: &str, irt: Option<&str>| HeaderRecord {
+            uid,
+            subject: "Lunch".into(),
+            from_addr: from.into(),
+            message_id: Some(mid.into()),
+            in_reply_to: irt.map(|r| format!("<{r}>")),
+            refs: irt.map(|r| format!("<{r}>")),
+            date: 1_700_000_000 + uid as i64,
+            ..Default::default()
+        };
+        let jane = "jane.doe@example.net";
+        store
+            .upsert_headers(
+                acct.id,
+                inbox,
+                &[
+                    mk(1, "a@example.net", jane, None),
+                    mk(2, "e1@example.net", jane, Some("a@example.net")),
+                    mk(3, "e2@example.net", "Jane.Doe@Example.net", Some("e1@example.net")),
+                    mk(4, "f@example.org", "mallory@example.org", Some("a@example.net")),
+                    mk(5, "u@example.net", jane, Some("a@example.net")),
+                    mk(6, "x@example.net", jane, Some("a@example.net")),
+                    mk(7, "z@example.net", jane, None),
+                ],
+                &HashMap::new(),
+            )
+            .unwrap();
+        let ids = store.message_ids_for_uids(inbox, &[1, 2, 3, 4, 5, 6, 7]).unwrap();
+        let body = |id: i64, edits: &str, vouched: bool| {
+            let raw = format!("From: <{jane}>\r\nChat-Edit: {edits}\r\nSubject: Re: Lunch\r\n\r\n> Lunch at 12?\r\n\r\n\u{270f}\u{fe0f} Lunch at 1?\r\n");
+            store.store_body(id, raw.as_bytes(), None, false, None).unwrap();
+            // As the account's server would have it (`vouched_by`): checked, or not.
+            store.db().execute("UPDATE messages SET from_vouched=?2 WHERE id=?1", params![id, vouched]).unwrap();
+        };
+        body(ids[1], "<a@example.net>", true);
+        body(ids[2], "e1@example.net", true);
+        body(ids[3], "<a@example.net>", true);
+        body(ids[4], "<a@example.net>", false);
+        body(ids[5], "<elsewhere@example.net>", true);
+        body(ids[6], "<a@example.net>", true);
+        let edits = |thread: i64| -> Vec<(i64, Option<i64>)> {
+            store.thread_messages(thread, inbox, ThreadScope::default()).unwrap().messages.iter().map(|m| (m.id, m.edits)).collect()
+        };
+        let thread = store.message_thread_id(ids[0]).unwrap().unwrap();
+        assert_eq!(
+            edits(thread),
+            [
+                (ids[0], None),
+                (ids[1], Some(ids[0])),
+                // An edit of the edit: the message first edited, whatever the address's case.
+                (ids[2], Some(ids[0])),
+                // Someone else's, one not vouched for, and one of a message not here: replies.
+                (ids[3], None),
+                (ids[4], None),
+                (ids[5], None),
+            ]
+        );
+        // Chats leaves out the two that count, not the rest: the replies they're shown as.
+        let chats = store.list_chats(None, &[thread], 0, 10).unwrap();
+        let t = chats.threads.iter().find(|t| t.id == thread).unwrap();
+        assert_eq!((t.message_count, t.latest_message_id), (4, ids[5]));
+        assert_eq!(store.chat_mark_place(thread, &[]).unwrap().map(|(id, _)| id), Some(ids[5]));
+        // Not in the conversation: nothing to edit.
+        let other = store.message_thread_id(ids[6]).unwrap().unwrap();
+        assert_ne!(other, thread);
+        assert_eq!(edits(other), [(ids[6], None)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_edit_of_a_reply_that_named_someone_elses_message_edits_that_reply_here_as_in_chats() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-edit-chain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let mk = |uid: u32, mid: &str, from: &str, irt: Option<&str>| HeaderRecord {
+            uid,
+            subject: "Lunch".into(),
+            from_addr: from.into(),
+            message_id: Some(mid.into()),
+            in_reply_to: irt.map(|r| format!("<{r}>")),
+            refs: irt.map(|r| format!("<{r}>")),
+            date: 1_700_000_000 + uid as i64,
+            ..Default::default()
+        };
+        let (jane, mallory) = ("jane.doe@example.net", "mallory@example.org");
+        store
+            .upsert_headers(
+                acct.id,
+                inbox,
+                &[mk(1, "a@example.net", jane, None), mk(2, "m1@example.org", mallory, Some("a@example.net")), mk(3, "m2@example.org", mallory, Some("m1@example.org"))],
+                &HashMap::new(),
+            )
+            .unwrap();
+        let ids = store.message_ids_for_uids(inbox, &[1, 2, 3]).unwrap();
+        for (id, edits) in [(ids[1], "<a@example.net>"), (ids[2], "<m1@example.org>")] {
+            let raw = format!("From: <{mallory}>\r\nChat-Edit: {edits}\r\nSubject: Re: Lunch\r\n\r\n\u{270f}\u{fe0f} Lunch at 1?\r\n");
+            store.store_body(id, raw.as_bytes(), None, false, None).unwrap();
+            store.db().execute("UPDATE messages SET from_vouched=1 WHERE id=?1", params![id]).unwrap();
+        }
+        let thread = store.message_thread_id(ids[0]).unwrap().unwrap();
+        let edits: Vec<(i64, Option<i64>)> =
+            store.thread_messages(thread, inbox, ThreadScope::default()).unwrap().messages.iter().map(|m| (m.id, m.edits)).collect();
+        // Mallory's first is a reply (Jane's isn't hers to edit); the second edits that reply.
+        assert_eq!(edits, [(ids[0], None), (ids[1], None), (ids[2], Some(ids[1]))]);
+        // And Chats has it the same: the edit left out, the reply its newest message.
+        let chats = store.list_chats(None, &[thread], 0, 10).unwrap();
+        let t = chats.threads.iter().find(|t| t.id == thread).unwrap();
+        assert_eq!((t.message_count, t.latest_message_id), (2, ids[1]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_conversations_people_are_told_apart_by_address_not_name() {
         let dir = std::env::temp_dir().join(format!("mail-core-people-{}", std::process::id()));
@@ -8567,12 +8771,12 @@ mod tests {
         let store = Store::open(&dir).unwrap();
         store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
         drop(store);
-        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 4];
+        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 5];
         assert_eq!(missed, "muted accounts", "the test drops that step's column");
         {
             let db = Connection::open(dir.join("mail.db")).unwrap();
             db.execute("DELETE FROM migrations WHERE name=?1", [missed]).unwrap();
-            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 3)).unwrap();
+            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 4)).unwrap();
         }
         let store = Store::open(&dir).unwrap();
         let id = store.accounts().unwrap()[0].id;
@@ -8742,8 +8946,9 @@ mod tests {
             // before the nickname step, which is followed by the ones for shared mailboxes, for
             // search in headers, for remote ids, for the waiting copies' index, for vouched
             // senders, for each account's notifications, for mail through Graph, for List-Ids and
-            // for muted accounts, for senders' checks, for reactions and for the chat index
-            SCHEMA_VERSION - 13
+            // for muted accounts, for senders' checks, for reactions, for the chat index and for
+            // chat edits
+            SCHEMA_VERSION - 14
         ))
         .unwrap();
         drop(db);
@@ -8767,7 +8972,7 @@ mod tests {
         };
         // As version 24 left it: no column for muting (the senders' checks step comes after).
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 4)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 5)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         // Added, not muted; what was set before is kept.
@@ -8809,7 +9014,7 @@ mod tests {
         // step adds it, and the background batches fill it in.
         drop(store);
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 3)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 4)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         let auth = |id: i64| -> Option<i64> { store.rdb().query_row("SELECT sender_auth FROM messages WHERE id=?1", [id], |r| r.get(0)).unwrap() };
@@ -8835,8 +9040,9 @@ mod tests {
              ALTER TABLE accounts DROP COLUMN notify_sound;
              DROP TABLE migrations; PRAGMA user_version={};",
             // at 22, before the Graph step (23), the one for List-Ids (24), the one for muted
-            // accounts (25), the one for senders' checks (26), the one for reactions (27) and the chat index (28)
-            SCHEMA_VERSION - 6
+            // accounts (25), the one for senders' checks (26), the one for reactions (27), the chat
+            // index (28) and the one for chat edits (29)
+            SCHEMA_VERSION - 7
         ))
         .unwrap();
         drop(db);
@@ -8857,7 +9063,7 @@ mod tests {
         // As a build of #104 left it: its step (the sender_auth column) as 25, so at 25 without
         // the muted accounts' column; the step for muted accounts (25) is skipped, as done.
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 3)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 4)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         assert_eq!(store.accounts().unwrap().len(), 1, "the accounts read, the column there");

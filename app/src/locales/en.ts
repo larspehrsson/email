@@ -1153,6 +1153,13 @@ export const en = {
     /** Over the box, the bubble (or part) being answered. */
     answering: 'Replying to {name}',
     stopAnswering: 'Don’t reply to this',
+    edit: 'Edit',
+    editing: 'Editing your message',
+    stopEditing: 'Stop editing',
+    edited: 'edited',
+    showVersions: 'Show the earlier versions',
+    hideVersions: 'Hide the earlier versions',
+    versions: 'Earlier versions',
     /** A bubble's menu: react to it with an emoji (sent as a reaction, a short reply elsewhere). */
     react: 'React',
     reactMore: 'More emoji',
@@ -1182,6 +1189,8 @@ export const en = {
     /** Before the newest message in a chat's row: who wrote it. */
     lastFrom: '{name}:',
     noChats: 'No chats here. Turn on Chat in a conversation to find it here too: it stays where it is.',
+    /** After a reply that didn't go, when something else has been written in the box since. */
+    unsentInDrafts: 'What you wrote is in Drafts.',
   },
   /** The strip with the sender at the top of a message, once its header has scrolled away. */
   whoStrip: {

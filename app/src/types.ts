@@ -139,6 +139,10 @@ export interface MessageSummary {
   /** the message it replies to (its In-Reply-To), when that's in the conversation: a
    *  reaction's message (only in a conversation's messages) */
   repliesTo?: number | null;
+  /** the message here it edits (#149: its Chat-Edit), when that counts: from the same address,
+   *  vouched for; an edit of an edit names the message first edited (only in a conversation's
+   *  messages, once its body is in) */
+  edits?: number | null;
   /** bytes (the whole message, as the server counts it) */
   size?: number;
   /** its recipients (To, then Cc): shown instead of the sender for mail of ours (Sent, Drafts) */
@@ -637,6 +641,8 @@ export interface SendRequest {
   /** a reaction to `replyingTo` (#131): this emoji, in Gmail's format; the core puts what other
    *  mail programs show over `html` (the quote) */
   reaction?: string | null;
+  /** an edit of `replyingTo` (#149): it goes with a Chat-Edit header naming it; text only */
+  edit?: boolean;
 }
 
 export type ReplyMode = 'reply' | 'replyAll' | 'forward';
