@@ -2778,8 +2778,9 @@ impl Store {
         let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         // Edits (#149), by Message-ID: each message's id here (the copy shown), sender and what it
         // edits. An edit counts only from the address the message it edits came from, vouched for
-        // (the user's own are), so nobody else can put words in someone's mouth; one of an edit
-        // names the message first edited.
+        // (the user's own are), so nobody outside the sender's domain can put words in their
+        // mouth (the domain is what's vouched for, not the person); one of an edit names the
+        // message first edited.
         let mut by_mid: std::collections::HashMap<&str, (i64, String, Option<&str>)> = std::collections::HashMap::new();
         for (mid, _, s, edit_of) in &rows {
             if let Some(m) = mid {
