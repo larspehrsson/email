@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { Modal } from './Modal';
 import { hint, label, menuKey } from '../lib/shortcuts';
 import { Portal } from 'solid-js/web';
@@ -544,9 +544,16 @@ function useActions(target: () => ActionTarget | null) {
       />
     );
   };
+  /** Which messages the picker is for: it's made again only when these change, not when one
+   *  of them does (read as its body comes, starred), which would empty what's typed. */
+  const pickingFor = createMemo(() => {
+    const x = target();
+    return x ? `${x.folderId}:${(x.removeIds ?? x.ids).join(',')}` : '';
+  });
   const pickerEl = () => {
     const a = picker();
-    const x = target();
+    pickingFor();
+    const x = untrack(target);
     const f = x ? folderById(x.folderId) : undefined;
     if (!a || !x || !f) return null;
     return (
@@ -561,7 +568,9 @@ function useActions(target: () => ActionTarget | null) {
         }}
         onPick={(dest) => {
           setPicker(null);
-          void runAction({ kind: 'move', targetFolderId: dest.id }, { ids: x.removeIds ?? x.ids, folderId: x.folderId, advance: x.advance, items: x.items, spread: x.spread });
+          // As the messages are now (the same ones: see `pickingFor`).
+          const y = target() ?? x;
+          void runAction({ kind: 'move', targetFolderId: dest.id }, { ids: y.removeIds ?? y.ids, folderId: y.folderId, advance: y.advance, items: y.items, spread: y.spread });
         }}
       />
     );

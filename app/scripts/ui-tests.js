@@ -7791,6 +7791,31 @@ describe('move list', () => {
       await close();
     }
   });
+
+  test('what is typed stays when the open message changes meanwhile (marked read as its body comes)', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => window.__bodyDelay(1100));
+      const row = page.locator('.folder-layer .row.unread').first();
+      await row.click();
+      // The bar's, there while the body loads.
+      await page.locator('.reader [aria-label^="Move to"]').first().click({ timeout: 800 });
+      const filter = page.locator('.move-picker .mp-filter');
+      await filter.fill('Receipts');
+      await page.locator('.move-picker .mp-row', { hasText: 'Receipts' }).first().waitFor();
+      // The body comes, and with it the message is read: the same picker, still filtered.
+      await page.locator('.folder-layer .row.selected:not(.unread)').waitFor({ timeout: 5000 });
+      await page.waitForTimeout(300);
+      assert.equal(await filter.inputValue(), 'Receipts');
+      const names = await page.locator('.move-picker .mp-row .mp-name').allTextContents();
+      assert.ok(names.length > 0 && names.every((n) => /Receipts/.test(n)), names.join(' | '));
+      await page.keyboard.press('Enter');
+      await page.locator('.toast', { hasText: 'Moved to Receipts' }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe('several messages', () => {
