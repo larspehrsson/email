@@ -5345,7 +5345,9 @@ impl Store {
     /// Copies moved into a folder locally whose server copy arrived as a message of its own
     /// (before stand-ins were matched by Message-ID alone; see `upsert_headers_since`): the
     /// stand-in goes, the server's copy stays. Not while the account has actions queued, whose
-    /// copies are still on their way. Gmail's copies are matched exactly and never left over.
+    /// copies are still on their way. Gmail's copies are matched exactly, but one waiting in
+    /// Trash or Spam goes when All Mail has the message with its UID: on the server it's in
+    /// neither, so the move that put it there never happened.
     /// `account`: one account (None: all). Returns the folders that changed.
     pub fn drop_resolved_stand_ins(&self, account: Option<i64>) -> Result<Vec<i64>> {
         let pairs: Vec<(i64, i64)> = {
@@ -5363,8 +5365,33 @@ impl Store {
                          AND te.folder_id = p.folder_id AND (te.uid IS NOT NULL OR te.remote_id IS NOT NULL))",
             )?
             .query_map(params![account], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<(i64, i64)>>>()?
+        };
+        // Gmail: a copy waiting in Trash or Spam for a move that never happened, while All Mail
+        // has the message with its UID (so on the server it's in neither) and nothing is queued.
+        let gmail: Vec<(i64, i64)> = {
+            let db = self.rdb();
+            db.prepare_cached(
+                "SELECT p.folder_id, p.message_id FROM entries p INDEXED BY entries_waiting
+                 JOIN folders f ON f.id = p.folder_id
+                 JOIN messages m ON m.id = p.message_id
+                 WHERE p.uid IS NULL AND p.remote_id IS NULL AND m.gm_msgid IS NOT NULL
+                   AND f.role IN ('trash', 'junk')
+                   AND (?1 IS NULL OR m.account_id = ?1)
+                   AND NOT EXISTS (SELECT 1 FROM pending_ops o WHERE o.account_id = m.account_id)
+                   AND EXISTS (
+                       SELECT 1 FROM entries a JOIN folders af ON af.id = a.folder_id
+                       WHERE a.message_id = m.id AND af.role = 'all' AND a.uid IS NOT NULL)",
+            )?
+            .query_map(params![account], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?
         };
+        if !gmail.is_empty() {
+            // Not expected: a move made here that Gmail doesn't show, so a cause to look for.
+            let ids: Vec<i64> = gmail.iter().map(|p| p.1).collect();
+            tracing::warn!(?ids, "Gmail: copies in Trash or Spam for moves the server doesn't show, dropped");
+        }
+        let pairs: Vec<(i64, i64)> = pairs.into_iter().chain(gmail).collect();
         if pairs.is_empty() {
             return Ok(vec![]);
         }
