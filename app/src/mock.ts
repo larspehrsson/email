@@ -1261,7 +1261,8 @@ export function createMockBackend(): Backend {
       { from: jane, to: [me, jim], ago: 5.5 * 3600 - 60, text: `> ${m2}\n\n\u270F\uFE0F ${m2e}`, snippet: `${m2} ✏️ ${m2e}`, edit: 1 },
       // Its plain part as one made from HTML often is: a line break where each paragraph ended.
       { from: me, to: [jane, jim], ago: 5 * 3600, html: html(m3) + gmail(jane, 5.5 * 3600, html(m2)), text: `${m3.replace('\n\n', '\n')}\n\n${plain(jane, 5.5 * 3600, m2)}`, snippet: m3.replace('\n\n', ' '), re: 1 },
-      { from: jim, to: [me, jane], ago: 4.5 * 3600, html: `${html(m4)}<p><img src="${trail}" width="320" height="160" alt="The trail"></p>` + gmail(me, 5 * 3600, html(m3)), text: `${m4}\n\n${plain(me, 5 * 3600, m3)}`, snippet: m4 },
+      // (Its "snacks" in bold, twice over as some programs write it: shown so, once, #173.)
+      { from: jim, to: [me, jane], ago: 4.5 * 3600, html: `${html(m4).replace('snacks', '<b><strong>snacks</strong></b>')}<p><img src="${trail}" width="320" height="160" alt="The trail"></p>` + gmail(me, 5 * 3600, html(m3)), text: `${m4}\n\n${plain(me, 5 * 3600, m3)}`, snippet: m4 },
     ]);
 
     // Signatures that aren't learned (#131): Jim's first message, with all of his under a

@@ -11141,6 +11141,75 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('chat formatting (#173): *bold*, _italic_, ~strikethrough~ and `code`, typed or with ⌘B, ⌘I and ⌘⇧X, go as HTML and show in the bubble, alike before and after its copy is in; Edit gives back the marks', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat', init: () => localStorage.setItem('send.undoSeconds', '0') });
+    try {
+      // Formatting from another program (<b>, <i>, <s>, <code>) shows too.
+      await openChat(page, 'Hike on Sunday?');
+      assert.deepEqual(await page.locator('.chat-row:not(.mine) .chat-text strong').allInnerTexts(), ['snacks']);
+      await openChat(page, 'Seed library');
+      const box = page.locator('.chat-box textarea');
+      await box.click();
+      // A word selected: in marks, and out again; the selection stays on it.
+      await page.keyboard.type('Plain loud');
+      for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowLeft');
+      for (const [key, want] of [['ControlOrMeta+b', 'Plain *loud*'], ['ControlOrMeta+b', 'Plain loud'], ['ControlOrMeta+i', 'Plain _loud_'], ['ControlOrMeta+i', 'Plain loud'], ['ControlOrMeta+Shift+x', 'Plain ~loud~']]) {
+        await page.keyboard.press(key);
+        assert.equal(await box.inputValue(), want, key);
+        assert.equal(await box.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd)), 'loud', key);
+      }
+      // Its own undo takes it back.
+      await page.keyboard.press('ControlOrMeta+z');
+      assert.equal(await box.inputValue(), 'Plain loud');
+
+      // Long enough to wrap: its lines don't move when its copy takes the stand-in's place.
+      const line = '*Bold* first, then _some words_ and ~a plan~ and `x*y*z`, with snake_case and 2*3*4 as they are, and more words after them so the line wraps over a few lines in the bubble *done*';
+      await box.fill(line);
+      const sent = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html));
+      const before = (await sent()).length;
+      await page.keyboard.press('Enter');
+      const pending = page.locator('.chat-row.pending .chat-text');
+      await pending.locator('strong').first().waitFor();
+      const at = await pending.boundingBox();
+      await page.locator('.chat-row.pending').waitFor({ state: 'detached' });
+      const mine = page.locator('.chat-row.mine').last();
+      const text = mine.locator('.chat-text');
+      assert.deepEqual(await text.boundingBox(), at);
+      await page.waitForFunction((n) => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > n, before);
+      assert.match((await sent()).at(-1), /^<p><b>Bold<\/b> first, then <i>some words<\/i> and <s>a plan<\/s> and <code>x\*y\*z<\/code>, with snake_case and 2\*3\*4 as they are, .* <b>done<\/b><\/p>/);
+      assert.deepEqual(await text.locator('strong').allInnerTexts(), ['Bold', 'done']);
+      assert.deepEqual(await text.locator('em').allInnerTexts(), ['some words']);
+      assert.deepEqual(await text.locator('s').allInnerTexts(), ['a plan']);
+      assert.deepEqual(await text.locator('code.chat-code').allInnerTexts(), ['x*y*z']);
+      assert.match(await text.innerText(), /^Bold first, .* with snake_case and 2\*3\*4 as they are, /);
+
+      // Reply on it (its button): what it answers shows over the box as plain text.
+      await mine.locator('.chat-bubble').hover();
+      await mine.locator('.chat-acts [aria-label="Reply"]').click();
+      const answer = await page.locator('.chat-answering .chat-answer-text').innerText();
+      assert.match(answer, /^Bold first, then some words and a plan and x\*y\*z,/);
+      assert.doesNotMatch(answer, /[\uE000-\uE003]/);
+      await box.press('Escape');
+
+      // Edit: the marks back, as typed; the earlier version, a click away, formatted too.
+      await mine.locator('.chat-bubble').click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Edit$/ }).click();
+      await page.locator('.chat-editing').waitFor();
+      assert.equal(await box.inputValue(), line);
+      await box.fill(line.replace('*done*', '*finished*'));
+      await box.press('Enter');
+      await mine.locator('.chat-edited-mark').waitFor();
+      assert.deepEqual(await text.locator('strong').allInnerTexts(), ['Bold', 'finished']);
+      await mine.locator('.chat-edited-mark').click();
+      const versions = mine.locator('.chat-versions');
+      assert.deepEqual(await versions.locator('strong').allInnerTexts(), ['Bold', 'done']);
+      assert.doesNotMatch(await versions.innerText(), /[\uE000-\uE003]/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a chat message edited twice within the time to undo: Undo takes back the newer, the one shown, and the earlier still goes', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
