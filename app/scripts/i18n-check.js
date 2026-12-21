@@ -32,12 +32,14 @@ const ONBOARDING = [
 ];
 // Group by conversation's shortcut said in a toast, new.
 const GROUPING = ['messageList.groupedOn', 'messageList.groupedOff'];
+// Save beside a single attachment, new.
+const SAVE_ONE = ['attachmentChips.save', 'attachmentChips.saveOneTitle'];
 // Unread mail in accounts out of sight (UnreadBeyond.tsx), new.
 const UNREAD_BEYOND = ['unreadCount', 'unreadAbove', 'unreadBelow', 'unreadAboveIn', 'unreadBelowIn'].map((k) => `sidebar.${k}`);
 export const NOT_YET = {
-  da: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...UNREAD_BEYOND, ...GROUPING],
-  de: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...UNREAD_BEYOND, ...GROUPING],
-  'zh-CN': [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...UNREAD_BEYOND, ...GROUPING],
+  da: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...UNREAD_BEYOND, ...GROUPING, ...SAVE_ONE],
+  de: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...UNREAD_BEYOND, ...GROUPING, ...SAVE_ONE],
+  'zh-CN': [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING, ...UNREAD_BEYOND, ...GROUPING, ...SAVE_ONE],
 };
 
 const isText = (v) => typeof v === 'string' || (typeof v === 'object' && v !== null && 'other' in v);
