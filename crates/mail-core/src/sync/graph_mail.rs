@@ -14,7 +14,7 @@
 //!   (`fields`), which the delta won't bring: a first listing reads them from the folder's list
 //!   before the delta's pages, and the delta's new and changed messages ask for them in
 //!   batches. A listing brings the messages it already has too, so one stored without them
-//!   gets them (`GraphService::relist_once`).
+//!   gets them.
 //! - **A folder's sync** is Graph's delta query. The first listing (or one after the delta link
 //!   expired) goes through every page on one session, newest 100 first; at its end the
 //!   messages it didn't bring are removed and the delta link is kept (`folders.delta_link`),
@@ -154,27 +154,6 @@ struct Known {
 }
 
 impl GraphService {
-    /// Listings before this build didn't ask for all a message's properties (`fields`): what
-    /// puts it in its conversation (`graph.fields`), then its replied and forwarded marks
-    /// (`graph.marks`, `LAST_VERB`). An account's folders are listed again once for those it
-    /// was listed without (once for both), its messages kept, to fill them in.
-    pub fn relist_once(store: &crate::store::Store, account_id: i64) -> Result<()> {
-        let keys = ["graph.fields", "graph.marks"].map(|k| format!("{k}.{account_id}"));
-        let mut missing = Vec::new();
-        for key in &keys {
-            if !store.choice(key, false)? {
-                missing.push(key);
-            }
-        }
-        if !missing.is_empty() {
-            store.relist_folders(account_id)?;
-            for key in missing {
-                store.set_choice(key, true)?;
-            }
-        }
-        Ok(())
-    }
-
     pub fn new(email: String, graph: Arc<Graph>) -> GraphService {
         GraphService { email, graph, known: Arc::default() }
     }
@@ -1661,9 +1640,8 @@ mod tests {
             s.store.message_thread_id(id).unwrap().unwrap()
         };
         assert_ne!(thread("a"), thread("b"), "stored without their headers, as before");
-        // Listed again (`relist_once`), b says it answers a.
-        GraphService::relist_once(&s.store, s.account.id).unwrap();
-        GraphService::relist_once(&s.store, s.account.id).unwrap();
+        // Listed again (as when the delta link expires), b says it answers a.
+        s.store.set_delta_link(inbox.id, None).unwrap();
         // From the folder's list (the delta brings them without), over two pages.
         let mut pages = Fake::new(vec![
             page(vec![msg("a", true), msg("b", true)], None, None),
@@ -1679,21 +1657,6 @@ mod tests {
         assert!(pages.asked[1].contains("/messages/delta?$select=") && !pages.asked[1].contains("expand"));
         assert_eq!(thread("a"), thread("b"));
         assert_eq!(s.ids(&inbox), ["a", "b"]);
-    }
-
-    #[test]
-    fn an_account_listed_for_its_conversation_headers_is_listed_once_more_for_its_marks() {
-        let s = Setup::new("relist-marks");
-        let inbox = s.folder("AAMk-inbox");
-        listed(&s, &inbox);
-        // Listed again for the conversation headers by an earlier build.
-        s.store.set_choice(&format!("graph.fields.{}", s.account.id), true).unwrap();
-        assert!(s.store.delta_link(inbox.id).unwrap().is_some());
-        GraphService::relist_once(&s.store, s.account.id).unwrap();
-        assert_eq!(s.store.delta_link(inbox.id).unwrap(), None, "listed again, for the marks");
-        s.store.set_delta_link(inbox.id, Some("/delta-9")).unwrap();
-        GraphService::relist_once(&s.store, s.account.id).unwrap();
-        assert_eq!(s.store.delta_link(inbox.id).unwrap().as_deref(), Some("/delta-9"), "once");
     }
 
     #[test]

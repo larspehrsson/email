@@ -251,9 +251,7 @@ the same sync tasks as IMAP (see How sync works).
   first listing reads them from the folder's list (`$select=id`, pages of 1000) before the
   delta's pages, and each new message from the delta asks for its own. Refused, the messages
   come without them. A listing hands the messages it already has to the store too, which fills in what one
-  stored without them lacks (`upsert_headers`: threading, size); an account listed before this
-  was asked for is listed again once (`GraphService::relist_once`, `graph.fields.<id>` in
-  `settings`), its messages kept.
+  stored without them lacks (`upsert_headers`: threading, size).
 - **Replied and forwarded** marks have no Graph field either: they're Exchange's "last verb
   executed" (`Integer 0x1081`: 102 reply, 103 reply all, 104 forward; `graph_mail::marks_of`),
   asked for with the conversation headers, and shown as `\Answered` and `$forwarded`. Exchange
@@ -263,8 +261,7 @@ the same sync tasks as IMAP (see How sync works).
   the marks it had (`Store::stored_marks`). Replying or forwarding here sets them as Outlook does
   (`flag_patch`: the verb, its time `SystemTime 0x1082`, and the icon `Integer 0x1080`, 261 or
   262), so Outlook shows "You replied on…" too. Nothing takes one off: Exchange has no
-  "not replied". An account listed before the marks were asked for is listed again once
-  (`relist_once`, `graph.marks.<id>`), its messages kept.
+  "not replied".
 - **A folder's sync** is Graph's delta query, its link kept in `folders.delta_link` (cleared by
   `reset_folder`). The first listing goes through every page on one session, the newest 100
   first, 10 pages a step (the delta's asked for at up to 1000 messages, `odata.maxpagesize`: Exchange sends about 500, and a listing took 40% less time than at 200; most of its time is Exchange's per message). Each page a listing asks for is asked together with the next page of up to two other listings under way (`next_page`, `LISTINGS_TOGETHER`: Exchange takes four requests at a time per mailbox), kept for their turns, so a first sync's folders wait on Exchange side by side rather than one after another; a page fetched ahead that failed is asked again at its turn; at its end the messages it didn't bring are removed, the link is kept

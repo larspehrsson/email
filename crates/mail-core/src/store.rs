@@ -3869,15 +3869,7 @@ impl Store {
     /// a UIDVALIDITY change, each folder syncs again from the start: its copies go, their messages
     /// stay (bodies too) and come back by identity with their new addresses. So a copy is never
     /// addressed both ways, nor kept twice.
-/// Every folder of an account listed again from the start, its messages kept: a listing brings
-    /// what an earlier one didn't ask for (see `upsert_headers`), and removes nothing until it's
-    /// whole.
-    pub fn relist_folders(&self, account_id: i64) -> Result<()> {
-        self.db().execute("UPDATE folders SET complete=0, delta_link=NULL WHERE account_id=?1", [account_id])?;
-        Ok(())
-    }
-
-        pub fn addresses_changed(&self, account_id: i64) -> Result<()> {
+    pub fn addresses_changed(&self, account_id: i64) -> Result<()> {
         for f in self.folders(account_id)? {
             self.reset_folder(f.id)?;
         }

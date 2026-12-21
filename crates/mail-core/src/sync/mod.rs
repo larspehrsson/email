@@ -480,9 +480,6 @@ impl AccountSync {
         let service: Arc<dyn MailService> = match &graph {
             Some(g) if account.mail_graph => {
                 tracing::info!(account = account.email, "mail through Microsoft Graph");
-                if let Err(e) = graph_mail::GraphService::relist_once(&store, account.id) {
-                    tracing::warn!(account = account.email, "couldn't list the folders again: {e:#}");
-                }
                 Arc::new(graph_mail::GraphService::new(account.email.clone(), g.clone()))
             }
             _ => Arc::new(service::ImapService {
