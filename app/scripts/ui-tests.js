@@ -6644,11 +6644,11 @@ describe('attachments', () => {
       const name = (await first.locator('.att-chip-name').textContent()).trim();
       assert.match(name, /\.[a-z0-9]+$/i, 'a file name');
       assert.match(await first.locator('.att-chip-size').textContent(), /\d/);
-      // Right-click: one file's actions, then all of them.
+      // Right-click: this file's actions only (all of them: Save all, after the chips).
       await first.click({ button: 'right' });
       const items = (await page.locator('.ctx-menu .vm-item').allTextContents()).map((t) => t.trim());
-      assert.deepEqual(items, ['Open', 'Save to Downloads', 'Save As…', `Open All ${n}`, `Save All ${n} to Downloads`]);
-      assert.equal(await page.locator('.ctx-menu .vm-sep').count(), 1, 'a line between the two groups');
+      assert.deepEqual(items, ['Open', 'Save to Downloads', 'Save As…']);
+      assert.equal(await page.locator('.reader .att-save-all').count(), 1);
       await page.locator('.ctx-menu .vm-item', { hasText: 'Save As…' }).click();
       await page.locator('.toast', { hasText: `Saved ${name}` }).waitFor();
       await first.click({ button: 'right' });
@@ -6664,65 +6664,100 @@ describe('attachments', () => {
 });
 
 describe('attachments, one', () => {
-  test('a chip shows a save on hover, over its size: one of several saved without its menu, and nothing moves', async () => {
+  /** A message with `want` attachment chips (`more`: at least that many). */
+  async function withChips(page, want, more = false) {
+    await page.locator('button[aria-label="View options"]').first().click();
+    await page.locator('.vm-item', { hasText: 'With attachments only' }).click();
+    await page.keyboard.press('Escape');
+    const rows = page.locator('.folder-layer .row');
+    await rows.first().waitFor();
+    const chips = page.locator('.reader .att-chip:not(.att-more)');
+    for (let k = 0; k < 20; k++) {
+      await rows.nth(k).click();
+      await page.waitForTimeout(300);
+      const n = await chips.count();
+      if (more ? n >= want : n === want) break;
+    }
+    const n = await chips.count();
+    assert.ok(more ? n >= want : n === want, `a message with ${more ? 'at least ' : ''}${want} attachments`);
+    return chips;
+  }
+
+  test('a chip is split: the chip opens it, its ▾ (always there) has the menu, saving first', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
-      await page.locator('button[aria-label="View options"]').first().click();
-      await page.locator('.vm-item', { hasText: 'With attachments only' }).click();
-      await page.keyboard.press('Escape');
-      const rows = page.locator('.folder-layer .row');
-      await rows.first().waitFor();
-      for (let k = 0; k < 15; k++) {
-        await rows.nth(k).click();
-        await page.waitForTimeout(300);
-        if ((await page.locator('.reader .att-chip:not(.att-more)').count()) > 1) break;
-      }
-      const chip = page.locator('.reader .att-chip:not(.att-more)').nth(1);
+      const chips = await withChips(page, 2, true);
+      const chip = chips.nth(1);
       const name = (await chip.locator('.att-chip-name').textContent()).trim();
-      const save = chip.locator('.att-chip-save');
-      assert.equal(await save.isVisible(), false, 'not until pointed at');
+      const caret = page.locator('.reader .att-chip-menu').nth(1);
+      assert.equal(await caret.isVisible(), true, 'not only on hover');
+      assert.equal(await caret.getAttribute('aria-label'), `Save or open ${name}`);
+      // Pointed at, nothing moves.
       const before = await chip.boundingBox();
-      const look = (el) => el.evaluate((e) => getComputedStyle(e).backgroundColor);
-      const resting = await look(chip);
-      await chip.hover({ position: { x: 20, y: 14 } });
-      await save.waitFor({ state: 'visible' });
-      assert.deepEqual(await chip.boundingBox(), before, 'the chip keeps its size');
-      const chipHovered = await look(chip);
-      assert.notEqual(chipHovered, resting, 'pointed at, the chip (which opens) looks it');
-      const iconResting = await look(save);
-      // Pointed at the icon itself: it's the button that looks pointed at, not the chip.
-      await save.hover();
-      await page.waitForFunction(([el, was]) => getComputedStyle(el).backgroundColor !== was, [await save.elementHandle(), iconResting]);
-      assert.equal(await look(chip), resting, 'the chip looks as at rest');
-      assert.equal(await save.getAttribute('title'), `Save ${name} to Downloads`);
-      await save.click();
+      await chip.hover();
+      assert.deepEqual(await chip.boundingBox(), before);
+      await caret.click();
+      const menu = page.locator('.ctx-menu');
+      await menu.waitFor();
+      const items = (await menu.locator('[role="menuitem"]').allTextContents()).map((x) => x.trim());
+      assert.deepEqual(items.slice(0, 3), ['Save to Downloads', 'Save As…', 'Open'], 'saving first');
+      // The ▾ is a toggle: clicked again, its menu closes (and doesn't come back).
+      await caret.click();
+      await page.waitForTimeout(150);
+      assert.equal(await menu.count(), 0, 'a second click closes it');
+      // The other chip's ▾ still opens its own menu, and so does this one's, again.
+      await page.locator('.reader .att-chip-menu').nth(0).click();
+      await menu.waitFor();
+      await caret.click();
+      await menu.waitFor();
+      assert.equal(await caret.evaluate((el) => el.classList.contains('menu-target')), true, 'its own menu now');
+      await menu.locator('[role="menuitem"]', { hasText: 'Save to Downloads' }).click();
       await page.locator('.toast', { hasText: `Saved ${name} to Downloads` }).waitFor();
+      // A right-click on the chip still has Open first.
+      await chip.click({ button: 'right' });
+      await menu.waitFor();
+      assert.equal((await menu.locator('[role="menuitem"]').first().textContent()).trim(), 'Open');
+      await page.keyboard.press('Escape');
       assert.deepEqual(errors, []);
     } finally {
       await close();
     }
   });
 
-
-  test('one attachment has no Save button (its chip’s icon saves it); several have Save all', async () => {
+  test('chips share a row before one wraps: two long names side by side, cut a little sooner', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
-      await page.locator('button[aria-label="View options"]').first().click();
-      await page.locator('.vm-item', { hasText: 'With attachments only' }).click();
-      await page.keyboard.press('Escape');
-      const rows = page.locator('.folder-layer .row');
-      await rows.first().waitFor();
-      for (let k = 0; k < 20; k++) {
-        await rows.nth(k).click();
-        await page.waitForTimeout(300);
-        if ((await page.locator('.reader .att-chip:not(.att-more)').count()) === 1) break;
-      }
-      assert.equal(await page.locator('.reader .att-chip:not(.att-more)').count(), 1, 'a message with one attachment');
+      await withChips(page, 2);
+      const row = page.locator('.reader .att-chips').first();
+      // Long names, in a reader where both at full width wouldn't fit on one row.
+      await page.evaluate(() => {
+        document.querySelectorAll('.reader .att-chip-name').forEach((el, i) => (el.textContent = `Design review request: final layout for approval, version ${i + 1}.pdf`));
+        document.querySelector('.reader .att-chips').style.width = '560px';
+      });
+      await page.waitForTimeout(100);
+      // (Save all is shorter than a chip: compared by their middles.)
+      const mids = await row.locator('.att-split, .att-save-all').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.top + r.height / 2); }));
+      assert.ok(Math.max(...mids) - Math.min(...mids) <= 1, `one row: ${mids}`);
+      const cut = await row.locator('.att-chip-name').evaluateAll((els) => els.map((e) => e.scrollWidth > e.clientWidth));
+      assert.deepEqual(cut, [true, true], 'their names cut');
+      // A short name stays short.
+      await page.evaluate(() => (document.querySelector('.reader .att-chip-name').textContent = 'a.pdf'));
+      await page.waitForTimeout(100);
+      assert.ok((await row.locator('.att-split').first().boundingBox()).width < 180, 'not stretched');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('one attachment has no Save button (its ▾ saves it); several have Save all', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await withChips(page, 1);
       const name = (await page.locator('.reader .att-chip-name').textContent()).trim();
       assert.equal(await page.locator('.reader .att-save-all').count(), 0, 'no Save or Save all');
-      const chip = page.locator('.reader .att-chip:not(.att-more)');
-      await chip.hover();
-      await chip.locator('.att-chip-save').click();
+      await page.locator('.reader .att-chip-menu').click();
+      await page.locator('.ctx-menu [role="menuitem"]', { hasText: 'Save to Downloads' }).click();
       await page.locator('.toast', { hasText: `Saved ${name} to Downloads` }).waitFor();
       assert.deepEqual(errors, []);
     } finally {
@@ -7487,7 +7522,7 @@ describe('language', () => {
       assert.equal((await page.locator('.reader .band-attach').textContent()).trim(), `${n} vedhæftede filer`);
       await page.locator('.reader .att-chip:not(.att-more)').first().click({ button: 'right' });
       const items = (await page.locator('.ctx-menu .vm-item').allTextContents()).map((t) => t.trim());
-      assert.deepEqual(items, ['Åbn', 'Gem i Overførsler', 'Gem som…', `Åbn alle ${n}`, `Gem alle ${n} i Overførsler`]);
+      assert.deepEqual(items, ['Åbn', 'Gem i Overførsler', 'Gem som…']);
       await page.keyboard.press('Escape');
       // Find in the message.
       await page.keyboard.press('ControlOrMeta+f');

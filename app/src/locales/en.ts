@@ -1216,17 +1216,11 @@ export const en = {
     open: 'Open',
     saveToDownloads: 'Save to Downloads',
     saveAs: 'Save As…',
-    openAll: { other: 'Open All {count}' },
-    saveAllToDownloads: { other: 'Save All {count} to Downloads' },
     saved: 'Saved {name} to Downloads',
     savedAs: 'Saved {name}',
     savedAll: { one: 'Saved {count} attachment to Downloads', other: 'Saved {count} attachments to Downloads' },
-    cantOpen: {
-      one: '{count} attachment can\'t be opened directly: save it instead',
-      other: '{count} attachments can\'t be opened directly: save them instead',
-    },
     /** A chip's tooltip, line by line. */
-    tipOpen: 'Click to open · right-click for more',
+    tipOpen: 'Click to open · ▾ to save',
     tipSave: "Click to save: this file type can't be opened directly",
     tipRemote: 'Will be downloaded from the server',
     tipMatch: 'Has a word you searched for',
@@ -1239,8 +1233,9 @@ export const en = {
     fewer: 'Show fewer',
     saveAll: 'Save all',
     saveAllTitle: { one: 'Save all {count} attachment to Downloads', other: 'Save all {count} attachments to Downloads' },
-    /** A chip's save icon, on hover. */
-    saveOneTitle: 'Save {name} to Downloads',
+    /** The ▾ at a chip's end: its menu, saving first. */
+    menuNamed: 'Save or open {name}',
+    menuTitle: 'Save to Downloads, Save As…, Open',
   },
   /** Find in the open message (Ctrl/⌘+F), and in a message's source. */
   findBar: {
