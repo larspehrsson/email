@@ -378,6 +378,16 @@ const SCENES = [
     },
   },
   {
+    // A Microsoft account on IMAP, asked once to get its mail through Microsoft Graph (#77).
+    name: 'mail-graph',
+    query: '&shared',
+    async run({ page, shot }) {
+      await page.locator('.graph-offer').getByText('Get john@example.net’s mail through Microsoft Graph?').waitFor({ timeout: 10000 });
+      await page.waitForTimeout(300);
+      await shot(page);
+    },
+  },
+  {
     // A muted account (#110): the crossed-out bell by its name, its unread counts in gray.
     name: 'mute',
     query: '&shared',
