@@ -2041,6 +2041,14 @@ body.resizing iframe {
   margin: 0;
   white-space: pre-wrap;
 }
+/* `code` in a bubble (#173): no taller than the line, so a run of it moves nothing. */
+.chat-code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
 .chat-pic {
   display: block;
   max-width: 100%;

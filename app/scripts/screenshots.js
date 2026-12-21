@@ -464,6 +464,24 @@ const SCENES = [
     },
   },
   {
+    // Formatting in a chat (#173): a reply sent with bold, italic, strikethrough and code.
+    name: 'chat-format',
+    query: '&chat',
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Hike on Sunday?")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.locator('.chat-box textarea').fill('*Change of plan:* meet at _7:15_, not ~7:30~. The route is in `ridge-loop.gpx`.');
+      await page.keyboard.press('Enter');
+      // Sent (past the time to undo it), not greyed.
+      await page.locator('.chat-row.sending').waitFor({ state: 'detached', timeout: 30_000 });
+      await page.locator('.chat-box textarea').fill('Bring *water*, it’s _hot_');
+      await page.waitForTimeout(700);
+      await shot(page);
+    },
+  },
+  {
     // Edits in a chat (#149): Jane's correction, its earlier version shown, and John editing his.
     name: 'chat-edit',
     query: '&chat',
