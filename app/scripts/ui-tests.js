@@ -11394,6 +11394,32 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a chat edit that keeps the message’s last paragraph as it was still shows it (#149)', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat', init: () => localStorage.setItem('send.undoSeconds', '0') });
+    try {
+      await openChat(page, 'Seed library');
+      const box = page.locator('.chat-box textarea');
+      await box.click();
+      await box.fill('The numbers are in, all of them.\nShould I try it again, or would you rather it cleaned up?');
+      await box.press('Enter');
+      await page.locator('.chat-row.pending').waitFor({ state: 'detached' });
+      const mine = page.locator('.chat-row.mine').last();
+      await mine.locator('.chat-bubble').click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Edit$/ }).click();
+      await page.locator('.chat-editing').waitFor();
+      await box.fill('The numbers are in, all but one.\nShould I try it again, or would you rather it cleaned up?');
+      await box.press('Enter');
+      await mine.locator('.chat-edited-mark').waitFor();
+      // Its copy in (not the stand-in shown while it's sent): both paragraphs, the last as it was.
+      await page.waitForFunction(() => !document.querySelector('.chat-row.mine:last-of-type .chat-bubble.sending'));
+      await page.waitForTimeout(500);
+      assert.equal(await mine.locator('.chat-text').innerText(), 'The numbers are in, all but one.\n\nShould I try it again, or would you rather it cleaned up?');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a chat message edited twice within the time to undo: Undo takes back the newer, the one shown, and the earlier still goes', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
