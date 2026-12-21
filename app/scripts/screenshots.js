@@ -319,6 +319,19 @@ const SCENES = [
     },
   },
   {
+    // Move to…: after the account's own folders, the other account's, under its name (#107).
+    name: 'move-account',
+    async run({ page, shot }) {
+      await openRow(page, '.row:has-text("Morning Brief")');
+      await page.keyboard.press('v');
+      await page.waitForSelector('.move-picker .mp-account');
+      await page.locator('.move-picker .mp-account').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await page.locator('.move-picker .mp-account + .mp-row').hover();
+      await page.waitForTimeout(200);
+      await shot(page);
+    },
+  },
+  {
     // A conversation: a reply of yours in Sent, shown under the message it answers by that
     // message's tab.
     name: 'conversation',

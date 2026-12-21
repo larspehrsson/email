@@ -13,7 +13,8 @@ export interface Account {
   keywords: boolean | null;
   /** Microsoft: tags and snooze go through Microsoft Graph (the user allowed it) */
   graph: boolean;
-  /** Microsoft: its mail through Microsoft Graph, not IMAP (Settings › Accounts › Connection) */
+  /** Microsoft: its mail through Microsoft Graph, not IMAP (Settings › Accounts › Connection;
+   *  takes no mail moved from another account, #107) */
   mailGraph: boolean;
   /** a shared mailbox of another Microsoft account, opened with that account's sign-in: its id;
    *  null: an account of its own */
@@ -941,6 +942,7 @@ export interface CommandMap {
   set_start_at_login: { args: { on: boolean }; ret: void };
   draft_attachment_files: { args: { messageId: number }; ret: string[] };
   apply_action: { args: { action: Action; messageIds: number[]; folderId: number }; ret: ActionResult };
+  move_to_account: { args: { messageIds: number[]; folderId: number; targetFolderId: number }; ret: ActionResult };
   undo_action: { args: { opId: number }; ret: void };
   mark_folder_read: { args: { folderId: number }; ret: number };
   empty_folder: { args: { folderId: number }; ret: FolderEmptied };

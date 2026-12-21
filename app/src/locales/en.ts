@@ -667,6 +667,8 @@ export const en = {
       folders: 'Folders',
       noMatch: 'No matching folder',
       fromSender: '{count} from this sender here',
+      gmailOut: '{account} is a Gmail account: moved to another account, this mail is taken out of every label there and put in its Trash, as Gmail’s own Delete does.',
+      moveOut: 'Move',
     },
     /** What was done, in the toast that offers Undo. */
     done: {

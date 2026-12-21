@@ -1064,6 +1064,7 @@ body.resizing iframe {
   letter-spacing: 0.02em;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
   user-select: none;
+  -webkit-user-select: none;
 }
 .reader-from-text {
   flex: 1;
@@ -4623,6 +4624,18 @@ html.macos .sidebar-top {
 }
 .mp-name {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Another account's folders (#107): its name above them. */
+.mp-account {
+  margin-top: 6px;
+  padding: 6px 8px 2px;
+  border-top: 1px solid var(--sep);
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -8202,6 +8215,7 @@ body.dragging-message * {
   white-space: pre-wrap;
   word-break: break-all;
   user-select: text;
+  -webkit-user-select: text;
 }
 .src-body {
   position: relative;
@@ -8250,6 +8264,7 @@ body.dragging-message * {
   line-height: 1.5;
   white-space: pre-wrap;
   user-select: text;
+  -webkit-user-select: text;
 }
 .src-answer-code {
   margin: 6px 0;
@@ -8347,6 +8362,7 @@ body.dragging-message * {
   white-space: pre-wrap;
   word-break: break-all;
   user-select: text;
+  -webkit-user-select: text;
 }
 .mcp-log {
   list-style: none;
@@ -8397,6 +8413,7 @@ body.dragging-message * {
   font: 13px/1.5 var(--font);
   white-space: pre-wrap;
   user-select: text;
+  -webkit-user-select: text;
 }
 
 /* Where the link under the pointer goes (components/LinkPeek.tsx). */
@@ -8508,6 +8525,7 @@ body.dragging-message * {
   color: var(--text);
   overflow-wrap: anywhere;
   user-select: text;
+  -webkit-user-select: text;
 }
 .ct-address {
   white-space: pre-line;
@@ -9106,6 +9124,7 @@ body.dragging-message iframe {
 .qb-fold {
   margin: 2px 0 8px;
   user-select: none;
+  -webkit-user-select: none;
 }
 .qb-fold .qb-fold-btn {
   margin: 0;

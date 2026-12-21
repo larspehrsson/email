@@ -221,12 +221,18 @@ export function ChatView(props: {
     if (sending.length) out.push({ text: sending[sending.length - 1]!.text, date: Math.floor(Date.now() / 1000) });
     return out;
   };
-  /** What a bubble shows: its newest version, once edited. */
+  /** What a bubble shows: its newest version, once edited. Its caret shows that edit's message
+   *  whole (what it quotes, a signature), as another bubble's does; nothing while it's being sent. */
   const shownOf = (m: MessageSummary): Shown | undefined => {
     const v = versionsOf(m);
     if (!v || v.length < 2) return shown().get(m.id);
     const text = v[v.length - 1]!.text;
-    return { text, full: text, cut: false };
+    const sending = editsSent().some((x) => x.on === m.id);
+    const last = sending
+      ? undefined
+      : (editsOn().get(m.id) ?? []).filter((e) => !e.sendFailed && editText(ownText(shown().get(e.id)?.text ?? ''))).pop();
+    const full = (last && shown().get(last.id)?.full) || text;
+    return { text, full, cut: full.trim() !== text };
   };
   /** Bubbles whose reactions are shown as messages too (their badge clicked). */
   const [revealed, setRevealed] = createSignal(new Set<number>());

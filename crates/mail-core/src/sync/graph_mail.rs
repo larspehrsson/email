@@ -400,6 +400,9 @@ impl GraphSession {
             ServerOp::Labels { .. } | ServerOp::LabelsMany { .. } | ServerOp::Find { .. } => {
                 return Err(GraphRejected(format!("{} is Gmail's", op.describe())).into());
             }
+            ServerOp::Transfer { .. } => {
+                return Err(GraphRejected("Mail from another account can't be added through Microsoft Graph yet.".into()).into());
+            }
         }
         Ok(())
     }
@@ -622,6 +625,10 @@ impl MailSession for GraphSession {
 
     fn run_op<'a>(&'a mut self, op: &'a crate::actions::ServerOp) -> BoxFuture<'a, Result<()>> {
         Box::pin(self.run(op, None))
+    }
+
+    fn add_whole<'a>(&'a mut self, _folder: &'a str, _raw: &'a [u8], _flags: &'a str, _date: i64, _look_first: Option<&'a str>) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(GraphRejected("Mail from another account can't be added through Microsoft Graph yet.".into()).into()) })
     }
 
     fn open_folder<'a>(&'a mut self, _folder: &'a str) -> BoxFuture<'a, Result<OpenFolder>> {

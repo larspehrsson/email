@@ -934,10 +934,35 @@ impl Connection {
                 let raw = base64::engine::general_purpose::STANDARD.decode(raw)?;
                 self.session.append(folder, Some("(\\Seen)"), None, &raw).await?;
             }
+            // Sent with its message, by `add_whole`.
+            ServerOp::Transfer { .. } => return Err(anyhow!("a transfer sent without its message")),
             ServerOp::Find { .. } | ServerOp::FindByMessageId { .. } => return Err(anyhow!("nested Find")),
             // Sent by the outbox through Graph, never over IMAP.
             ServerOp::Graph { .. } | ServerOp::GraphReport { .. } => return Err(anyhow!("a Graph change sent over IMAP")),
         }
+        Ok(())
+    }
+
+    /// Add a whole message to `folder` (#107: one moved or copied from another account), with
+    /// these flags (an IMAP flag list) and its date as the internal date. With `look_first`, its
+    /// Message-ID: an APPEND tried before may have got there, so one with that Message-ID and
+    /// the same size counts as it, and it isn't added again. A different message with that
+    /// Message-ID (a mailing list's copy, a sender reusing them) doesn't: at worst a size the
+    /// server counts otherwise costs a second copy, never a message that's removed unadded.
+    pub async fn add_whole(&mut self, folder: &str, raw: &[u8], flags: &str, date: i64, look_first: Option<&str>) -> Result<()> {
+        if let Some(id) = look_first {
+            self.ensure_selected(folder).await?;
+            let query = format!("HEADER Message-ID {}", crate::actions::quote(&format!("<{id}>")));
+            let uids: Vec<u32> = self.session.uid_search(query).await?.into_iter().collect();
+            if !uids.is_empty() {
+                let found: Vec<Fetch> = self.session.uid_fetch(uid_set(&uids), "(UID RFC822.SIZE)").await?.try_collect().await?;
+                if found.iter().any(|f| f.size.map(|s| s as usize) == Some(raw.len())) {
+                    return Ok(());
+                }
+            }
+        }
+        let when = internal_date(date);
+        self.session.append(folder, Some(flags), when.as_deref(), raw).await?;
         Ok(())
     }
 
@@ -964,6 +989,13 @@ impl Connection {
     pub async fn logout(mut self) {
         let _ = tokio::time::timeout(Duration::from_secs(5), self.session.logout()).await;
     }
+}
+
+/// A message's date (Unix seconds) as APPEND's internal date, quoted (`"01-Jan-2024 09:30:00
+/// +0000"`); None for one that isn't a date (the server then uses the time it's added).
+pub fn internal_date(secs: i64) -> Option<String> {
+    let at = chrono::DateTime::from_timestamp(secs, 0).filter(|_| secs > 0)?;
+    Some(format!("\"{}\"", at.format("%d-%b-%Y %H:%M:%S +0000")))
 }
 
 /// Exposes a FETCH response's body sections to `partial::rebuild`.

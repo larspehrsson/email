@@ -8,7 +8,7 @@ import { definedTags, TagMenu } from './Tags';
 import { SnoozeMenu } from './Snooze';
 import { showToast } from './Toast';
 import { clearHeaderHandler, runAction, setHeaderHandler, type BarCommand } from '../lib/actions';
-import { foldersByAccount, folderById, keywordsOk } from '../state';
+import { accountName, accounts, foldersByAccount, folderById, keywordsOk } from '../state';
 import { graphMissing, offerGraph } from './GraphOffer';
 import { ArchiveIcon, ClockIcon, DeleteForeverIcon, ForwardIcon, InboxIcon, JunkIcon, MoreIcon, MoveIcon, ReadIcon, ReplyAllIcon, ReplyIcon, RoleIcon, StarFilledIcon, StarIcon, TagIcon, TrashIcon, UnreadIcon } from './Icons';
 import { forwardAsAttachments, startReply } from '../lib/compose';
@@ -68,6 +68,14 @@ export function useDismiss(el: () => HTMLElement | undefined, anchor: HTMLElemen
 // ------------------------------------------------------------- confirm dialog
 
 const [confirmReq, setConfirmReq] = createSignal<{ text: string; ok: string; cancel: string; resolve: (v: boolean) => void } | null>(null);
+/** Moving to another account's folder (#107) out of a Gmail account: there it leaves every
+ *  label, to Trash, as Gmail's own Delete does, so that's asked first. True: go ahead. */
+export async function confirmMoveOut(fromAccountId: number, dest: Folder): Promise<boolean> {
+  const from = accounts()?.find((a) => a.id === fromAccountId);
+  if (!from || dest.accountId === fromAccountId || from.provider !== 'gmail') return true;
+  return confirmDialog(t('actions.picker.gmailOut', { account: accountName(from) }), t('actions.picker.moveOut'));
+}
+
 export function confirmDialog(text: string, ok: string, cancel = t('common.cancel')): Promise<boolean> {
   return new Promise((resolve) => setConfirmReq({ text, ok, cancel, resolve }));
 }
@@ -241,16 +249,36 @@ export function MovePicker(props: {
     return m;
   });
   const fromSender = (f: Folder) => (NOT_SUGGESTED.has(f.role ?? '') || isInbox(f) ? 0 : (suggested().get(f.id) ?? 0));
+  /** The other accounts (#107), in the sidebar's order: not those whose mail goes through
+   *  Microsoft Graph, which takes only drafts. */
+  const others = createMemo(() => {
+    const all = accounts() ?? [];
+    // None out of an account whose mail goes through Graph either.
+    if (all.find((a) => a.id === props.accountId)?.mailGraph) return [];
+    return all.filter((a) => a.id !== props.accountId && !a.mailGraph);
+  });
   const all = createMemo(() => {
     const targets = moveTargets(props.accountId, props.excludeFolderId);
     const n = (f: Folder) => (NOT_SUGGESTED.has(f.role ?? '') || isInbox(f) ? 0 : (suggested().get(f.id) ?? 0));
     const top = targets.filter((f) => n(f) > 0).sort((a, b) => n(b) - n(a));
-    return [...top, ...targets.filter((f) => n(f) === 0)];
+    // Then each other account's folders, after its name.
+    return [...top, ...targets.filter((f) => n(f) === 0), ...others().flatMap((a) => moveTargets(a.id, null))];
   });
+  const otherName = (f: Folder) => {
+    const a = f.accountId !== props.accountId ? others().find((x) => x.id === f.accountId) : undefined;
+    return a ? accountName(a) : null;
+  };
   const shown = createMemo(() => {
     const needle = q().trim().toLowerCase();
-    return needle ? all().filter((f) => folderLabel(f).toLowerCase().includes(needle)) : all();
+    if (!needle) return all();
+    // Another account's folders also by its name.
+    return all().filter((f) => folderLabel(f).toLowerCase().includes(needle) || (otherName(f) ?? '').toLowerCase().includes(needle));
   });
+  /** Where another account's folders start (its name above the first). */
+  const startsAccount = (i: number) => {
+    const f = shown()[i]!;
+    return f.accountId !== props.accountId && (i === 0 || shown()[i - 1]!.accountId !== f.accountId);
+  };
   createEffect(() => {
     shown();
     setActive(0);
@@ -304,25 +332,33 @@ export function MovePicker(props: {
         <div class="mp-list" role="listbox" aria-label={t('actions.picker.folders')}>
           <For each={shown()} fallback={<div class="mp-empty">{t('actions.picker.noMatch')}</div>}>
             {(f, i) => (
-              <div
-                class="mp-row"
-                classList={{ active: active() === i() }}
-                role="option"
-                aria-selected={active() === i()}
-                title={f.path.join(' / ')}
-                onMouseMove={() => setActive(i())}
-                onClick={() => props.onPick(f)}
-              >
-                <span class="mp-icon">
-                  <RoleIcon role={f.role ?? (isInbox(f) ? 'inbox' : null)} size={14} />
-                </span>
-                <span class="mp-name">{folderLabel(f)}</span>
-                <Show when={fromSender(f) > 0}>
-                  <span class="mp-count" title={t('actions.picker.fromSender', { count: fromSender(f) })}>
-                    {fmtNum(fromSender(f))}
-                  </span>
+              <>
+                <Show when={startsAccount(i())}>
+                  <div class="mp-account" role="presentation">
+                    {otherName(f)}
+                  </div>
                 </Show>
-              </div>
+                <div
+                  class="mp-row"
+                  classList={{ active: active() === i() }}
+                  role="option"
+                  aria-selected={active() === i()}
+                  aria-label={otherName(f) ? `${folderLabel(f)}, ${otherName(f)}` : undefined}
+                  title={otherName(f) ? `${otherName(f)}: ${f.path.join(' / ')}` : f.path.join(' / ')}
+                  onMouseMove={() => setActive(i())}
+                  onClick={() => props.onPick(f)}
+                >
+                  <span class="mp-icon">
+                    <RoleIcon role={f.role ?? (isInbox(f) ? 'inbox' : null)} size={14} />
+                  </span>
+                  <span class="mp-name">{folderLabel(f)}</span>
+                  <Show when={fromSender(f) > 0}>
+                    <span class="mp-count" title={t('actions.picker.fromSender', { count: fromSender(f) })}>
+                      {fmtNum(fromSender(f))}
+                    </span>
+                  </Show>
+                </div>
+              </>
             )}
           </For>
         </div>
@@ -570,7 +606,9 @@ function useActions(target: () => ActionTarget | null) {
           setPicker(null);
           // As the messages are now (the same ones: see `pickingFor`).
           const y = target() ?? x;
-          void runAction({ kind: 'move', targetFolderId: dest.id }, { ids: y.removeIds ?? y.ids, folderId: y.folderId, advance: y.advance, items: y.items, spread: y.spread });
+          void confirmMoveOut(f.accountId, dest).then((yes) => {
+            if (yes) void runAction({ kind: 'move', targetFolderId: dest.id }, { ids: y.removeIds ?? y.ids, folderId: y.folderId, advance: y.advance, items: y.items, spread: y.spread });
+          });
         }}
       />
     );

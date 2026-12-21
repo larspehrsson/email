@@ -469,6 +469,8 @@ pub struct Core {
     strategy: Arc<dyn HeaderSync>,
     options: SyncOptions,
     running: Mutex<HashMap<i64, AccountSync>>,
+    /// The running syncs, for one account's queue to reach another's (#107, `sync::Syncs`).
+    syncs: Arc<sync::Syncs>,
     /// The export under way, if any (one at a time): its status and how to stop it.
     export: Mutex<Option<(ExportStatus, Arc<std::sync::atomic::AtomicBool>)>>,
     /// Accounts with no usable stored password (e.g. missing from the keychain).
@@ -539,6 +541,7 @@ impl Core {
             strategy,
             options,
             running: Mutex::new(HashMap::new()),
+            syncs: Arc::default(),
             export: Mutex::new(None),
             needs_password: Mutex::new(Default::default()),
             contacts: Default::default(),
@@ -682,6 +685,7 @@ impl Core {
             self.strategy.clone(),
             self.events.clone(),
             self.options.clone(),
+            self.syncs.clone(),
         );
         self.running.lock().unwrap().insert(account.id, sync);
         Ok(())
@@ -1778,6 +1782,161 @@ impl Core {
             }
         }
         Ok(result)
+    }
+
+    /// What a move to a folder of another account (#107) takes at a time, for now: each message
+    /// is downloaded and kept here (`transfer_bodies`) before the action is queued.
+    pub const TRANSFER_MAX_MESSAGES: usize = 1_000;
+    pub const TRANSFER_MAX_BYTES: u64 = 500 * 1024 * 1024;
+
+    /// The transfers of a move of messages of `account` to `target_folder` of `target` (#107):
+    /// each message whole, downloaded first (`whole_message`: this account must be connected for
+    /// one kept here without its attachments) and kept apart (`stage_transfer_body`), with its
+    /// flags, tags where that server is known to keep them, and its date. Returns the commands
+    /// and the messages kept for them, to queue together (`enqueue_transfer`); on an error,
+    /// those kept so far are dropped.
+    async fn transfers(&self, message_ids: &[i64], account: &Account, target: &Account, target_folder: &str) -> Result<(Vec<actions::ServerOp>, Vec<i64>)> {
+        if account.mail_graph {
+            bail!("Mail can't be moved out of {} to another account yet: its mail goes through Microsoft Graph.", account.email);
+        }
+        if target.mail_graph {
+            bail!("Mail can't be moved to {} yet: its mail goes through Microsoft Graph, which only takes drafts.", target.email);
+        }
+        for &id in message_ids {
+            if self.store.message_account(id)? != Some(account.id) {
+                bail!("Move to another account takes the mail of one account at a time.");
+            }
+            if self.store.message_draft(id)?.is_some() || self.store.failed_send_of(id)?.is_some() {
+                bail!("A draft, or a message that wasn't sent, can't be moved to another account: send it or delete it first.");
+            }
+        }
+        let bytes = self.store.messages_size(message_ids)?;
+        if message_ids.len() > Self::TRANSFER_MAX_MESSAGES || bytes > Self::TRANSFER_MAX_BYTES {
+            bail!(
+                "Moving to another account takes up to {} messages or {} MB at a time for now (each is downloaded first), and these are {} messages, {} MB: move them in smaller parts.",
+                Self::TRANSFER_MAX_MESSAGES,
+                Self::TRANSFER_MAX_BYTES / (1024 * 1024),
+                message_ids.len(),
+                bytes.div_ceil(1024 * 1024)
+            );
+        }
+        // Tags only where that server is known to keep them (one that refuses them would undo
+        // the whole move); a reminder stays behind (it would bring the message back to that
+        // account's Inbox).
+        let keywords = target.keywords == Some(true);
+        let mut ops = Vec::with_capacity(message_ids.len());
+        let mut staged = Vec::with_capacity(message_ids.len());
+        let made: Result<()> = async {
+            for &id in message_ids {
+                let (raw, _) = self.whole_message(id).await.map_err(|e| anyhow!("Couldn't download a message to move it: {e:#}"))?;
+                let body = self.store.stage_transfer_body(&raw)?;
+                staged.push(body);
+                let bits = self.store.message_flags(id)?;
+                let mut flags: Vec<String> = [(flags::SEEN, "\\Seen"), (flags::FLAGGED, "\\Flagged"), (flags::ANSWERED, "\\Answered")]
+                    .iter()
+                    .filter(|(bit, _)| bits & bit != 0)
+                    .map(|(_, f)| f.to_string())
+                    .collect();
+                if keywords {
+                    flags.extend(
+                        crate::tags::parse(&self.store.message_keywords(id)?)
+                            .into_iter()
+                            .filter(|k| !k.starts_with(crate::tags::SNOOZE_PREFIX)),
+                    );
+                }
+                ops.push(actions::ServerOp::Transfer {
+                    account_id: target.id,
+                    folder: target_folder.to_string(),
+                    body,
+                    flags: format!("({})", flags.join(" ")),
+                    date: self.store.message_date(id)?,
+                    message_id: self.store.message_id_header(id)?.map(|m| m.trim_start_matches('<').trim_end_matches('>').to_string()),
+                });
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(e) = made {
+            let _ = self.store.drop_staged_transfer_bodies(&staged);
+            return Err(e);
+        }
+        Ok((ops, staged))
+    }
+
+    /// Move messages viewed in `folder_id` to `target_folder_id`, a folder of another account
+    /// (#107): each one whole, with its flags, tags and date, added there first, and only then
+    /// taken out of this account (to its Trash; on Gmail out of every label, as Gmail's own
+    /// delete), as one queued action, so Undo takes it back within the usual time. The action
+    /// is stored, with the messages it sends, before anything changes here. Downloads what's
+    /// kept here without its attachments first, so this account must be connected.
+    pub async fn move_to_account(&self, message_ids: &[i64], folder_id: i64, target_folder_id: i64) -> Result<ActionResult> {
+        let (account_id, _) = self.store.folder(folder_id)?.ok_or_else(|| anyhow!("unknown folder"))?;
+        let (target_id, target_folder) =
+            self.store.folder(target_folder_id)?.ok_or_else(|| anyhow!("The folder it's moved to isn't there any more."))?;
+        if target_id == account_id {
+            return self.apply_action(actions::Action::Move { target_folder_id }, message_ids, folder_id);
+        }
+        let accounts = self.store.accounts()?;
+        let find = |id: i64| accounts.iter().find(|a| a.id == id).ok_or_else(|| anyhow!("no such account"));
+        let (account, target) = (find(account_id)?, find(target_id)?);
+        let (mut ops, staged) = self.transfers(message_ids, account, target, &target_folder).await?;
+        let queued: Result<(i64, actions::Planned, Vec<i64>)> = (|| {
+            // Taken out here: to Trash, or for good from Trash and Spam.
+            let role = self.store.folders(account_id)?.into_iter().find(|f| f.id == folder_id).and_then(|f| f.role);
+            let removal = if matches!(role, Some(FolderRole::Trash | FolderRole::Junk)) { actions::Action::DeleteForever } else { actions::Action::Trash };
+            let mut chats = Vec::new();
+            for &id in message_ids {
+                if crate::tags::parse(&self.store.message_keywords(id)?).iter().any(|k| k == crate::tags::CHAT_KEYWORD) {
+                    chats.extend(self.store.message_thread_id(id)?);
+                }
+            }
+            let gmail = account.provider == Provider::Gmail;
+            let planned = actions::plan(&self.store, account_id, gmail, removal, message_ids, folder_id)?;
+            let snapshot = self.store.snapshot(message_ids)?;
+            // Added there first: the commands taking them out here go only once that's done.
+            ops.extend(planned.ops.iter().cloned());
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64;
+            let op_id = self.store.enqueue_transfer(
+                account_id,
+                &serde_json::to_string(&ops)?,
+                &serde_json::to_string(&snapshot)?,
+                &serde_json::to_string(&planned.folders)?,
+                now + planned.delay_ms,
+                &staged,
+            )?;
+            Ok((op_id, planned, chats))
+        })();
+        let (op_id, planned, chats) = match queued {
+            Ok(q) => q,
+            Err(e) => {
+                let _ = self.store.drop_staged_transfer_bodies(&staged);
+                return Err(e);
+            }
+        };
+        // Stored: now it changes here (if that fails, the action goes, with its messages).
+        let mut changed = match self.store.apply_local(&planned.change) {
+            Ok(changed) => changed,
+            Err(e) => {
+                let _ = self.store.cancel_op(op_id);
+                return Err(e);
+            }
+        };
+        for id in message_ids {
+            changed.extend(self.store.message_folder_ids(*id)?);
+        }
+        changed.sort_unstable();
+        changed.dedup();
+        let _ = self.events.send(CoreEvent::MessagesChanged { folder_ids: changed });
+        let _ = self.events.send(CoreEvent::FoldersChanged { account_id });
+        if let Some(s) = self.running.lock().unwrap().get(&account_id) {
+            s.wake_outbox();
+        }
+        for thread_id in chats {
+            if let Err(e) = self.keep_chat_mark(thread_id, message_ids) {
+                tracing::warn!("keeping a chat's mark: {e:#}");
+            }
+        }
+        Ok(ActionResult { op_id: Some(op_id), undoable: planned.delay_ms > 0 })
     }
 
     /// A conversation is shown as a chat on every device (#131): the `$chat` keyword
@@ -4696,6 +4855,105 @@ mod reaction_tests {
         assert_eq!(msg.reaction.as_deref(), Some("👍"));
         assert_eq!(msg.html, format!("<blockquote><p>Lunch?</p></blockquote>{}", compose::reaction_html("👍")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+    use crate::store::{HeaderRecord, ListedFolder};
+
+    /// Moved to another account (#107): one action on its own account, the message added there
+    /// first (whole, kept apart, with its flags, tags where that server is known to keep them,
+    /// and its date), then taken out here; gone from here at once, and Undo puts it back. Not
+    /// into or out of a Graph account, and not more than a move takes at a time.
+    #[tokio::test]
+    async fn a_message_moved_to_another_account_is_added_there_before_it_leaves_here() {
+        let dir = std::env::temp_dir().join(format!("mail-core-transfer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Core::open(&dir, Secrets::memory()).unwrap();
+        let main = core.store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
+        let archive = core.store.insert_account("john.archive@example.net", "John Doe", Provider::Imap, "imap.example.net", 993).unwrap();
+        let folder = |raw: &str, role| ListedFolder { raw_name: raw.into(), path: vec![raw.into()], role, selectable: true };
+        core.store.sync_folder_list(main.id, &[folder("INBOX", Some(FolderRole::Inbox)), folder("Trash", Some(FolderRole::Trash))]).unwrap();
+        core.store.sync_folder_list(archive.id, &[folder("INBOX", Some(FolderRole::Inbox)), folder("Old mail", None)]).unwrap();
+        let id_of = |account: i64, raw: &str| core.store.folders(account).unwrap().into_iter().find(|f| f.raw_name == raw).unwrap().id;
+        let (inbox, trash, old) = (id_of(main.id, "INBOX"), id_of(main.id, "Trash"), id_of(archive.id, "Old mail"));
+        let rec = HeaderRecord {
+            uid: 7,
+            subject: "Receipt".into(),
+            from_addr: "shop@example.org".into(),
+            message_id: Some("r1@example.org".into()),
+            date: 1_700_000_000,
+            flags: model::flags::SEEN | model::flags::FLAGGED,
+            keywords: vec!["$label1".into(), format!("{}1800000000", crate::tags::SNOOZE_PREFIX)],
+            ..Default::default()
+        };
+        core.store.upsert_headers(main.id, inbox, &[rec], &HashMap::new()).unwrap();
+        let id = core.store.message_ids_for_uids(inbox, &[7]).unwrap()[0];
+        let raw = b"From: <shop@example.org>\r\nMessage-ID: <r1@example.org>\r\nSubject: Receipt\r\n\r\nThanks!\r\n";
+        core.store.store_body(id, raw, None, false, None).unwrap();
+
+        let done = core.move_to_account(&[id], inbox, old).await.unwrap();
+        assert!(done.undoable, "within the usual time");
+        assert_eq!(core.store.message_folder_ids(id).unwrap(), [trash], "out of the Inbox at once");
+        assert!(core.store.ops_touching(archive.id, &[old]).unwrap().is_empty(), "nothing queued on the other account");
+        // Undo: back, nothing sent.
+        core.undo_action(done.op_id.unwrap()).unwrap();
+        assert_eq!(core.store.message_folder_ids(id).unwrap(), [inbox]);
+        assert!(core.store.ops_touching(main.id, &[inbox, trash]).unwrap().is_empty());
+
+        let done = core.move_to_account(&[id], inbox, old).await.unwrap();
+        let op = core.store.claim_op_among(main.id, &[done.op_id.unwrap()]).unwrap().unwrap();
+        let ops: Vec<actions::ServerOp> = serde_json::from_str(&op.ops).unwrap();
+        match &ops[0] {
+            actions::ServerOp::Transfer { account_id, folder, body, flags, date, message_id } => {
+                assert_eq!((*account_id, folder.as_str()), (archive.id, "Old mail"));
+                assert_eq!(core.store.transfer_body(*body).unwrap(), Some((raw.to_vec(), false)), "the whole message, kept apart, not tried yet");
+                assert!(!op.ops.contains("Thanks!"), "not in the action itself");
+                // Whether the other server keeps tags isn't known yet: none go (one refusing them
+                // would undo the whole move).
+                assert_eq!(flags, "(\\Seen \\Flagged)", "its flags");
+                assert_eq!((*date, message_id.as_deref()), (1_700_000_000, Some("r1@example.org")));
+            }
+            other => panic!("added there first, not {}", other.describe()),
+        }
+        assert!(matches!(&ops[1..], [actions::ServerOp::Move { folder, target, .. }] if folder == "INBOX" && target == "Trash"), "then out of here: {ops:?}");
+
+        // Where the server is known to keep tags, they go, but not a reminder.
+        core.store.set_keywords_supported(archive.id, true).unwrap();
+        core.store.upsert_headers(main.id, inbox, &[HeaderRecord { uid: 8, subject: "Note".into(), message_id: Some("n1@example.org".into()), keywords: vec!["$label1".into(), format!("{}1800000000", crate::tags::SNOOZE_PREFIX)], ..Default::default() }], &HashMap::new()).unwrap();
+        let note = core.store.message_ids_for_uids(inbox, &[8]).unwrap()[0];
+        core.store.store_body(note, b"Subject: Note\r\n\r\nHi\r\n", None, false, None).unwrap();
+        let done = core.move_to_account(&[note], inbox, old).await.unwrap();
+        let op = core.store.claim_op_among(main.id, &[done.op_id.unwrap()]).unwrap().unwrap();
+        assert!(op.ops.contains(r#""flags":"($label1)""#), "{}", op.ops);
+
+        // More than a move takes at a time (by the sizes the server gave): refused before
+        // anything is downloaded, queued or changed.
+        core.store.upsert_headers(main.id, inbox, &[HeaderRecord { uid: 9, subject: "Big".into(), size: 600 * 1024 * 1024, ..Default::default() }], &HashMap::new()).unwrap();
+        let big = core.store.message_ids_for_uids(inbox, &[9]).unwrap()[0];
+        let queued = core.store.ops_touching(main.id, &[inbox, trash]).unwrap();
+        let err = core.move_to_account(&[big], inbox, old).await.unwrap_err();
+        assert!(format!("{err:#}").contains("up to 1000 messages or 500 MB at a time"), "{err:#}");
+        assert_eq!(core.store.message_folder_ids(big).unwrap(), [inbox], "still here");
+        assert_eq!(core.store.ops_touching(main.id, &[inbox, trash]).unwrap(), queued, "nothing more queued");
+
+        // Not out of an account whose mail goes through Graph, nor into one.
+        core.store.set_mail_graph(main.id, true).unwrap();
+        let err = core.move_to_account(&[id], trash, old).await.unwrap_err();
+        assert!(format!("{err:#}").contains("moved out of john.doe@example.com"), "{err:#}");
+        core.store.set_mail_graph(main.id, false).unwrap();
+        core.store.set_mail_graph(archive.id, true).unwrap();
+        let err = core.move_to_account(&[id], trash, old).await.unwrap_err();
+        assert!(format!("{err:#}").contains("Microsoft Graph, which only takes drafts"), "{err:#}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_messages_date_goes_as_appends_internal_date() {
+        assert_eq!(crate::imap::internal_date(1_700_000_000).as_deref(), Some("\"14-Nov-2023 22:13:20 +0000\""));
+        assert_eq!(crate::imap::internal_date(0), None, "no date: the server's own time");
     }
 }
 
