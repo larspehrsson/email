@@ -301,7 +301,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "move_messages",
         need: Need::Organize,
-        description: "Move messages to a folder of the same account (folder ids from list_folders).",
+        description: "Move messages to a folder of the same account (folder ids from list_folders). Not to Trash: that's delete_messages.",
         schema: || json!({ "type": "object", "properties": ids_schema(json!({ "folder_id": { "type": "integer" } })), "required": ["message_ids", "folder_id"] }),
         read_only: false,
         destructive: false,
@@ -492,6 +492,12 @@ fn context_folder(core: &Core, id: i64) -> Result<i64> {
         .or_else(|| in_folders.iter().copied().find(|&f| role(f).is_none()))
         .or_else(|| in_folders.first().copied())
         .ok_or_else(|| anyhow!("Message {id} isn't in any folder."))
+}
+
+/// Whether folder `id` is the Trash, or a folder in it.
+fn in_trash(folders: &[crate::model::Folder], id: i64) -> bool {
+    let Some(folder) = folders.iter().find(|f| f.id == id) else { return false };
+    folders.iter().any(|f| f.role == Some(FolderRole::Trash) && folder.path.starts_with(&f.path))
 }
 
 /// Apply `action` to messages (grouped by the folder each is acted on from); the undo ops.
@@ -774,6 +780,10 @@ async fn run<H: Host>(core: &Core, host: &H, session: &Session, s: &Settings, na
             let ids = a.ids()?;
             let target = a.need_i64("folder_id")?;
             let (account, _) = core.store.folder(target)?.ok_or_else(|| anyhow!("No folder {target}."))?;
+            // Moving to Trash is deleting: that has its own permission, and asks the user.
+            if in_trash(&core.folders(account)?, target) {
+                bail!("That folder is the Trash, or in it: use delete_messages, which asks the user first (if they've allowed deleting).");
+            }
             for &id in &ids {
                 if message_account(core, s, id)? != account {
                     bail!("Message {id} is in another account than folder {target}.");
@@ -1090,6 +1100,27 @@ mod tests {
             tool(&core, &h, &mut sess, "send_message", json!({ "to": ["someone@example.net"], "subject": "Hi", "body": "Hello" })).await;
             let asked = h.asked.borrow().last().unwrap().clone();
             assert_eq!((asked.lines.len(), asked.body.as_deref()), (3, Some("Hello")));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn moving_to_the_trash_is_deleting() {
+        let (dir, core, me, _) = setup("trash");
+        let (id, trash, inside) = with_a_private_message(&core, me);
+        block(async {
+            let mut sess = Session { client: "test".into() };
+            let h = host(Settings { enabled: true, organize: true, delete: true, ..Default::default() }, true);
+            let before = core.store.message_folder_ids(id).unwrap();
+            for folder in [trash, inside] {
+                let (err, text) = tool(&core, &h, &mut sess, "move_messages", json!({ "message_ids": [id], "folder_id": folder })).await;
+                assert!(err && text.contains("delete_messages"), "{text}");
+                assert_eq!(core.store.message_folder_ids(id).unwrap(), before);
+            }
+            assert!(h.asked.borrow().is_empty());
+            let (err, _) = tool(&core, &h, &mut sess, "delete_messages", json!({ "message_ids": [id] })).await;
+            assert!(!err && h.asked.borrow().len() == 1);
+            assert_eq!(core.store.message_folder_ids(id).unwrap(), vec![trash]);
         });
         let _ = std::fs::remove_dir_all(&dir);
     }
