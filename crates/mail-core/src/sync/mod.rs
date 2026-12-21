@@ -2245,7 +2245,7 @@ async fn run_transfer(shared: &Shared, op: &crate::actions::ServerOp, other: &mu
     // Removed: undone now. Not running yet (just started): tried again, then undone.
     if !shared.store.accounts()?.iter().any(|a| a.id == *account_id) {
         return Err(imap::OpRejected(
-            "The account it was going to has been removed, so nothing was added there and the messages stay here.".into(),
+            "The account it was going to has been removed.".into(),
         )
         .into());
     }

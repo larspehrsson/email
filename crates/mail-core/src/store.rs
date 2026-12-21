@@ -254,7 +254,8 @@ CREATE TABLE IF NOT EXISTS pending_ops (
 -- A message moved or copied to another account (#107), whole, while its transfer is queued
 -- (`ServerOp::Transfer`'s `body`): kept apart from the action's commands, which stay small.
 -- Stored as each one is downloaded (no action yet: `op_id` NULL), then given to the action
--- with it; gone with the action. `tried`: its APPEND may have been sent (see `Transfer`).
+-- with it; gone with the action. `tried`: 1, its APPEND may have been sent (see `Transfer`);
+-- 2, it got there, `raw` emptied (`drop_transfer_body`; counted by `transfers_done`).
 CREATE TABLE IF NOT EXISTS transfer_bodies (
     id     INTEGER PRIMARY KEY,
     op_id  INTEGER REFERENCES pending_ops(id) ON DELETE CASCADE,
