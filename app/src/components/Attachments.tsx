@@ -293,28 +293,8 @@ export function AttachmentChips(props: { messageId: number; list: Attachment[] }
           {t('attachmentChips.fewer')}
         </button>
       </Show>
-      {/* Save all, or with one attachment Save: saving it isn't only in its right-click menu,
-          as a click on it opens it. */}
-      <Show
-        when={props.list.length > 1}
-        fallback={
-          <Show when={props.list[0]}>
-            {(a) => (
-              <button
-                class="link-btn att-save-all"
-                aria-disabled={!!busy[key(props.messageId, a())]}
-                title={t('attachmentChips.saveOneTitle', { name: a().name })}
-                onClick={() => void runAttachment(props.messageId, a(), 'save')}
-              >
-                <Show when={busy[key(props.messageId, a())] !== 'save'} fallback={<span class="spinner small" />}>
-                  <DownloadIcon size={12} />
-                </Show>
-                {t('attachmentChips.save')}
-              </button>
-            )}
-          </Show>
-        }
-      >
+      {/* Save all, with several: one is saved by the save icon on its chip, on hover. */}
+      <Show when={props.list.length > 1}>
         <button
           class="link-btn att-save-all"
           aria-disabled={saving()}

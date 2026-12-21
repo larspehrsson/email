@@ -37,7 +37,7 @@ const SWITCH_OFFER = ['switchLabel', 'switchTitle', 'switchWhy', 'switchScan', '
 // Group by conversation's shortcut said in a toast, new.
 const GROUPING = ['messageList.groupedOn', 'messageList.groupedOff'];
 // Save beside a single attachment, new.
-const SAVE_ONE = ['attachmentChips.save', 'attachmentChips.saveOneTitle'];
+const SAVE_ONE = ['attachmentChips.saveOneTitle'];
 // Unread mail in accounts out of sight (UnreadBeyond.tsx), new.
 const UNREAD_BEYOND = ['unreadCount', 'unreadAbove', 'unreadBelow', 'unreadAboveIn', 'unreadBelowIn'].map((k) => `sidebar.${k}`);
 export const NOT_YET = {

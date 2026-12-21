@@ -6682,9 +6682,18 @@ describe('attachments, one', () => {
       const save = chip.locator('.att-chip-save');
       assert.equal(await save.isVisible(), false, 'not until pointed at');
       const before = await chip.boundingBox();
-      await chip.hover();
+      const look = (el) => el.evaluate((e) => getComputedStyle(e).backgroundColor);
+      const resting = await look(chip);
+      await chip.hover({ position: { x: 20, y: 14 } });
       await save.waitFor({ state: 'visible' });
       assert.deepEqual(await chip.boundingBox(), before, 'the chip keeps its size');
+      const chipHovered = await look(chip);
+      assert.notEqual(chipHovered, resting, 'pointed at, the chip (which opens) looks it');
+      const iconResting = await look(save);
+      // Pointed at the icon itself: it's the button that looks pointed at, not the chip.
+      await save.hover();
+      await page.waitForFunction(([el, was]) => getComputedStyle(el).backgroundColor !== was, [await save.elementHandle(), iconResting]);
+      assert.equal(await look(chip), resting, 'the chip looks as at rest');
       assert.equal(await save.getAttribute('title'), `Save ${name} to Downloads`);
       await save.click();
       await page.locator('.toast', { hasText: `Saved ${name} to Downloads` }).waitFor();
@@ -6695,7 +6704,7 @@ describe('attachments, one', () => {
   });
 
 
-  test('one attachment has Save where several have Save all: saving it isn’t only in its right-click menu', async () => {
+  test('one attachment has no Save button (its chip’s icon saves it); several have Save all', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
       await page.locator('button[aria-label="View options"]').first().click();
@@ -6710,10 +6719,10 @@ describe('attachments, one', () => {
       }
       assert.equal(await page.locator('.reader .att-chip:not(.att-more)').count(), 1, 'a message with one attachment');
       const name = (await page.locator('.reader .att-chip-name').textContent()).trim();
-      const save = page.locator('.reader .att-save-all');
-      assert.equal((await save.textContent()).trim(), 'Save');
-      assert.equal(await save.getAttribute('title'), `Save ${name} to Downloads`);
-      await save.click();
+      assert.equal(await page.locator('.reader .att-save-all').count(), 0, 'no Save or Save all');
+      const chip = page.locator('.reader .att-chip:not(.att-more)');
+      await chip.hover();
+      await chip.locator('.att-chip-save').click();
       await page.locator('.toast', { hasText: `Saved ${name} to Downloads` }).waitFor();
       assert.deepEqual(errors, []);
     } finally {

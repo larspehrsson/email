@@ -1239,8 +1239,7 @@ export const en = {
     fewer: 'Show fewer',
     saveAll: 'Save all',
     saveAllTitle: { one: 'Save all {count} attachment to Downloads', other: 'Save all {count} attachments to Downloads' },
-    /** The same button with one attachment. */
-    save: 'Save',
+    /** A chip's save icon, on hover. */
     saveOneTitle: 'Save {name} to Downloads',
   },
   /** Find in the open message (Ctrl/⌘+F), and in a message's source. */

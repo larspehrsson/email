@@ -4369,7 +4369,8 @@ body.resizing iframe {
   color: var(--text-3);
   font-size: 11.5px;
 }
-/* A chip's save, on hover: in its size's place, which keeps its room (nothing moves) */
+/* A chip's save, on hover: in its size's place, which keeps its room (nothing moves). Pointed
+   at itself it's a button of its own, and the chip (which opens) stops looking pointed at. */
 .att-chip-save {
   position: absolute;
   inset: -4px -6px;
@@ -4391,6 +4392,11 @@ body.resizing iframe {
 }
 .att-chip-save:hover {
   color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+}
+.att-chip:has(.att-chip-save:hover):not(.att-match) {
+  background: var(--bg-elev);
+  border-color: var(--sep-strong);
 }
 .att-save-all {
   display: inline-flex;
