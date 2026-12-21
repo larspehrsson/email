@@ -194,7 +194,7 @@ fn compose_schema() -> Value {
             "cc": { "type": "array", "items": { "type": "string" } },
             "bcc": { "type": "array", "items": { "type": "string" } },
             "subject": { "type": "string", "description": "Default for a reply or forward: Re:/Fwd: the original's." },
-            "body": { "type": "string", "description": "The message, as plain text (blank lines between paragraphs). The account's signature and, for a reply or forward, the original are added below it." },
+            "body": { "type": "string", "description": "The message, as plain text (blank lines between paragraphs; ``` on lines of their own around a code block, which keeps its spacing; `code` inline). The account's signature and, for a reply or forward, the original are added below it." },
             "reply_to_message_id": { "type": "integer" },
             "reply_all": { "type": "boolean" },
             "forward_message_id": { "type": "integer" },
@@ -516,13 +516,68 @@ fn act(core: &Core, s: &Settings, ids: &[i64], action: &Action) -> Result<Vec<i6
     Ok(ops)
 }
 
-/// Plain text as the HTML the composer would make: escaped paragraphs and line breaks.
+/// The composer's code styles (`CODE_STYLE`, `CODE_BLOCK_STYLE` in Composer.tsx), inline since
+/// the recipient's mail app has none of the app's CSS.
+const CODE_STYLE: &str = "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;font-size:90%;background:#f3f4f6;border:1px solid #e1e4e8;border-radius:4px;padding:1px 4px";
+const CODE_BLOCK_STYLE: &str = "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;font-size:90%;line-height:1.45;background:#f6f8fa;border:1px solid #e1e4e8;border-radius:6px;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere";
+
+/// Plain text as the HTML the composer would make: escaped paragraphs and line breaks, a block
+/// fenced with ``` (on lines of their own, the first may name a language) a code block, its
+/// lines and spacing as they are, and `code` in a line inline code. A fence never closed is text.
 fn text_to_html(text: &str) -> String {
-    text.replace("\r\n", "\n")
-        .split("\n\n")
-        .filter(|p| !p.trim().is_empty())
-        .map(|p| format!("<p>{}</p>", crate::compose::escape_html(p.trim_matches('\n')).replace('\n', "<br>")))
-        .collect()
+    let text = text.replace("\r\n", "\n");
+    let lines: Vec<&str> = text.split('\n').collect();
+    // ``` alone, or with a language's name (```sh)
+    let fence = |l: &str| l.trim().strip_prefix("```").is_some_and(|lang| lang.chars().all(|c| c.is_alphanumeric() || "+-_.#".contains(c)));
+    let mut html = String::new();
+    let mut para: Vec<&str> = Vec::new();
+    let flush = |para: &mut Vec<&str>, html: &mut String| {
+        let p = para.join("\n");
+        for p in p.split("\n\n").filter(|p| !p.trim().is_empty()) {
+            let p = p.trim_matches('\n').split('\n').map(inline_code).collect::<Vec<_>>().join("<br>");
+            html.push_str(&format!("<p>{p}</p>"));
+        }
+        para.clear();
+    };
+    let mut i = 0;
+    while i < lines.len() {
+        let close = if fence(lines[i]) { lines[i + 1..].iter().position(|l| l.trim() == "```").map(|c| i + 1 + c) } else { None };
+        let Some(close) = close else {
+            para.push(lines[i]);
+            i += 1;
+            continue;
+        };
+        flush(&mut para, &mut html);
+        let code = lines[i + 1..close].join("\n");
+        html.push_str(&format!("<pre style=\"{CODE_BLOCK_STYLE}\"><code>{}</code></pre>", crate::compose::escape_html(&code)));
+        i = close + 1;
+    }
+    flush(&mut para, &mut html);
+    html
+}
+
+/// A line, escaped, with what's between a pair of backticks as inline code.
+fn inline_code(line: &str) -> String {
+    let esc = crate::compose::escape_html;
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(a) = rest.find('`') {
+        let after = &rest[a + 1..];
+        match after.find('`') {
+            Some(b) if b > 0 => {
+                out.push_str(&esc(&rest[..a]));
+                out.push_str(&format!("<code style=\"{CODE_STYLE}\">{}</code>", esc(&after[..b])));
+                rest = &after[b + 1..];
+            }
+            // A lone backtick, or two together: as typed.
+            _ => {
+                out.push_str(&esc(&rest[..=a]));
+                rest = after;
+            }
+        }
+    }
+    out.push_str(&esc(rest));
+    out
 }
 
 /// A message to write (draft or send): from the arguments, and the original for a reply or
@@ -1129,5 +1184,25 @@ mod tests {
     fn plain_text_as_html() {
         assert_eq!(text_to_html("a\nb\n\n\nc & d"), "<p>a<br>b</p><p>c &amp; d</p>");
         assert_eq!(text_to_html(""), "");
+    }
+
+    #[test]
+    fn plain_text_code_as_html() {
+        let pre = format!("<pre style=\"{CODE_BLOCK_STYLE}\"><code>");
+        let code = format!("<code style=\"{CODE_STYLE}\">");
+        // A fenced block: a code block, its spacing and blank lines kept, the text around it
+        // paragraphs as before.
+        let text = "Here it is:\n\n```\nacct  total\n   4    141\n\nx < y\n```\n\nThat's all.";
+        assert_eq!(text_to_html(text), format!("<p>Here it is:</p>{pre}acct  total\n   4    141\n\nx &lt; y</code></pre><p>That's all.</p>"));
+        // Its fence may name a language, and needn't have a blank line around it.
+        assert_eq!(text_to_html("Run:\n```sh\nls -l\n```\nDone."), format!("<p>Run:</p>{pre}ls -l</code></pre><p>Done.</p>"));
+        // Inline code; a lone backtick, two together, and a fence never closed stay as typed.
+        assert_eq!(text_to_html("Use `a<b` here, then 5` more"), format!("<p>Use {code}a&lt;b</code> here, then 5` more</p>"));
+        assert_eq!(text_to_html("Empty `` stays"), "<p>Empty `` stays</p>");
+        assert_eq!(text_to_html("```\nnot closed"), "<p>```<br>not closed</p>");
+        // And the plain-text part has its fences back.
+        let plain = crate::compose::plain_text(&text_to_html(text));
+        assert_eq!(plain, "Here it is:\n\n```\nacct  total\n   4    141\n\nx < y\n```\n\nThat's all.");
+        assert_eq!(crate::compose::plain_text(&text_to_html("Use `ls` now")), "Use `ls` now");
     }
 }
