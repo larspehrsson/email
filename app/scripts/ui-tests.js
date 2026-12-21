@@ -41,8 +41,11 @@ const PLATFORMS = {
 };
 
 /** The app in a new page. `platform` ('linux', 'windows', 'macos'): run as on that system,
- *  whatever this computer is (else as this one), for a test of one system's chrome. */
-async function open({ threaded, query = '', init, platform }) {
+ *  whatever this computer is (else as this one), for a test of one system's chrome.
+ *  `graphQuestion`: the mock's Microsoft account on IMAP is asked, a few seconds after start,
+ *  whether to get its mail through Microsoft Graph, as the app does once; else it's taken as
+ *  asked, so the question can't come over a slow test's steps. */
+async function open({ threaded, query = '', init, platform, graphQuestion = false }) {
   const as = platform ? PLATFORMS[platform] : null;
   const context = await browser.newContext({
     viewport: { width: 1400, height: 850 },
@@ -57,6 +60,11 @@ async function open({ threaded, query = '', init, platform }) {
     }, as);
   }
   await context.clock.setFixedTime(NOW);
+  if (!graphQuestion) {
+    await context.addInitScript(() => {
+      if (!localStorage.getItem('graph.switchOffered')) localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+    });
+  }
   if (init) await context.addInitScript(init);
   await context.addInitScript((t) => localStorage.setItem('ui.threaded', JSON.stringify(t)), threaded);
   // The app's window refuses blob: pictures (its CSP allows data:); a browser tab wouldn't, so
@@ -4046,7 +4054,7 @@ describe('accounts', () => {
   });
 
   test('a Microsoft account whose mail is on IMAP is asked once to get it through Microsoft Graph, its shared mailboxes with it', async () => {
-    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    const { page, errors, close } = await open({ threaded: false, query: '&shared', graphQuestion: true });
     try {
       // A while after start: john@example.net (Microsoft, on IMAP), not team@ (shared: it's john's).
       const offer = page.locator('.graph-offer');
@@ -4074,7 +4082,7 @@ describe('accounts', () => {
   });
 
   test('Not now to Microsoft Graph for a Microsoft account’s mail: not asked again, nor offered tags and snooze apart', async () => {
-    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    const { page, errors, close } = await open({ threaded: false, query: '&shared', graphQuestion: true });
     try {
       const offer = page.locator('.graph-offer');
       await offer.getByText('Get john@example.net’s mail through Microsoft Graph?').waitFor({ timeout: 10000 });
