@@ -15,7 +15,7 @@ import { folderLayout } from '../src/lib/folderLayout.ts';
 import { analyzePlain } from '../src/lib/quotes.ts';
 import { tallFrameMedia, tallMedia } from '../src/lib/frameMedia.ts';
 import { EMOJI, searchEmoji } from '../src/lib/emoji.ts';
-import { chatLike, commonTail, mayBeReaction, newText, PICTURE, pictureLine, reactionEmoji, withoutSignOff, withoutTail } from '../src/lib/chat.ts';
+import { chatLike, commonTail, editText, mayBeReaction, newText, PICTURE, pictureLine, reactionEmoji, readsAsEdit, withoutSignOff, withoutTail } from '../src/lib/chat.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
 import { translator } from '../src/lib/i18n.ts';
@@ -703,6 +703,15 @@ test('chat: a reply of only an emoji (one to three) is a reaction', () => {
   assert.equal(mayBeReaction('❤️'), true);
   assert.equal(mayBeReaction('Sounds good 👍'), false);
   assert.equal(mayBeReaction(null), false);
+});
+
+test('chat: an edit’s text, and whether a bubble’s text reads as one (#149)', () => {
+  assert.equal(editText('\u270F\uFE0F Lunch at 1?'), 'Lunch at 1?');
+  assert.equal(editText(' \u270F Lunch at 1?'), 'Lunch at 1?');
+  assert.equal(readsAsEdit('\u270F\uFE0F Lunch at 1?'), true);
+  assert.equal(readsAsEdit('\n\u270F Lunch at 1?'), true);
+  assert.equal(readsAsEdit('Lunch at 1? \u270F\uFE0F'), false);
+  assert.equal(readsAsEdit('Lunch at 1?'), false);
 });
 
 test('chat: a sender’s signature is what all their messages end with', () => {

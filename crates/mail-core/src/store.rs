@@ -254,7 +254,8 @@ CREATE TABLE IF NOT EXISTS pending_ops (
 -- A message moved or copied to another account (#107), whole, while its transfer is queued
 -- (`ServerOp::Transfer`'s `body`): kept apart from the action's commands, which stay small.
 -- Stored as each one is downloaded (no action yet: `op_id` NULL), then given to the action
--- with it; gone with the action. `tried`: its APPEND may have been sent (see `Transfer`).
+-- with it; gone with the action. `tried`: 1, its APPEND may have been sent (see `Transfer`);
+-- 2, it got there, `raw` emptied (`drop_transfer_body`; counted by `transfers_done`).
 CREATE TABLE IF NOT EXISTS transfer_bodies (
     id     INTEGER PRIMARY KEY,
     op_id  INTEGER REFERENCES pending_ops(id) ON DELETE CASCADE,
@@ -5025,10 +5026,20 @@ impl Store {
         Ok(())
     }
 
-    /// A transfer done (recorded in its action first): its message isn't needed any more.
+    /// A transfer done (recorded in its action first): its message isn't needed any more. The
+    /// row stays, empty, until the action is done, to count what got there (`transfers_done`).
     pub fn drop_transfer_body(&self, id: i64) -> Result<()> {
-        self.db().execute("DELETE FROM transfer_bodies WHERE id=?1", [id])?;
+        self.db().execute("UPDATE transfer_bodies SET raw=x'', tried=2 WHERE id=?1", [id])?;
         Ok(())
+    }
+
+    /// Of an action's transfers, how many are done, and how many it has.
+    pub fn transfers_done(&self, op_id: i64) -> Result<(usize, usize)> {
+        Ok(self.db().query_row(
+            "SELECT coalesce(sum(tried=2), 0), count(*) FROM transfer_bodies WHERE op_id=?1",
+            [op_id],
+            |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize)),
+        )?)
     }
 
     /// How many bytes a selection holds, by the sizes its servers gave (0 for one not known).
@@ -5149,8 +5160,16 @@ impl Store {
         Ok(self.rdb().query_row("SELECT min(not_before) FROM pending_ops WHERE account_id=?1", [account_id], |r| r.get(0))?)
     }
 
+    /// An action queued for the account that sync waits for: one that changed something here,
+    /// which syncing before it's sent would undo on screen. Not one that changed nothing here
+    /// (no snapshot, no folders: a copy to another account, #107), so a copy to a slow or
+    /// unanswering account holds back no new mail.
     pub fn has_pending_ops(&self, account_id: i64) -> Result<bool> {
-        Ok(self.rdb().prepare_cached("SELECT 1 FROM pending_ops WHERE account_id=?1")?.exists([account_id])?)
+        let nothing = serde_json::to_string(&Snapshot::default())?;
+        Ok(self
+            .rdb()
+            .prepare_cached("SELECT 1 FROM pending_ops WHERE account_id=?1 AND NOT (folders='[]' AND snapshot=?2)")?
+            .exists(params![account_id, nothing])?)
     }
 
     /// Ops interrupted by a crash or quit mid-send are retried, not lost.
@@ -6520,6 +6539,9 @@ mod tests {
         // Queued with them: Undo takes them too.
         let op = s.enqueue_transfer(a.id, "[]", "{}", "[]", 0, &[one, two]).unwrap();
         assert_eq!(s.transfer_body(one).unwrap(), Some((b"one".to_vec(), false)));
+        assert_eq!(s.transfers_done(op).unwrap(), (0, 2));
+        s.drop_transfer_body(two).unwrap();
+        assert_eq!(s.transfers_done(op).unwrap(), (1, 2), "one done, counted");
         s.mark_transfer_tried(one).unwrap();
         assert_eq!(s.transfer_body(one).unwrap(), Some((b"one".to_vec(), true)), "tried");
         assert!(s.cancel_op(op).unwrap().is_some());
