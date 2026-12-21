@@ -304,7 +304,8 @@ the same sync tasks as IMAP (see How sync works).
   20 s twice, then given up (`graph::GraphBusy`) and tried again later, so a busy mailbox doesn't
   hold up opening a message for long. Answers record the session's `Activity` as they arrive, so
   the sync's stall timeouts work as for IMAP, and give up after 60 s without data, not 60 s in
-  all.
+  all. An answer that ends early, short of its Content-Length or its last chunk, is an error
+  (`oauth::CutOff`) and asked for again, so half a message is never stored as a whole one.
 
 ## UI text
 

@@ -615,8 +615,12 @@ impl Graph {
             return Ok(false);
         }
         let body = base64::engine::general_purpose::STANDARD.encode(&raw);
-        self.request("POST", "/v1.0/me/sendMail", Some(("text/plain", &body)), &Activity::default()).await?;
-        Ok(true)
+        match self.request("POST", "/v1.0/me/sendMail", Some(("text/plain", &body)), &Activity::default()).await {
+            // Accepted, as its status says, though the rest of the answer didn't come: sending it
+            // again would deliver it twice.
+            Err(e) if e.downcast_ref::<crate::oauth::CutOff>().is_some_and(|c| (200..300).contains(&c.status)) => Ok(true),
+            r => r.map(|_| true),
+        }
     }
 
     /// Check that Graph answers for this account (after the user allowed it).
