@@ -11394,6 +11394,49 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('chat code blocks: lines between ``` lines go as a code block, Enter a new line inside it, shown as one block with its spacing; Edit gives back the fences', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat', init: () => localStorage.setItem('send.undoSeconds', '0') });
+    try {
+      await openChat(page, 'Seed library');
+      const box = page.locator('.chat-box textarea');
+      await box.click();
+      await page.keyboard.type('Run:');
+      await page.keyboard.press('Shift+Enter');
+      // After a ``` line, Enter is a new line until it's closed.
+      await page.keyboard.type('```');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('ls  -l');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('cd ..');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('```');
+      const typed = 'Run:\n```\nls  -l\n\ncd ..\n```';
+      assert.equal(await box.inputValue(), typed);
+      const sent = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html));
+      const before = (await sent()).length;
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((n) => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > n, before);
+      assert.equal((await sent()).at(-1), '<p>Run:</p><pre><code>ls  -l\n\ncd ..</code></pre>');
+      await page.locator('.chat-row.pending').waitFor({ state: 'detached' });
+      const mine = page.locator('.chat-row.mine').last();
+      const block = mine.locator('.chat-text code.chat-pre');
+      assert.equal(await block.count(), 1);
+      assert.equal(await block.innerText(), 'ls  -l\n\ncd ..');
+      assert.equal(await block.evaluate((el) => getComputedStyle(el).whiteSpace), 'pre-wrap');
+      assert.doesNotMatch(await mine.locator('.chat-text').innerText(), /[\uE000-\uE004]/);
+
+      // Edit: the fences back, as typed.
+      await mine.locator('.chat-bubble').click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Edit$/ }).click();
+      await page.locator('.chat-editing').waitFor();
+      assert.equal(await box.inputValue(), typed);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a chat message edited twice within the time to undo: Undo takes back the newer, the one shown, and the earlier still goes', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {

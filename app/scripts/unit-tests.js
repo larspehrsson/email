@@ -15,7 +15,7 @@ import { folderLayout } from '../src/lib/folderLayout.ts';
 import { analyzePlain } from '../src/lib/quotes.ts';
 import { tallFrameMedia, tallMedia } from '../src/lib/frameMedia.ts';
 import { EMOJI, searchEmoji } from '../src/lib/emoji.ts';
-import { chatLike, commonTail, editText, FORMAT, formatHtml, formatMarks, formatRuns, marksFormat, mayBeReaction, newText, PICTURE, pictureLine, reactionEmoji, readsAsEdit, toggleMark, unformatted, withoutSignOff, withoutTail } from '../src/lib/chat.ts';
+import { chatLike, CODE_LINE, codeParts, commonTail, editText, FORMAT, formatHtml, formatMarks, inCodeBlock, formatRuns, marksFormat, mayBeReaction, newText, PICTURE, pictureLine, reactionEmoji, readsAsEdit, toggleMark, unformatted, withoutSignOff, withoutTail } from '../src/lib/chat.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
 import { translator } from '../src/lib/i18n.ts';
@@ -755,6 +755,23 @@ test('chat formatting (#173): ⌘B, ⌘I and ⌘⇧X put the selection in marks,
   // Spaces at the selection's ends stay outside the marks.
   assert.deepEqual(apply('Plain loud ', 5, 11, 'i'), ['Plain _loud_ ', 'loud']);
   assert.deepEqual(apply('Plain', 5, 5, 's'), ['Plain~~', '']);
+});
+
+test('chat code blocks: lines between ``` lines in the box, a block in the bubble, and back as typed for Edit', () => {
+  // Enter is a new line in a block not closed yet, and sends after it's closed.
+  assert.equal(inCodeBlock('Run:\n```'), true);
+  assert.equal(inCodeBlock('Run:\n```sh\nls'), true);
+  assert.equal(inCodeBlock('Run:\n```\nls\n```'), false);
+  assert.equal(inCodeBlock('Plain'), false);
+  // A bubble's text: each line of a block marked, blank ones too; it's drawn as one block.
+  const text = `Run:\n${CODE_LINE}ls  -l\n${CODE_LINE}\n${CODE_LINE}cd ..\nDone.`;
+  assert.deepEqual(codeParts(text), [{ text: 'Run:' }, { code: 'ls  -l\n\ncd ..' }, { text: 'Done.' }]);
+  // Edit gives the fences back; compared, the marks aren't there.
+  assert.equal(formatMarks(text), 'Run:\n```\nls  -l\n\ncd ..\n```\nDone.');
+  assert.equal(formatMarks(`${CODE_LINE}x`), '```\nx\n```');
+  // As the bubble reads it, paragraphs a blank line apart: not those next to the block.
+  assert.equal(formatMarks(`Run:\n\n${CODE_LINE}ls\n\nDone.\n\nBye.`), 'Run:\n```\nls\n```\nDone.\n\nBye.');
+  assert.equal(unformatted(text), 'Run:\nls  -l\n\ncd ..\nDone.');
 });
 
 test('chat: an edit’s text, and whether a bubble’s text reads as one (#149)', () => {
