@@ -844,7 +844,7 @@ async fn run<H: Host>(core: &Core, host: &H, session: &Session, s: &Settings, na
             Ok(json!({ "done": true, "deleted": ids.len() }))
         }
         "send_message" => {
-            let (req, _) = compose(core, host, s, &a).await?;
+            let (req, state) = compose(core, host, s, &a).await?;
             if req.to.is_empty() && req.cc.is_empty() && req.bcc.is_empty() {
                 bail!("Give at least one recipient.");
             }
@@ -858,12 +858,30 @@ async fn run<H: Host>(core: &Core, host: &H, session: &Session, s: &Settings, na
                 lines.push(format!("Bcc: {}", list(&req.bcc)));
             }
             lines.push(format!("Subject: {}", req.subject));
+            // What goes along with the text the AI app wrote, which it needn't have mentioned: the
+            // message forwarded or answered, whole, and a forward's files. An app misled by a
+            // message it read could send private mail under a harmless text.
+            let mut body = a.str("body").unwrap_or_default();
+            if let Some(original) = req.forwarding.or(req.replying_to) {
+                let subject = core.store.message_subject(original)?.filter(|x| !x.trim().is_empty()).unwrap_or_else(|| "(no subject)".into());
+                lines.push(if req.forwarding.is_some() {
+                    format!("Forwards the whole message “{subject}” (shown below)")
+                } else {
+                    format!("Quotes the message it answers, “{subject}” (shown below)")
+                });
+                let files: Vec<&str> = state["fwdAttachments"].as_array().into_iter().flatten().filter_map(|x| x["name"].as_str()).collect();
+                if !files.is_empty() {
+                    lines.push(format!("Attachments: {}", files.join(", ")));
+                }
+                let quote = mail_parser::decoders::html::html_to_text(state["quoteHtml"].as_str().unwrap_or_default());
+                body = format!("{}\n\n{}", body.trim_end(), clip(quote.trim(), TEXT_MAX)).trim_start().to_string();
+            }
             let ok = host
                 .confirm(Confirm {
                     client: session.client.clone(),
                     title: "Send this message?".into(),
                     lines,
-                    body: Some(a.str("body").unwrap_or_default()),
+                    body: Some(body),
                     ok: "Send".into(),
                 })
                 .await;
@@ -1028,6 +1046,50 @@ mod tests {
             assert_eq!(state["to"][0]["addr"], "bob@q.com");
             assert!(h.log.borrow().iter().any(|l| l.tool == "create_draft" && l.ok));
             assert!(h.log.borrow().iter().any(|l| l.tool == "delete_messages" && !l.ok), "a declined one is logged too");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Its first account's Inbox, given a Trash (with a folder in it) and one message with a file.
+    fn with_a_private_message(core: &Core, me: i64) -> (i64, i64, i64) {
+        let lf = |path: &[&str], role| crate::store::ListedFolder {
+            raw_name: path.join("/"),
+            path: path.iter().map(|p| p.to_string()).collect(),
+            role,
+            selectable: true,
+        };
+        let folders = [lf(&["INBOX"], Some(FolderRole::Inbox)), lf(&["Trash"], Some(FolderRole::Trash)), lf(&["Trash", "Old"], None)];
+        core.store.sync_folder_list(me, &folders).unwrap();
+        let id = |raw: &str| core.store.folders(me).unwrap().into_iter().find(|f| f.raw_name == raw).unwrap().id;
+        let message = core.store.list_messages(id("INBOX"), 0, 5).unwrap().messages[0].id;
+        let raw = b"From: Jane Doe <jane.doe@example.com>\r\nTo: john.doe@example.com\r\nSubject: Hello 0\r\nMIME-Version: 1.0\r\n\
+            Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nThe salaries are attached.\r\n\
+            --b\r\nContent-Type: application/pdf; name=salaries.pdf\r\nContent-Disposition: attachment; filename=salaries.pdf\r\n\r\nPDF\r\n--b--\r\n";
+        core.store.store_body(message, raw, None, true, None).unwrap();
+        (message, id("Trash"), id("Trash/Old"))
+    }
+
+    #[test]
+    fn asking_to_send_shows_the_message_and_files_that_go_along() {
+        let (dir, core, me, _) = setup("along");
+        let (id, ..) = with_a_private_message(&core, me);
+        block(async {
+            let mut sess = Session { client: "test".into() };
+            let h = host(Settings { enabled: true, send: true, ..Default::default() }, false);
+            for (what, says) in [("forward_message_id", "Forwards the whole message “Hello 0”"), ("reply_to_message_id", "Quotes the message it answers, “Hello 0”")] {
+                let args = json!({ what: id, "to": ["someone@example.net"], "subject": "Lunch", "body": "See you at noon" });
+                let (err, _) = tool(&core, &h, &mut sess, "send_message", args).await;
+                assert!(err, "declined");
+                let asked = h.asked.borrow().last().unwrap().clone();
+                assert!(asked.lines.iter().any(|l| l.starts_with(says)), "{:?}", asked.lines);
+                let body = asked.body.unwrap();
+                assert!(body.starts_with("See you at noon") && body.contains("The salaries are attached."), "{body}");
+                assert_eq!(asked.lines.contains(&"Attachments: salaries.pdf".to_string()), what == "forward_message_id", "{:?}", asked.lines);
+            }
+            // A new message: only what the AI app wrote.
+            tool(&core, &h, &mut sess, "send_message", json!({ "to": ["someone@example.net"], "subject": "Hi", "body": "Hello" })).await;
+            let asked = h.asked.borrow().last().unwrap().clone();
+            assert_eq!((asked.lines.len(), asked.body.as_deref()), (3, Some("Hello")));
         });
         let _ = std::fs::remove_dir_all(&dir);
     }
