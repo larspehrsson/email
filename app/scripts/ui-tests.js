@@ -7047,7 +7047,9 @@ describe('contact groups', () => {
 
 describe('group by conversation from its shortcut', () => {
   test('⌘/Ctrl+T says so in a toast, with Undo: easy to press by mistake, as a new tab elsewhere', async () => {
-    const { page, errors, close } = await open({ threaded: true });
+    // As on Linux, whatever the tests run on: on a Mac the menu bar takes ⌘T (`MENU_COMBOS`) and
+    // calls the same `toggleThreadedByKey`.
+    const { page, errors, close } = await open({ threaded: true, platform: 'linux' });
     try {
       const grouped = () => page.evaluate(() => JSON.parse(localStorage.getItem('ui.threaded') ?? 'true'));
       await page.locator('.folder-layer .row').first().click();
