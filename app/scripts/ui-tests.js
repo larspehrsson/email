@@ -3132,7 +3132,10 @@ describe('shared mailboxes', () => {
     const { page, errors, close } = await open({
       threaded: false,
       query: '&shared',
-      init: () => localStorage.setItem('graph.offered', JSON.stringify(['john@example.net'])),
+      init: () => {
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+      },
     });
     try {
       await page.keyboard.press('ControlOrMeta+,');
@@ -3185,6 +3188,74 @@ describe('shared mailboxes', () => {
       await page.locator('.toast', { hasText: 'Removed' }).waitFor();
       await page.locator('.compact-dialog').getByRole('button', { name: 'Not now' }).click();
       for (const who of ['john@example.net', 'team@example.net', 'sales@example.net']) assert.equal(await nav(who).count(), 0, `${who} gone`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('mail through Microsoft Graph', () => {
+  test('a Microsoft account’s Connection tab switches its mail to Microsoft Graph and back, after saying what it takes', async () => {
+    const { page, errors, close } = await open({
+      threaded: false,
+      query: '&shared',
+      init: () => {
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+      },
+    });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      const card = await accountCard(page, 'john@example.net', 'Connection');
+      const way = card.locator('.st-field', { has: page.locator('.st-field-label', { hasText: 'Mail through' }) });
+      await way.locator('.st-mail-way', { hasText: 'IMAP' }).waitFor();
+      await card.locator('.st-field', { hasText: 'Incoming (IMAP)' }).waitFor();
+      // Canceled: nothing changes.
+      await way.getByRole('button', { name: 'Use Microsoft Graph instead…' }).click();
+      const confirm = page.locator('.modal.confirm');
+      await confirm.getByText(/Get john@example\.net’s mail through Microsoft Graph\? Each folder is scanned again.*mail already downloaded stays/).waitFor();
+      await confirm.getByRole('button', { name: 'Cancel' }).click();
+      await confirm.waitFor({ state: 'detached' });
+      assert.equal(await way.locator('.st-mail-way').textContent(), 'IMAP');
+      // Switched: Graph's sign-in first (tags and snooze weren't on), then it says so.
+      await way.getByRole('button', { name: 'Use Microsoft Graph instead…' }).click();
+      await confirm.getByRole('button', { name: 'Switch' }).click();
+      await page.locator('.st-acct-msg', { hasText: 'Switched: john@example.net’s folders are being scanned again.' }).waitFor({ timeout: 4000 });
+      assert.equal(await way.locator('.st-mail-way').textContent(), 'Microsoft Graph');
+      assert.equal(await card.locator('.st-field', { hasText: 'Incoming (IMAP)' }).count(), 0, 'no IMAP server to name');
+      await card.locator('.st-tab', { hasText: 'Services' }).click();
+      await card.getByText('On, as Outlook categories').waitFor();
+      // And back.
+      await card.locator('.st-tab', { hasText: 'Connection' }).click();
+      await way.getByRole('button', { name: 'Use IMAP instead…' }).click();
+      await confirm.getByText(/Tags and snooze still go through Microsoft Graph/).waitFor();
+      await confirm.getByRole('button', { name: 'Switch' }).click();
+      await way.locator('.st-mail-way', { hasText: 'IMAP' }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('shared mailboxes through Microsoft Graph', () => {
+  test('a work account’s shared mailboxes switch with it, the confirmation naming them', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      const card = await accountCard(page, 'john@example.net', 'Connection');
+      const way = card.locator('.st-field', { has: page.locator('.st-field-label', { hasText: 'Mail through' }) });
+      await way.getByRole('button', { name: 'Use Microsoft Graph instead…' }).click();
+      const confirm = page.locator('.modal.confirm');
+      await confirm.getByText(/Its shared mailboxes go too \(team@example\.net\)\. If opening them isn’t allowed yet, Microsoft’s sign-in page asks for that\./).waitFor();
+      await confirm.getByRole('button', { name: 'Switch' }).click();
+      await page.locator('.st-acct-msg', { hasText: 'Switched: john@example.net’s folders are being scanned again.' }).waitFor({ timeout: 4000 });
+      assert.equal(await card.locator('.st-field-label', { hasText: 'Shared mailboxes' }).count(), 0, 'no setting of their own');
+      await way.getByRole('button', { name: 'Use IMAP instead…' }).click();
+      await confirm.getByText(/Its shared mailboxes go too \(team@example\.net\)\.$/).waitFor();
+      await confirm.getByRole('button', { name: 'Switch' }).click();
+      await way.locator('.st-mail-way', { hasText: 'IMAP' }).waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -3904,7 +3975,16 @@ describe('accounts', () => {
   });
 
   test('a Microsoft account can turn on tags and snooze', async () => {
-    const { page, errors, close } = await open({ threaded: false });
+    // (Added where its organization didn't allow Microsoft Graph: its mail over IMAP. The mock's
+    // own Microsoft account already asked about Graph, or its question could come over this.)
+    const { page, errors, close } = await open({
+      threaded: false,
+      query: '&nograph',
+      init: () => {
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+      },
+    });
     try {
       // From Settings › Accounts (the sidebar has no + any more).
       assert.equal(await page.locator('.sidebar [aria-label="Add account"]').count(), 0);
@@ -3943,20 +4023,67 @@ describe('accounts', () => {
     }
   });
 
-  test('a Microsoft account without tags and snooze on this computer is offered them once', async () => {
+  test('a Microsoft account added gets its mail through Microsoft Graph, tags and snooze with it: nothing to offer', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.keyboard.press('Control+,');
+      await page.locator('.settings .st-nav-item', { hasText: 'Accounts' }).click().catch(() => {});
+      await page.getByRole('button', { name: '+ Add account' }).click();
+      await page.fill('input[placeholder="you@example.com"]', 'jane@outlook.com');
+      await page.getByRole('button', { name: 'Continue with Microsoft' }).click();
+      await page.waitForSelector('.sidebar .account-name:has-text("jane@outlook.com")', { timeout: 15000 });
+      await page.waitForTimeout(1500);
+      assert.equal(await page.locator('.graph-offer').count(), 0, 'tags and snooze not offered: they come with Graph');
+      await page.keyboard.press('Control+,');
+      const card = await accountCard(page, 'jane@outlook.com', 'Connection');
+      await card.locator('.st-mail-way', { hasText: 'Microsoft Graph' }).waitFor();
+      await card.locator('.st-tab', { hasText: 'Services' }).click();
+      await card.getByText('On, as Outlook categories').waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a Microsoft account whose mail is on IMAP is asked once to get it through Microsoft Graph, its shared mailboxes with it', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&shared' });
     try {
-      // A while after start: john@example.net (Microsoft), not team@ (shared: it's john's).
+      // A while after start: john@example.net (Microsoft, on IMAP), not team@ (shared: it's john's).
       const offer = page.locator('.graph-offer');
-      await offer.getByText('Keep tags and snooze for john@example.net?').waitFor({ timeout: 10000 });
-      await offer.getByText(/any set on another computer don’t show here/).waitFor();
-      await offer.getByRole('button', { name: 'Not now' }).click();
+      await offer.getByText('Get john@example.net’s mail through Microsoft Graph?').waitFor({ timeout: 10000 });
+      await offer.getByText('Its shared mailboxes go too (team@example.net).').waitFor();
+      await offer.getByText(/Nothing is downloaded again/).waitFor();
+      // Tags and snooze come with it: not asked for apart.
+      assert.equal(await offer.getByText(/Keep tags and snooze/).count(), 0);
+      await offer.getByRole('button', { name: 'Switch' }).click();
       await offer.waitFor({ state: 'detached' });
-      // Once: not again after a restart.
+      await page.locator('.toast', { hasText: 'john@example.net' }).waitFor();
+      await page.keyboard.press('Control+,');
+      const card = await accountCard(page, 'john@example.net', 'Connection');
+      await card.locator('.st-mail-way', { hasText: 'Microsoft Graph' }).waitFor();
+      await page.keyboard.press('Escape');
+      // Once: not again, nor tags and snooze, after a restart.
       await page.reload();
       await page.waitForSelector('.folder-layer .row');
       await page.waitForTimeout(4500);
-      assert.equal(await offer.count(), 0, 'not offered again');
+      assert.equal(await offer.count(), 0, 'not asked again');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Not now to Microsoft Graph for a Microsoft account’s mail: not asked again, nor offered tags and snooze apart', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    try {
+      const offer = page.locator('.graph-offer');
+      await offer.getByText('Get john@example.net’s mail through Microsoft Graph?').waitFor({ timeout: 10000 });
+      await offer.getByRole('button', { name: 'Not now' }).click();
+      await offer.waitFor({ state: 'detached' });
+      await page.reload();
+      await page.waitForSelector('.folder-layer .row');
+      await page.waitForTimeout(4500);
+      assert.equal(await offer.count(), 0, 'not asked again');
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -7481,7 +7608,10 @@ describe('notifications of each account', () => {
     const { page, errors, close } = await open({
       threaded: false,
       query: '&shared',
-      init: () => localStorage.setItem('graph.offered', JSON.stringify(['john@example.net'])),
+      init: () => {
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+      },
     });
     try {
       const acct = (email) => page.locator('.sidebar .account').filter({ has: page.locator('.account-name', { hasText: email }) });

@@ -39,8 +39,14 @@
     <ul>
       <li><strong>Gmail and Google Workspace:</strong> labels work as folders, and in All Mail,
         Important and Starred each message says which folder it's in.</li>
-      <li><strong>Outlook and Microsoft 365:</strong> a shared mailbox opens as an account of its
-        own, and tags show as Outlook's categories.</li>
+      <li><strong>Outlook and Microsoft 365:</strong> mail comes through Microsoft Graph, where
+        Microsoft points mail apps, so tags and snooze are the same on each computer, mail goes
+        out where Microsoft has turned sending over SMTP off, and changes made elsewhere arrive
+        without a look through every message. An account added before is asked once whether to
+        switch, which keeps the mail already here; Settings › Accounts › the account › Connection
+        switches either way. Where an organization doesn't allow Graph, the account works over
+        IMAP. A shared mailbox opens as an account of its own, and tags show as Outlook's
+        categories.</li>
       <li><strong>Any other provider</strong>, or your own mail server: Email works with any
         account you can reach over IMAP.</li>
       <li><strong>Send from your other addresses</strong>, such as an alias, each with its own
@@ -60,6 +66,11 @@
         <a href="screenshots/account.png"><img src="screenshots/account.png" width="1376" height="896" loading="lazy"
           alt="Settings for a Microsoft account, listing its Send as addresses and a shared mailbox"></a>
         <figcaption>An account's Send as addresses and shared mailbox</figcaption>
+      </figure>
+      <figure>
+        <a href="screenshots/mail-graph.png"><img src="screenshots/mail-graph.png" width="1376" height="896" loading="lazy"
+          alt="A question asked once: get a Microsoft account's mail through Microsoft Graph, its shared mailbox with it?"></a>
+        <figcaption>A Microsoft account's mail through Microsoft Graph</figcaption>
       </figure>
       <figure>
         <a href="screenshots/unread-beyond.png"><img src="screenshots/unread-beyond.png" width="1376" height="896" loading="lazy"

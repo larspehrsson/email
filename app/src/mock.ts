@@ -1011,6 +1011,7 @@ export function createMockBackend(): Backend {
       nickname: null,
       markColor: null,
       graph: false,
+      mailGraph: false,
       sharedOf: null,
       muted: false,
     };
@@ -2550,9 +2551,10 @@ export function createMockBackend(): Backend {
       if (imported) importSettings(JSON.parse(imported) as string[]);
       // Muted in another page (Settings' window) too: kept where every page sees it.
       const muted = mutedAccounts();
-      // `mock.mailGraph`: addresses of accounts whose mail goes through Microsoft Graph (#107).
+      // `mock.mailGraph`: addresses of accounts whose mail goes through Microsoft Graph (#107),
+      // besides those switched to it here.
       const graphMail = JSON.parse(localStorage.getItem('mock.mailGraph') ?? '[]') as string[];
-      for (const a of accounts) a.mailGraph = graphMail.includes(a.email);
+      for (const a of accounts) if (graphMail.includes(a.email)) a.mailGraph = true;
       return accounts.map((a) => ({ ...a, muted: muted.includes(a.id) }));
     },
     async add_account(a: AddAccountArgs) {
@@ -2601,6 +2603,12 @@ export function createMockBackend(): Backend {
       const email = (loginHint ?? '').trim() || 'john.doe@outlook.com';
       if (accounts.some((x) => x.email === email)) throw `Account ${email} already exists`;
       const acc = createAccount(email, displayName?.trim() || email, 'outlook', SMALL_FOLDERS);
+      // Its mail through Microsoft Graph, as the core adds one; `?nograph`: an organization that
+      // doesn't allow Graph for the app, so it's over IMAP.
+      if (!new URLSearchParams(location.search).has('nograph')) {
+        acc.graph = true;
+        acc.mailGraph = true;
+      }
       void simulateSync(acc, 2_400, 'outlook.office365.com');
       emit('folders-changed', { accountId: acc.id });
       return { ...acc };
@@ -4077,6 +4085,27 @@ export function createMockBackend(): Backend {
       void simulateSync(acc, 1_200, 'outlook.office365.com');
       emit('folders-changed', { accountId: acc.id });
       return { ...acc };
+    },
+    async set_mail_graph({ accountId, on }) {
+      const acc = accounts.find((x) => x.id === accountId);
+      if (!acc || acc.mailGraph === on) return;
+      // Graph's sign-in first, when it isn't allowed yet.
+      if (on && !acc.graph) {
+        await sleep(600);
+        acc.graph = true;
+      }
+      acc.mailGraph = on;
+      emit('folders-changed', { accountId });
+      // Its shared mailboxes go too; one Graph won't open (`nograph…`) stays on IMAP, as the core says.
+      const shared = accounts.filter((x) => x.sharedOf === accountId && x.mailGraph !== on);
+      const refused = on ? shared.filter((x) => x.email.startsWith('nograph')) : [];
+      for (const x of shared) {
+        if (refused.includes(x)) continue;
+        x.mailGraph = on;
+        emit('folders-changed', { accountId: x.id });
+      }
+      if (refused.length)
+        throw `${acc.email}'s mail now goes through Microsoft Graph, but Graph didn't open ${refused.map((x) => `${x.email} (Microsoft Graph refused (403): Access is denied.)`).join(', ')}, so it stays on IMAP. Either ${acc.email} has no Full Access to it, or the organization doesn't let apps open shared mail through Graph: your administrator can tell which.`;
     },
     async disable_graph({ accountId }) {
       const acc = accounts.find((x) => x.id === accountId);
