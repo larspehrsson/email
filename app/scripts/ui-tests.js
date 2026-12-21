@@ -3975,8 +3975,16 @@ describe('accounts', () => {
   });
 
   test('a Microsoft account can turn on tags and snooze', async () => {
-    // (Added where its organization didn't allow Microsoft Graph: its mail over IMAP.)
-    const { page, errors, close } = await open({ threaded: false, query: '&nograph' });
+    // (Added where its organization didn't allow Microsoft Graph: its mail over IMAP. The mock's
+    // own Microsoft account already asked about Graph, or its question could come over this.)
+    const { page, errors, close } = await open({
+      threaded: false,
+      query: '&nograph',
+      init: () => {
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+      },
+    });
     try {
       // From Settings › Accounts (the sidebar has no + any more).
       assert.equal(await page.locator('.sidebar [aria-label="Add account"]').count(), 0);
