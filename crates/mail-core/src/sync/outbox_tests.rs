@@ -160,6 +160,7 @@ impl Fixture {
             counts_due: Default::default(),
             counts_dirty: Default::default(),
             count_mismatch: Default::default(),
+            strays: Default::default(),
             urgent: mpsc::unbounded_channel().0,
             options: SyncOptions::default(),
             syncs: Arc::default(),

@@ -228,6 +228,8 @@ struct Shared {
     /// that keep disagreeing the same way aren't synced again and again.
     /// Per folder: the server's counts when a disagreement last had it synced, and when.
     count_mismatch: Mutex<HashMap<i64, ((u32, u32), std::time::Instant)>>,
+    /// Messages the last full sweep found in no folder (`Store::drop_strays`).
+    strays: Mutex<HashSet<i64>>,
     urgent: mpsc::UnboundedSender<Job>,
     options: SyncOptions,
     /// The other accounts' syncs (see [`Syncs`]).
@@ -518,6 +520,7 @@ impl AccountSync {
             counts_due: std::sync::atomic::AtomicBool::new(true),
             counts_dirty: Mutex::new(HashSet::new()),
             count_mismatch: Mutex::new(HashMap::new()),
+            strays: Mutex::new(HashSet::new()),
             urgent: urgent_tx.clone(),
             options,
             syncs,
@@ -1040,6 +1043,9 @@ async fn sweep_counts(shared: &Shared, conn: &mut dyn MailSession, only: Option<
             Ok(changed) if !changed.is_empty() => shared.emit(CoreEvent::MessagesChanged { folder_ids: changed }),
             Ok(_) => {}
             Err(e) => tracing::warn!("dropping copies a switch left: {e:#}"),
+        }
+        if let Err(e) = shared.store.drop_strays(shared.account.id, &mut shared.strays.lock().unwrap()) {
+            tracing::warn!("dropping messages left in no folder: {e:#}");
         }
     }
     if !behind.is_empty() {
