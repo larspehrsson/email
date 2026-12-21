@@ -298,11 +298,14 @@ the same sync tasks as IMAP (see How sync works).
   an organization may keep it for its administrator, and asked for with the rest it would block
   the whole sign-in (Microsoft's "Approval required" lists everything asked for, so it looks as
   if the app as a whole needs approval). Where it isn't allowed, mail goes over SMTP; if SMTP
-  refuses the message too, the failure says to sign in again.
+  refuses the message too, the failure says to sign in again. One that got no clear answer (a
+  504, a dropped connection) may have gone all the same: it isn't sent again at once, and before
+  the next try it's looked for among the newest in Sent Items (`Graph::was_sent`, by its
+  Message-ID or the one Exchange replaced).
 - **Requests** (`Graph::request`): a turned-down token is renewed once, then the account must
   sign in again (`oauth::SignInNeeded`); 429/503/504 are waited out as `Retry-After` asks, up to
   20 s twice, then given up (`graph::GraphBusy`) and tried again later, so a busy mailbox doesn't
-  hold up opening a message for long. Answers record the session's `Activity` as they arrive, so
+  hold up opening a message for long (a 504 to `sendMail` is given up at once: see Sending). Answers record the session's `Activity` as they arrive, so
   the sync's stall timeouts work as for IMAP, and give up after 60 s without data, not 60 s in
   all. An answer that ends early, short of its Content-Length or its last chunk, is an error
   (`oauth::CutOff`) and asked for again, so half a message is never stored as a whole one.

@@ -1914,7 +1914,28 @@ async fn send_one(
     // Graph's sending not allowed yet (an account that allowed Graph before it was asked for):
     // over SMTP, and if that's refused too, this says what would let it go.
     let mut graph_needs = None;
+    // Tried before without an answer (Graph too slow, the connection dropped): it may have gone
+    // all the same, so look in Sent Items before sending it again. Where Graph refuses to say, or
+    // it isn't there, it's sent; where it can't be asked now, both wait.
+    let gone_before = match (graph, &shared.graph) {
+        (Some(_), Some(reading)) if o.attempts > 0 => match reading.was_sent(&o.raw).await {
+            Ok(sent) => Ok(sent),
+            Err(e) if e.is::<crate::oauth::SignInNeeded>() || e.is::<crate::graph::GraphRejected>() => {
+                tracing::warn!(id = o.id, "looking for it in Sent Items: {}", crate::imap::readable(&e));
+                Ok(false)
+            }
+            Err(e) => Err(e),
+        },
+        _ => Ok(false),
+    };
     let through_graph = match graph {
+        Some(_) if !matches!(gone_before, Ok(false)) => Some(match gone_before {
+            Ok(_) => {
+                tracing::info!(id = o.id, "sent the time before, though the answer didn't come");
+                Ok(())
+            }
+            Err(e) => Err(crate::smtp::SendError::Failed(e)),
+        }),
         Some(g) => match g.send_mime(&o.raw, &o.recipients).await {
             Ok(true) => Some(Ok(())),
             Ok(false) => {
