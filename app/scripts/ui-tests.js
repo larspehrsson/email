@@ -6986,6 +6986,29 @@ describe('contact groups', () => {
   });
 });
 
+describe('group by conversation from its shortcut', () => {
+  test('⌘/Ctrl+T says so in a toast, with Undo: easy to press by mistake, as a new tab elsewhere', async () => {
+    const { page, errors, close } = await open({ threaded: true });
+    try {
+      const grouped = () => page.evaluate(() => JSON.parse(localStorage.getItem('ui.threaded') ?? 'true'));
+      await page.locator('.folder-layer .row').first().click();
+      await page.keyboard.press('ControlOrMeta+t');
+      await hasText(page.locator('.toast-text'), 'Each message on its own, not grouped by conversation', 'said');
+      assert.equal(await grouped(), false);
+      await page.locator('.toast button', { hasText: 'Undo' }).click();
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem('ui.threaded') ?? 'true') === true);
+      await page.locator('.folder-layer .row').first().click();
+      await page.keyboard.press('ControlOrMeta+t');
+      await page.keyboard.press('ControlOrMeta+t');
+      await hasText(page.locator('.toast-text'), 'Grouped by conversation', 'on again');
+      assert.equal(await grouped(), true);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('Thunderbird keys for new commands', () => {
   test('Ctrl/⌘+U shows the source, Shift+C marks the folder read', async () => {
     const { page, errors, close } = await open({ threaded: false });
