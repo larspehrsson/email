@@ -226,6 +226,26 @@ fn move_one(i: usize) -> ServerOp {
     ServerOp::Move { folder: "inbox".into(), at: crate::actions::Remote::Id(format!("m{i}")), target: "archive".into() }
 }
 
+/// Of many messages in one command, only the refused ones come back (one deleted from another
+/// device, say).
+#[test]
+fn a_refusal_of_some_of_many_puts_back_only_those() {
+    let mut f = Fixture::new("some-refused", 5);
+    let at = |i: usize| crate::actions::Remote::Id(format!("m{i}"));
+    let op = f.archive_all(&[ServerOp::MoveMany { folder: "inbox".into(), at: (0..5).map(at).collect(), target: "archive".into() }]);
+    f.run(op, move |_, _| {
+        let gone = anyhow::Error::new(crate::graph::GraphRejected("Microsoft Graph refused (404): not found".into()));
+        Err(gone.context(crate::actions::PartlyRefused { at: vec![at(2)], of: 5 }))
+    })
+    .unwrap();
+    assert!(!f.shared.store.has_pending_ops(f.shared.account.id).unwrap());
+    assert_eq!(f.places(), (vec![2], vec![0, 1, 3, 4]));
+    assert_eq!(
+        f.told(),
+        ["The server didn't accept the change for 1 of the 5 messages, so those were put back: Microsoft Graph refused (404): not found"]
+    );
+}
+
 fn dropped() -> anyhow::Error {
     anyhow::anyhow!("connection reset")
 }

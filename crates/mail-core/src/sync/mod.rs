@@ -2199,7 +2199,11 @@ async fn run_outbox(
                     // Refused for one message (or a few): put those back, skip the rest of their
                     // commands, and go on with the others.
                     if is_rejection(&e) {
-                        let these = shared.store.messages_of_op(shared.account.id, &ops[0], &snapshot)?;
+                        // (Of a command for many, the service may say which it refused.)
+                        let these = match e.downcast_ref::<crate::actions::PartlyRefused>() {
+                            Some(partly) => shared.store.messages_of_op(shared.account.id, &ops[0].only(&partly.at), &snapshot)?,
+                            None => shared.store.messages_of_op(shared.account.id, &ops[0], &snapshot)?,
+                        };
                         if !these.is_empty() {
                             tracing::warn!(
                                 op = op.id,
@@ -2256,11 +2260,13 @@ async fn run_outbox(
             refused.sort_unstable();
             refused.dedup();
             let all = snapshot.flags.len();
+            // How many is said here already.
+            let why = if e.is::<crate::actions::PartlyRefused>() { e.root_cause().to_string() } else { format!("{e:#}") };
             shared.emit(CoreEvent::ActionFailed {
                 message: if refused.len() >= all {
-                    format!("The server didn't accept the change, so it was undone: {e:#}")
+                    format!("The server didn't accept the change, so it was undone: {why}")
                 } else {
-                    format!("The server didn't accept the change for {} of the {all} messages, so those were put back: {e:#}", refused.len())
+                    format!("The server didn't accept the change for {} of the {all} messages, so those were put back: {why}", refused.len())
                 },
                 code: failure_code(e),
             });
