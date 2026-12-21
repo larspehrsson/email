@@ -8210,7 +8210,7 @@ describe("a row's menu", () => {
       const y = list.y + list.height - 20;
       await page.mouse.click(list.x + 60, y, { button: 'right' });
       // Measured once it has opened (it scales up from its corner as it does).
-      await page.locator('.ctx-menu').evaluate((m) => Promise.all(m.getAnimations({ subtree: true }).map((a) => a.finished)));
+      await page.locator('.ctx-menu').evaluate((m) => Promise.all(m.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {}))));
       const box = await page.locator('.ctx-menu').boundingBox();
       assert.ok(Math.abs(box.y + box.height - y) < 2, `the menu ends at the pointer: ${box.y + box.height} vs ${y}`);
       assert.deepEqual(errors, []);
@@ -10527,7 +10527,7 @@ describe('a conversation as a chat', () => {
       const y = last.y + last.height / 2;
       await page.mouse.click(last.x + 20, y, { button: 'right' });
       // (Once its opening animation is over.)
-      await page.locator('.ctx-menu').evaluate((m) => Promise.all(m.getAnimations({ subtree: true }).map((a) => a.finished)));
+      await page.locator('.ctx-menu').evaluate((m) => Promise.all(m.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {}))));
       const box = await page.locator('.ctx-menu').boundingBox();
       assert.ok(Math.abs(box.y + box.height - y) < 2, `the menu ends at the pointer: ${box.y + box.height} vs ${y}`);
       await page.keyboard.press('Escape');
@@ -11167,6 +11167,8 @@ describe('a conversation as a chat', () => {
       await box.fill(line);
       const sent = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html));
       const before = (await sent()).length;
+      // (Without the bubble's growing in, `chat-in`: measured while it does, it's a little smaller.)
+      await page.addStyleTag({ content: '.chat-row { animation: none !important; }' });
       await page.keyboard.press('Enter');
       const pending = page.locator('.chat-row.pending .chat-text');
       await pending.locator('strong').first().waitFor();
