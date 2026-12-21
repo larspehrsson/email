@@ -5123,9 +5123,10 @@ impl Store {
         Ok(row)
     }
 
-    /// Record progress: the commands still to send.
+    /// Record progress: the commands still to send. The tries are counted from here again: an
+    /// action is given up when it's stuck, not for being long.
     pub fn update_op(&self, op_id: i64, ops: &str) -> Result<()> {
-        self.db().execute("UPDATE pending_ops SET ops=?2 WHERE id=?1", params![op_id, ops])?;
+        self.db().execute("UPDATE pending_ops SET ops=?2, attempts=0 WHERE id=?1", params![op_id, ops])?;
         Ok(())
     }
 
@@ -5776,6 +5777,20 @@ impl Store {
             // command for several messages (`batch_moves`).
             ServerOp::Append { .. } | ServerOp::Transfer { .. } => Ok(vec![]),
         }
+    }
+
+    /// The messages of an action that `ops`, its commands not sent, were for. None when one of
+    /// them can't be tied to its messages: then it's all of them.
+    pub fn messages_of_ops(&self, account_id: i64, ops: &[crate::actions::ServerOp], snap: &Snapshot) -> Result<Option<Vec<i64>>> {
+        let mut out = std::collections::BTreeSet::new();
+        for op in ops {
+            let these = self.messages_of_op(account_id, op, snap)?;
+            if these.is_empty() {
+                return Ok(None);
+            }
+            out.extend(these);
+        }
+        Ok(Some(out.into_iter().collect()))
     }
 
     pub fn message_gm_msgid(&self, id: i64) -> Result<Option<u64>> {

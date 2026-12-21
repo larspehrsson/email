@@ -2119,7 +2119,8 @@ fn is_rejection(e: &anyhow::Error) -> bool {
 /// connection resumes where it stopped. A server rejection (NO/BAD) of one message's command
 /// puts back just that message (its other commands aren't sent) and the rest go on; one that
 /// can't be tied to its messages rolls the whole action back. Either way the user is told.
-/// Connection trouble retries with backoff.
+/// Connection trouble retries with backoff, and is given up after 5 tries in a row that got
+/// nothing through: the messages whose commands didn't go are put back, the others stay.
 ///
 /// With `yield_to`, it stops between two commands when a job is waiting there (the user's: an
 /// opened message, a folder change), leaving the rest queued (the commands sent so far are
@@ -2155,7 +2156,7 @@ async fn run_outbox(
         Some(ids) => shared.store.claim_op_among(shared.account.id, ids),
         None => shared.store.claim_due_op(shared.account.id, now_ms()),
     };
-    while let Some(op) = next()? {
+    while let Some(mut op) = next()? {
         let mut ops: Vec<ServerOp> = serde_json::from_str(&op.ops).unwrap_or_default();
         let folders: Vec<i64> = serde_json::from_str(&op.folders).unwrap_or_default();
         let snapshot: crate::store::Snapshot = serde_json::from_str(&op.snapshot).unwrap_or_default();
@@ -2185,6 +2186,7 @@ async fn run_outbox(
                     done += 1;
                     sent_now += 1;
                     shared.store.update_op(op.id, &serde_json::to_string(&ops)?)?;
+                    op.attempts = 0;
                     // Recorded as done first: its message isn't needed any more.
                     if let ServerOp::Transfer { body, .. } = sent_op {
                         shared.store.drop_transfer_body(body)?;
@@ -2225,6 +2227,7 @@ async fn run_outbox(
                             }
                             ops = kept;
                             shared.store.update_op(op.id, &serde_json::to_string(&ops)?)?;
+                            op.attempts = 0;
                             refused.extend(these);
                             first_refusal.get_or_insert(e);
                             sent_now += 1;
@@ -2247,7 +2250,7 @@ async fn run_outbox(
                 }
             }
         }
-        // Some put back: said now, unless the whole action is about to be undone (and says so).
+        // Some put back: said now, unless the action is about to be given up (and says so).
         let undoing_all = failure.as_ref().is_some_and(|e| is_rejection(e) || op.attempts >= 5);
         if let (Some(e), false) = (&first_refusal, undoing_all) {
             refused.sort_unstable();
@@ -2287,15 +2290,27 @@ async fn run_outbox(
                     // messages it got there stay, so say how many, not that it was undone.
                     let copy = snapshot.flags.is_empty() && folders.is_empty() && ops.iter().all(|o| matches!(o, ServerOp::Transfer { .. }));
                     let (arrived, total) = if copy { shared.store.transfers_done(op.id)? } else { (0, 0) };
+                    // Out of tries: what went through stays, the rest is put back.
+                    let all = snapshot.message_ids();
+                    let left = if rejected { None } else { shared.store.messages_of_ops(shared.account.id, &ops, &snapshot)? };
+                    let back = left.map_or_else(|| snapshot.clone(), |left| snapshot.only(&left));
                     shared.store.finish_op(op.id)?;
-                    let mut changed = shared.store.restore(&snapshot)?;
-                    changed.extend(snapshot.entries.iter().map(|e| e.folder_id));
+                    let mut changed = shared.store.restore(&back)?;
+                    // Of what went through, messages deleted for good are in no folder now.
+                    shared.store.purge_orphans(&all)?;
+                    changed.extend(back.entries.iter().map(|e| e.folder_id));
+                    refused.extend(back.message_ids());
+                    refused.sort_unstable();
+                    refused.dedup();
                     changed.sort_unstable();
                     changed.dedup();
                     shared.emit(CoreEvent::MessagesChanged { folder_ids: changed });
                     shared.emit(CoreEvent::FoldersChanged { account_id: shared.account.id });
                     shared.emit(CoreEvent::ActionFailed {
                         message: match (copy, arrived) {
+                            (false, _) if refused.len() < all.len() => {
+                                format!("The change didn't go through for {} of the {} messages, so those were put back: {e:#}", refused.len(), all.len())
+                            }
                             (false, _) => format!("The server didn't accept the change, so it was undone: {e:#}"),
                             (true, 0) => format!("The copy didn't go through, so nothing was added: {e:#}"),
                             (true, n) => format!("Copied {n} of the {total} messages; the others weren't: {e:#}"),
@@ -2555,6 +2570,9 @@ pub fn strategy_by_name(name: &str, chunk: u32) -> Option<Arc<dyn HeaderSync>> {
 }
 
 pub const STRATEGIES: &[&str] = &["chunked"];
+
+#[cfg(test)]
+mod outbox_tests;
 
 #[cfg(test)]
 mod retry_tests {
