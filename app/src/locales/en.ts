@@ -611,6 +611,9 @@ export const en = {
     /** A notification's message, hidden by View options › Show: shown, the filter off (with a way back). */
     filterOff: 'Filter turned off to show this message',
     filterOnAgain: 'On again',
+    /** Group by conversation turned on or off from its shortcut (⌘/Ctrl+T), with Undo. */
+    groupedOn: 'Grouped by conversation',
+    groupedOff: 'Each message on its own, not grouped by conversation',
   },
   /** The buttons over a message or conversation (and on a conversation's cards), and their toasts. */
   actions: {
@@ -1236,6 +1239,9 @@ export const en = {
     fewer: 'Show fewer',
     saveAll: 'Save all',
     saveAllTitle: { one: 'Save all {count} attachment to Downloads', other: 'Save all {count} attachments to Downloads' },
+    /** The same button with one attachment. */
+    save: 'Save',
+    saveOneTitle: 'Save {name} to Downloads',
   },
   /** Find in the open message (Ctrl/⌘+F), and in a message's source. */
   findBar: {

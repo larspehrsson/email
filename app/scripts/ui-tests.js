@@ -6647,6 +6647,65 @@ describe('attachments', () => {
   });
 });
 
+describe('attachments, one', () => {
+  test('a chip shows a save on hover, over its size: one of several saved without its menu, and nothing moves', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('button[aria-label="View options"]').first().click();
+      await page.locator('.vm-item', { hasText: 'With attachments only' }).click();
+      await page.keyboard.press('Escape');
+      const rows = page.locator('.folder-layer .row');
+      await rows.first().waitFor();
+      for (let k = 0; k < 15; k++) {
+        await rows.nth(k).click();
+        await page.waitForTimeout(300);
+        if ((await page.locator('.reader .att-chip:not(.att-more)').count()) > 1) break;
+      }
+      const chip = page.locator('.reader .att-chip:not(.att-more)').nth(1);
+      const name = (await chip.locator('.att-chip-name').textContent()).trim();
+      const save = chip.locator('.att-chip-save');
+      assert.equal(await save.isVisible(), false, 'not until pointed at');
+      const before = await chip.boundingBox();
+      await chip.hover();
+      await save.waitFor({ state: 'visible' });
+      assert.deepEqual(await chip.boundingBox(), before, 'the chip keeps its size');
+      assert.equal(await save.getAttribute('title'), `Save ${name} to Downloads`);
+      await save.click();
+      await page.locator('.toast', { hasText: `Saved ${name} to Downloads` }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+
+  test('one attachment has Save where several have Save all: saving it isn’t only in its right-click menu', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('button[aria-label="View options"]').first().click();
+      await page.locator('.vm-item', { hasText: 'With attachments only' }).click();
+      await page.keyboard.press('Escape');
+      const rows = page.locator('.folder-layer .row');
+      await rows.first().waitFor();
+      for (let k = 0; k < 20; k++) {
+        await rows.nth(k).click();
+        await page.waitForTimeout(300);
+        if ((await page.locator('.reader .att-chip:not(.att-more)').count()) === 1) break;
+      }
+      assert.equal(await page.locator('.reader .att-chip:not(.att-more)').count(), 1, 'a message with one attachment');
+      const name = (await page.locator('.reader .att-chip-name').textContent()).trim();
+      const save = page.locator('.reader .att-save-all');
+      assert.equal((await save.textContent()).trim(), 'Save');
+      assert.equal(await save.getAttribute('title'), `Save ${name} to Downloads`);
+      await save.click();
+      await page.locator('.toast', { hasText: `Saved ${name} to Downloads` }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('attachments, many', () => {
   test('up to three rows of chips, then "+N more" shows the rest in place; the page scrolls as one', async () => {
     const { page, errors, close } = await open({ threaded: false });
@@ -7098,6 +7157,29 @@ describe('contact groups', () => {
       await rail.locator('[aria-label="Show all folders"]').waitFor();
       assert.equal(await rail.locator('.ct-sources-rail').count(), 0);
       assert.equal(await rail.locator('[aria-label="Mail"]').getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('group by conversation from its shortcut', () => {
+  test('⌘/Ctrl+T says so in a toast, with Undo: easy to press by mistake, as a new tab elsewhere', async () => {
+    const { page, errors, close } = await open({ threaded: true });
+    try {
+      const grouped = () => page.evaluate(() => JSON.parse(localStorage.getItem('ui.threaded') ?? 'true'));
+      await page.locator('.folder-layer .row').first().click();
+      await page.keyboard.press('ControlOrMeta+t');
+      await hasText(page.locator('.toast-text'), 'Each message on its own, not grouped by conversation', 'said');
+      assert.equal(await grouped(), false);
+      await page.locator('.toast button', { hasText: 'Undo' }).click();
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem('ui.threaded') ?? 'true') === true);
+      await page.locator('.folder-layer .row').first().click();
+      await page.keyboard.press('ControlOrMeta+t');
+      await page.keyboard.press('ControlOrMeta+t');
+      await hasText(page.locator('.toast-text'), 'Grouped by conversation', 'on again');
+      assert.equal(await grouped(), true);
       assert.deepEqual(errors, []);
     } finally {
       await close();
