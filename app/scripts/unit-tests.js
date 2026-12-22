@@ -11,12 +11,12 @@ import { parseMailto } from '../src/lib/mailto.ts';
 import { monthGrid, parseTime, stepTime } from '../src/lib/clock.ts';
 import { declaredSize, rescueHttpImages } from '../src/lib/images.ts';
 import { cellLines } from '../src/lib/tables.ts';
-import { autoLinks, fencedParts } from '../src/lib/textParts.ts';
+import { autoLinks, fencedParts, inCodeBlock } from '../src/lib/textParts.ts';
 import { folderLayout } from '../src/lib/folderLayout.ts';
 import { analyzePlain } from '../src/lib/quotes.ts';
 import { tallFrameMedia, tallMedia } from '../src/lib/frameMedia.ts';
 import { EMOJI, searchEmoji } from '../src/lib/emoji.ts';
-import { chatLike, CODE_LINE, codeParts, commonTail, editText, FORMAT, formatHtml, formatMarks, inCodeBlock, formatRuns, marksFormat, mayBeReaction, newText, PICTURE, pictureLine, reactionEmoji, readsAsEdit, toggleMark, unformatted, withoutSignOff, withoutTail } from '../src/lib/chat.ts';
+import { chatLike, CODE_LINE, codeParts, commonTail, editText, FORMAT, formatHtml, formatMarks, formatRuns, marksFormat, mayBeReaction, newText, PICTURE, pictureLine, reactionEmoji, readsAsEdit, toggleMark, unformatted, withoutSignOff, withoutTail } from '../src/lib/chat.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
 import { translator } from '../src/lib/i18n.ts';
@@ -785,6 +785,11 @@ test('chat code blocks: lines between ``` lines in the box, a block in the bubbl
   assert.equal(inCodeBlock('Run:\n```sh\nls'), true);
   assert.equal(inCodeBlock('Run:\n```\nls\n```'), false);
   assert.equal(inCodeBlock('Plain'), false);
+  // ``` with other words on its line is text: no block opened or closed by it, and nothing lost.
+  assert.equal(inCodeBlock('```ls -l```'), false);
+  assert.deepEqual(fencedParts('Try:\n```ls -l```\nthen this'), [{ code: false, text: 'Try:\n```ls -l```\nthen this' }]);
+  assert.equal(inCodeBlock('```\nls\n``` and then'), true);
+  assert.deepEqual(fencedParts('```\nls\n``` and then'), [{ code: true, text: 'ls\n``` and then' }]);
   // A bubble's text: each line of a block marked, blank ones too; it's drawn as one block.
   const text = `Run:\n${CODE_LINE}ls  -l\n${CODE_LINE}\n${CODE_LINE}cd ..\nDone.`;
   assert.deepEqual(codeParts(text), [{ text: 'Run:' }, { code: 'ls  -l\n\ncd ..' }, { text: 'Done.' }]);

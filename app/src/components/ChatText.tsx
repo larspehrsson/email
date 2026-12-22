@@ -72,7 +72,8 @@ export function htmlText(html: string): string {
           const st = STYLE[tag]!;
           s += (c as Element).parentElement?.closest(TAGS_OF(st)) ? walk(c) : formatted(walk(c), st);
         } else if (tag === 'blockquote') {
-          const inner = walk(c).replace(/\n{3,}/g, '\n\n').trim();
+          // (A code block in it as plain lines: `CODE_LINE` marks one only where a line starts.)
+          const inner = walk(c).replaceAll(CODE_LINE, '').replace(/\n{3,}/g, '\n\n').trim();
           s += `\n${inner.split('\n').map((l) => `> ${l.trim()}`).join('\n')}\n`;
         } else if (tag === 'p' && !(c as Element).classList.contains('MsoNormal')) s += `\n${walk(c)}\n\n`;
         else if (BLOCK.has(tag)) s += `\n${walk(c)}\n`;

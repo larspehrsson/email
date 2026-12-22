@@ -1,8 +1,8 @@
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Attachment, type FileInfo, type MessageSummary } from '../api';
-import { fencedParts } from '../lib/textParts';
-import { PICTURE, codeParts, commonTail, editText, formatHtml, formatMarks, inCodeBlock, marksFormat, mayBeReaction, newText, reactionEmoji, readsAsEdit, toggleMark, unformatted, withoutSignOff, withoutTail } from '../lib/chat';
+import { fencedParts, inCodeBlock } from '../lib/textParts';
+import { PICTURE, codeParts, commonTail, editText, formatHtml, formatMarks, marksFormat, mayBeReaction, newText, reactionEmoji, readsAsEdit, toggleMark, unformatted, withoutSignOff, withoutTail } from '../lib/chat';
 import { chatEnter, chatSends, GMAIL_LIMIT, QUOTE_STYLE, letGoChatDraft, reopen, saveChatDraft, sendingToast, sendReplyNow, undoSeconds, type ChatBox, type ComposeState } from '../lib/compose';
 import { MOD } from '../lib/shortcuts';
 import { onFileDropOn, pickFiles } from '../lib/windows';

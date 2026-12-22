@@ -11575,6 +11575,26 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('chat code blocks: ``` around words on one line is no block, so Enter sends it with all its words; one in a quote shows as plain lines', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat', init: () => localStorage.setItem('send.undoSeconds', '0') });
+    try {
+      await openChat(page, 'Seed library');
+      const box = page.locator('.chat-box textarea');
+      await box.fill('Try ```ls -l``` first.\n```cd ..```');
+      await box.press('Enter');
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > 0);
+      const html = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).at(-1).draft.html);
+      assert.doesNotMatch(html, /<pre/);
+      const words = html.replace(/<[^>]*>/g, ' ');
+      assert.ok(words.includes('ls -l') && words.includes('first.') && words.includes('cd ..'), html);
+      const quoted = await page.evaluate(async () => (await import('/src/components/ChatText.tsx')).htmlText('<blockquote><pre>ls  -l\ncd ..</pre></blockquote><p>Yes</p>'));
+      assert.equal(quoted, '> ls  -l\n> cd ..\n\nYes');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a chat message edited twice within the time to undo: Undo takes back the newer, the one shown, and the earlier still goes', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {

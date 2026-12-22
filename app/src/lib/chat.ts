@@ -409,13 +409,6 @@ export function toggleMark(value: string, start: number, end: number, style: Exc
 // and its blank lines too, so it holds together as one block; `FormattedText` draws it.
 
 export const CODE_LINE = '\uE004';
-/** Whether the end of `before` (the box's text up to the caret) is in a code block: a ``` line
- *  opened it and none closed it yet (as `fencedParts` reads fences), so Enter there is a new
- *  line, not a send. */
-export function inCodeBlock(before: string): boolean {
-  return before.split('\n').filter((l) => /^\s*```/.test(l)).length % 2 === 1;
-}
-
 /** A bubble's text as its code blocks (lines marked `CODE_LINE`, the marks taken off) and the
  *  text around them. */
 export function codeParts(text: string): ({ code: string } | { text: string })[] {
