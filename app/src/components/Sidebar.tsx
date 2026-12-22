@@ -19,7 +19,7 @@ import { sourcesToChoose } from '../lib/contactSources';
 import { PasswordDialog } from './PasswordPrompt';
 import { restartToUpdate, updateStatus } from '../lib/updates';
 import { showToast } from './Toast';
-import { toggleSidebar } from '../lib/layout';
+import { setFlyout, toggleSidebar } from '../lib/layout';
 import { DRAG, platform } from '../lib/platform';
 import { msgDrag } from '../lib/messageDrag';
 import { folderLayout, isInboxPath, ROLE_ORDER, roleFolders, type TreeNode } from '../lib/folderLayout';
@@ -452,6 +452,16 @@ function Badge(props: { n: number; muted?: boolean }) {
   );
 }
 
+/** A folder picked: slid out over the list, the folders go away again, for the one already open too. */
+function pickFolder(id: number) {
+  selectFolder(id);
+  setFlyout(false);
+}
+function pickChats(account: number | null) {
+  setChatsAccount(account);
+  setFlyout(false);
+}
+
 /** A folder's row: a special one (Inbox, Archive…) in its account, or a favorite. A special folder
  *  with subfolders (`node`) has a chevron in its left margin, so it lines up with those without. */
 function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?: boolean; node?: TreeNode }) {
@@ -492,7 +502,7 @@ function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?:
           favSuppressClick = false;
           return;
         }
-        selectFolder(props.folder.id);
+        pickFolder(props.folder.id);
       }}
       onContextMenu={(e) => folderMenu(e, props.folder)}
       title={
@@ -561,6 +571,7 @@ function SavedSearchRow(props: { search: SavedSearch }) {
         }
         setMainView('mail');
         openSavedSearch(props.search);
+        setFlyout(false);
       }}
       onContextMenu={(e) => savedSearchMenu(e, props.search, e.currentTarget)}
       title={tip()}
@@ -596,7 +607,7 @@ function TreeItem(props: { node: TreeNode }) {
         data-account-id={selectable() ? n().folder!.accountId : undefined}
         onClick={() => {
           const f = n().folder;
-          if (f && f.selectable) selectFolder(f.id);
+          if (f && f.selectable) pickFolder(f.id);
           else if (hasKids()) toggleNode(n());
         }}
         onContextMenu={(e) => {
@@ -1028,7 +1039,7 @@ function ChatAccounts() {
   const withChats = accountsWithChats;
   return (
     <div class="folders chat-accounts" role="list">
-      <button class="folder" classList={{ selected: chatsAccount() == null }} onClick={() => setChatsAccount(null)}>
+      <button class="folder" classList={{ selected: chatsAccount() == null }} onClick={() => pickChats(null)}>
         <span class="folder-icon">
           <ChatsIcon size={16} />
         </span>
@@ -1038,7 +1049,7 @@ function ChatAccounts() {
       <Show when={withChats().length > 1}>
         <For each={withChats()}>
           {(a) => (
-            <button class="folder" classList={{ selected: chatsAccount() === a.id }} onClick={() => setChatsAccount(a.id)}>
+            <button class="folder" classList={{ selected: chatsAccount() === a.id }} onClick={() => pickChats(a.id)}>
               <span class="folder-icon">
                 <AccountDot account={a} size={14} />
               </span>

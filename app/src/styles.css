@@ -9984,7 +9984,12 @@ html.phone .contacts-card-layer {
 /* the folders */
 html.phone .flyout {
   z-index: 50;
-  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.32);
+}
+.flyout-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 49;
+  background: rgba(0, 0, 0, 0.32);
 }
 html.phone .flyout .sidebar-toggle,
 html.phone .flyout .sidebar-top-btns {

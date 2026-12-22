@@ -12361,6 +12361,38 @@ describe('on a phone', () => {
     }
   });
 
+  test('the folders close when one is picked, the one already open too, or with a tap beside them', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'android' });
+    try {
+      const folders = page.locator('div.flyout');
+      const show = async () => {
+        await page.locator('.phone-menu').tap();
+        await folders.waitFor();
+        await page.waitForTimeout(250);
+      };
+      await show();
+      await folders.locator('.folder.selected').first().tap();
+      await folders.waitFor({ state: 'detached' });
+      await listOnTop(page);
+
+      await show();
+      await page.touchscreen.tap(PHONE.width - 15, 300);
+      await folders.waitFor({ state: 'detached' });
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('.phone-reading').count(), 0, 'the message under the tap stays closed');
+      await listOnTop(page);
+
+      // Each closing took its step of the history with it: Back has nothing left to close.
+      await show();
+      await page.goBack();
+      await folders.waitFor({ state: 'detached' });
+      await listOnTop(page);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a finger on the list scrolls it, and never drags a message', async () => {
     const { page, errors, context, close } = await open({ threaded: false, query: '&many', viewport: PHONE, platform: 'android' });
     try {
