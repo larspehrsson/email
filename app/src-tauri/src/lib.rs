@@ -1822,6 +1822,8 @@ fn macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "address-book", "Address Book", true, Some("CmdOrCtrl+Shift+B"))?,
             &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "print", "Print…", true, Some("CmdOrCtrl+P"))?,
+            &PredefinedMenuItem::separator(app)?,
             // ⌘W: closes a compose window (asking about its draft), hides the main one.
             &PredefinedMenuItem::close_window(app, None)?,
         ],
@@ -2114,6 +2116,45 @@ async fn open_settings(app: tauri::AppHandle, at: Option<String>, account_id: Op
     Ok(true)
 }
 
+/// Print a message or a conversation (`target`, as lib/windows.ts's `PrintTarget`): a window of its
+/// own with it as it prints, which asks for the system's print dialog once it's all in. Each is
+/// a new one, gone when it's closed.
+#[tauri::command]
+async fn open_print(app: tauri::AppHandle, target: serde_json::Value) -> Res<()> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let label = format!("print-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let opener = app.clone();
+    let nav_opener = app.clone();
+    let (new_label, nav_label) = (label.clone(), label.clone());
+    let size = (820.0, 860.0);
+    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::default())
+        .title("Print")
+        .background_color(tauri::window::Color(255, 255, 255, 255))
+        .initialization_script(format!("window.__EMAIL_WINDOW = 'print'; window.__PRINT = {target};"))
+        .inner_size(size.0, size.1)
+        .min_inner_size(480.0, 360.0);
+    if let Some((x, y)) = window_state::over_main(&app, size) {
+        builder = builder.position(x, y);
+    }
+    let window = builder
+        // Links in the message open in the browser, as in the main window.
+        .on_new_window(move |url, _features| {
+            open_link(&opener, &new_label, url.as_str());
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .on_navigation(move |url| {
+            if is_app_url(url) {
+                return true;
+            }
+            open_link(&nav_opener, &nav_label, url.as_str());
+            false
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+    reload_when_page_ends(&window);
+    Ok(())
+}
+
 /// Settings' window has drawn itself: how long since it was asked for.
 #[tauri::command]
 fn settings_shown() {
@@ -2246,6 +2287,12 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let builder = builder.menu(macos_menu).on_menu_event(|app, event| {
         let id = event.id().as_ref().to_string();
+        // ⌘P in a print window prints that one again.
+        let printing = app.webview_windows().into_values().find(|w| w.label().starts_with("print-") && w.is_focused().unwrap_or(false));
+        if let (Some(w), "print") = (printing, id.as_str()) {
+            let _ = w.print();
+            return;
+        }
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.show();
             let _ = w.set_focus();
@@ -2482,6 +2529,7 @@ pub fn run() {
             delete_draft,
             open_compose,
             open_settings,
+            open_print,
             settings_shown,
             file_info,
             account_details,

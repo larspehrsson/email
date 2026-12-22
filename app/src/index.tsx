@@ -2,7 +2,7 @@
 import { render } from 'solid-js/web';
 import './lib/platform';
 import './lib/theme';
-import { isComposeWindow, isSettingsWindow } from './lib/windows';
+import { isComposeWindow, isPrintWindow, isSettingsWindow } from './lib/windows';
 import { limitNativeMenu } from './lib/nativeMenu';
 import './styles.css';
 
@@ -16,6 +16,8 @@ if (isComposeWindow) {
   void import('./components/ComposeWindow').then(({ ComposeWindow }) => render(() => <ComposeWindow />, root));
 } else if (isSettingsWindow) {
   void import('./components/Settings').then(({ SettingsWindow }) => render(() => <SettingsWindow />, root));
+} else if (isPrintWindow) {
+  void import('./components/PrintWindow').then(({ PrintWindow }) => render(() => <PrintWindow />, root));
 } else {
   void import('./App').then(({ App }) => render(() => <App />, root));
 }

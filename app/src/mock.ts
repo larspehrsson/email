@@ -4201,6 +4201,7 @@ export function createMockBackend(): Backend {
       return true;
     },
     async settings_shown() {},
+    async open_print() {},
     async open_compose() {
       // The preview opens compose popups itself (lib/windows.ts).
     },

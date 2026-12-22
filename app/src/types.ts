@@ -785,6 +785,7 @@ export interface OpenMessagePayload {
 /** Native macOS menu bar commands. */
 export type MenuActionId =
   | 'search'
+  | 'print'
   | 'toggle-threaded'
   | 'toggle-scope'
   | 'add-account'
@@ -997,6 +998,7 @@ export interface CommandMap {
   open_draft: { args: { id: number }; ret: unknown };
   delete_draft: { args: { id: number }; ret: void };
   open_compose: { args: { draftId: number }; ret: void };
+  open_print: { args: { target: { ids: number[] } | { threadId: number; folderId: number } }; ret: void };
   open_settings: { args: { at: string | null; accountId: number | null }; ret: boolean };
   settings_shown: { args: Record<string, never>; ret: void };
   file_info: { args: { paths: string[] }; ret: FileInfo[] };

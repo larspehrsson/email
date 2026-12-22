@@ -924,6 +924,7 @@ export const en = {
     sender: 'Messages from this sender (side panel)',
     contacts: 'Address book',
     source: 'Message source',
+    print: 'Print the message or conversation',
     scope: 'Conversations: this folder / all mail',
     checkMail: 'Check for new mail',
     shortcuts: 'Keyboard shortcuts',
@@ -1009,12 +1010,22 @@ export const en = {
     savedImage: 'Saved {name}',
     imageCopied: 'Picture copied',
     imageNotCopied: "Couldn't copy the picture.",
+    print: 'Print…',
+    printConversation: 'Print conversation…',
     showSource: 'Show source…',
     /** Shown while MCP is on (Settings › AI apps). */
     copyId: 'Copy message ID',
     /** What it copies: for an AI app, whose MCP tools take a message by this id. */
     link: 'Email message {id}',
     idCopied: 'Message ID copied',
+  },
+  /** A message or conversation to print, in its window (Print…). */
+  print: {
+    print: 'Print…',
+    attachments: 'Attachments',
+    preparing: 'Preparing…',
+    blocked: 'Pictures that aren’t loaded in the message aren’t printed.',
+    failed: 'This can’t be printed: the message isn’t here anymore, or couldn’t be downloaded.',
   },
   /** The reader: one message open, its header, the banners over it and its body. Also the
    *  pieces a conversation's cards share with it. */

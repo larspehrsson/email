@@ -182,6 +182,7 @@ interface SyncStatus {
 | `save_draft` | `{ id: number \| null, request: SendRequest }` | draft id — keeps the composer state (`request.draft`); listed in Drafts once `request.listed` and not empty, updated in place |
 | `open_draft` | `{ id }` | the draft's composer state |
 | `delete_draft` | `{ id }` | — discards the draft and its copy in Drafts |
+| `open_print` | `{ target: { ids } \| { threadId, folderId } }` | — opens a print window `print-<n>` with those messages, or that conversation |
 | `open_settings` | `{ at, accountId }` | `bool` — opens Settings' window `settings` at section `at` and that account's page (true), or brings it forward (false: the app then tells it where) |
 | `settings_shown` | `{}` | — Settings' window has drawn itself: logs how long it took since `open_settings` |
 | `open_compose` | `{ draftId }` | — opens (or focuses) the compose window `compose-<draftId>`, at the size the last compose window was left at |

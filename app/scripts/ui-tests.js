@@ -8124,6 +8124,133 @@ describe('updates', () => {
   });
 });
 
+describe('printing', () => {
+  /** window.print() noted, as there's no dialog here. */
+  const noted = () => {
+    window.printed = 0;
+    window.print = () => window.printed++;
+  };
+  const printed = (w) => w.waitForFunction(() => window.printed > 0, null, { timeout: 15000 });
+
+  test('Print… on a message: a window with it alone, the print dialog once it is in; Esc closes it', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, init: noted });
+    try {
+      const first = page.locator('.folder-layer .row').first();
+      const subject = (await first.locator('.row-subject').textContent()).trim();
+      await first.click({ button: 'right' });
+      const popup = context.waitForEvent('page');
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Print…' }).click();
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      await printed(w);
+      assert.equal(await w.locator('.print-msg').count(), 1);
+      assert.equal((await w.locator('.print-subject').textContent()).trim(), subject);
+      assert.equal(await w.title(), subject, 'what a PDF is named');
+      assert.match(await w.locator('.print-from').textContent(), /@/);
+      // The button and Ctrl/⌘+P ask again.
+      await w.getByRole('button', { name: 'Print…' }).click();
+      await w.keyboard.press('ControlOrMeta+p');
+      assert.equal(await w.evaluate(() => window.printed), 3);
+      // On paper: no bar, all of it, not the window's first screenful.
+      await w.emulateMedia({ media: 'print' });
+      assert.equal(await w.locator('.print-bar').isVisible(), false);
+      assert.equal(await w.locator('.print-sheet').evaluate((e) => getComputedStyle(e).overflow), 'visible');
+      await w.emulateMedia({ media: 'screen' });
+      await Promise.all([w.waitForEvent('close'), w.keyboard.press('Escape').catch(() => {})]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Ctrl/⌘+P on a conversation prints all of it, oldest first, without what each message quotes', async () => {
+    const { page, errors, context, close } = await open({ threaded: true, init: noted, query: '&chat' });
+    try {
+      await page.locator('.folder-layer .row', { hasText: 'Saturday' }).first().click();
+      await page.locator('.conv-view').waitFor();
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('ControlOrMeta+p');
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      await printed(w);
+      assert.ok((await w.locator('.print-msg').count()) > 2, 'the whole conversation');
+      assert.equal(await page.evaluate(() => window.printed), 0, 'the main window isn’t printed');
+      const dates = await w.locator('.print-date').allTextContents();
+      const times = dates.map((d) => Date.parse(d.replace(/ at /, ' ')));
+      if (times.every((x) => !Number.isNaN(x))) assert.deepEqual(times, [...times].sort((a, b) => a - b), 'oldest first');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a message’s blocked pictures stay blocked in print, and it says so', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, init: noted });
+    try {
+      const asked = [];
+      context.on('request', (r) => /^https?:/.test(r.url()) && !r.url().startsWith(base) && asked.push(r.url()));
+      const rows = page.locator('.folder-layer .row');
+      let k = 0;
+      for (; k < 30; k++) {
+        await rows.nth(k).click();
+        await page.waitForTimeout(200);
+        if (await page.locator('.reader').getByRole('button', { name: 'Load images' }).count()) break;
+      }
+      asked.length = 0;
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('ControlOrMeta+p');
+      const w = await popup;
+      await printed(w);
+      await w.locator('.print-note', { hasText: 'aren’t printed' }).waitFor();
+      assert.deepEqual(asked, [], 'none asked for');
+      // Any a message still names (the preview's mail has them taken out) the page itself refuses.
+      const refused = await w.locator('.print-body').evaluate(
+        (h) =>
+          new Promise((ok) => {
+            document.addEventListener('securitypolicyviolation', (e) => ok(e.effectiveDirective), { once: true });
+            setTimeout(() => ok(null), 3000);
+            const box = document.createElement('div');
+            box.style.backgroundImage = 'url(https://pictures.example.com/a.png)';
+            box.textContent = 'x';
+            h.shadowRoot.append(box);
+          }),
+      );
+      assert.equal(refused, 'img-src');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Print… in the ⋯ menu of a message in a conversation: that message alone', async () => {
+    const { page, errors, context, close } = await open({ threaded: true, init: noted });
+    try {
+      const rows = page.locator('.folder-layer .row');
+      const more = page.locator('.card-msg .card-acts [aria-label="More actions"]');
+      let k = 0;
+      for (; k < 30; k++) {
+        await rows.nth(k).click();
+        await page.waitForTimeout(250);
+        if ((await page.locator('.conv-cards > *').count()) > 1 && (await more.count())) break;
+      }
+      assert.ok(k < 30, 'a conversation of several messages');
+      const from = (await page.locator('.card-msg .reader-from-addr').last().textContent()).replace(/[<>]/g, '').trim();
+      await more.last().click({ force: true });
+      const popup = context.waitForEvent('page');
+      await page.locator('.card-menu .vm-item', { hasText: 'Print…' }).click();
+      await page.locator('.card-menu').waitFor({ state: 'detached' });
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      await printed(w);
+      assert.equal(await w.locator('.print-msg').count(), 1);
+      assert.ok((await w.locator('.print-from').textContent()).includes(from), `the one its menu is on: ${from}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('message source', () => {
   test('right-click in a message body: Copy, Copy link address and Show source', async () => {
     const { page, errors, close } = await open({ threaded: false });
@@ -8146,7 +8273,7 @@ describe('message source', () => {
       await frame.locator('body').waitFor();
       await frame.locator('body').click({ button: 'right', position: { x: 40, y: 20 } });
       const labels = async () => (await page.locator('.ctx-menu .vm-item').allTextContents()).map((t) => t.trim());
-      assert.deepEqual(await labels(), ['Show source…'], 'nothing selected, not on a link');
+      assert.deepEqual(await labels(), ['Print…', 'Show source…'], 'nothing selected, not on a link');
       // At the pointer, in the window (not at the frame's own coordinates).
       const box = await page.locator('.ctx-menu').boundingBox();
       const fbox = await page.locator('.reader .card-frame').boundingBox();
@@ -8185,7 +8312,7 @@ describe('message source', () => {
       await frame.locator('img').waitFor();
       await frame.locator('img').click({ button: 'right', position: { x: 30, y: 30 } });
       const labels = async (p = page) => (await p.locator('.ctx-menu .vm-item').allTextContents()).map((t) => t.trim());
-      assert.deepEqual(await labels(), ['Save image as…', 'Copy image', 'Show source…'], 'an inline picture: no address to copy');
+      assert.deepEqual(await labels(), ['Save image as…', 'Copy image', 'Print…', 'Show source…'], 'an inline picture: no address to copy');
       await page.locator('.ctx-menu .vm-item', { hasText: 'Save image as…' }).click();
       await page.locator('.toast', { hasText: 'Saved image.svg' }).waitFor();
       // Copy image: on the clipboard as a PNG.
@@ -8202,7 +8329,7 @@ describe('message source', () => {
       assert.deepEqual(copied, { types: ['image/png'], w: 1400, h: 700 }, 'the picture, whole');
       // Not over a picture: no picture items.
       await frame.locator('body').click({ button: 'right', position: { x: 40, y: 8 } });
-      assert.deepEqual(await labels(), ['Show source…']);
+      assert.deepEqual(await labels(), ['Print…', 'Show source…']);
       await page.keyboard.press('Escape');
       // A reply quotes it in frames of its own (opened, its parts in the message): the picture's
       // menu there too (no Show source).
@@ -8343,14 +8470,14 @@ describe('ai apps', () => {
       };
       const row = page.locator('.folder-layer .row').first();
       await row.click({ button: 'right' });
-      assert.deepEqual(await rowLabels(), ['Show source…'], 'MCP off: nothing to paste it into');
+      assert.deepEqual(await rowLabels(), ['Print…', 'Show source…'], 'MCP off: nothing to paste it into');
       await page.keyboard.press('Escape');
       await page.keyboard.press('ControlOrMeta+,');
       await page.locator('.st-nav-item', { hasText: 'AI apps' }).click();
       await page.locator('.mcp-master input').check();
       await page.keyboard.press('Escape');
       await row.click({ button: 'right' });
-      assert.deepEqual(await rowLabels(), ['Copy message ID', 'Show source…']);
+      assert.deepEqual(await rowLabels(), ['Print…', 'Copy message ID', 'Show source…']);
       await page.locator('.ctx-menu .vm-item', { hasText: 'Copy message ID' }).click();
       await page.locator('.toast', { hasText: 'Message ID copied' }).waitFor();
       const copied = await page.evaluate(() => navigator.clipboard.readText());
@@ -8363,7 +8490,7 @@ describe('ai apps', () => {
       await page.waitForTimeout(250);
       if ((await page.locator('.reader .card-frame').count()) > 0) await page.frameLocator('.reader .card-frame').locator('body').click({ button: 'right', position: { x: 40, y: 20 } });
       else await page.locator('.reader .plain').first().click({ button: 'right' });
-      assert.deepEqual(await labels(), ['Copy message ID', 'Show source…']);
+      assert.deepEqual(await labels(), ['Print…', 'Copy message ID', 'Show source…']);
       await page.keyboard.press('Escape');
       // Turned off again: gone.
       await page.keyboard.press('ControlOrMeta+,');
@@ -8371,7 +8498,7 @@ describe('ai apps', () => {
       await page.locator('.mcp-master input').uncheck();
       await page.keyboard.press('Escape');
       await row.click({ button: 'right' });
-      assert.deepEqual(await rowLabels(), ['Show source…']);
+      assert.deepEqual(await rowLabels(), ['Print…', 'Show source…']);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -10992,7 +11119,7 @@ describe('a conversation as a chat', () => {
       };
       await acts.getByRole('button', { name: 'More actions' }).click();
       const byButton = await menu();
-      assert.deepEqual(byButton, ['Reply', 'React', 'Copy', 'Forward', 'Archive', 'Delete', 'Mark as unread', 'Star', 'Show source…']);
+      assert.deepEqual(byButton, ['Reply', 'React', 'Copy', 'Forward', 'Archive', 'Delete', 'Mark as unread', 'Star', 'Print…', 'Print conversation…', 'Show source…']);
       assert.equal(await page.locator('.ctx-menu kbd').count(), 0);
       // Right-click: the same menu.
       await row.locator('.chat-bubble').click({ button: 'right' });

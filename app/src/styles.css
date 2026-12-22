@@ -9692,3 +9692,112 @@ body.dragging-message iframe {
   min-height: 1.4em;
   margin: 8px 0 0;
 }
+
+/* Print… (components/PrintWindow.tsx): a window with the message or conversation as it prints,
+   on white whatever the theme, under a bar that isn't printed. */
+.print-window {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+}
+.print-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+  padding: 8px 16px 8px 24px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--sep);
+  background: var(--bg-elev);
+}
+.print-note {
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.print-sheet {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px;
+  color-scheme: light;
+  color: #1d1d1f;
+  font-size: 14px;
+  line-height: 1.5;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.print-subject {
+  margin: 0 0 14px;
+  font-size: 20px;
+  line-height: 1.3;
+}
+.print-msg {
+  padding: 14px 0 22px;
+  border-top: 1px solid #c3c8d1;
+}
+.print-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 16px;
+  margin-bottom: 14px;
+  font-size: 12.5px;
+  break-inside: avoid;
+  break-after: avoid;
+}
+.print-from {
+  font-weight: 600;
+}
+.print-date,
+.print-to {
+  color: #4b5058;
+}
+.print-to {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1px 8px;
+  margin: 0;
+}
+.print-to dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.print-plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.print-plain .pq {
+  margin: 0.35em 0;
+  padding-left: 12px;
+  border-left: 2px solid #c3c8d1;
+  color: #4b5058;
+}
+.print-window a {
+  color: #0a64d6;
+}
+@media print {
+  /* The window's own scrolling and fixed places would print its first screenful only. */
+  html,
+  body,
+  #root,
+  .print-window,
+  .print-sheet {
+    position: static;
+    display: block;
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+  .print-bar {
+    display: none;
+  }
+  .print-sheet {
+    padding: 0;
+  }
+}

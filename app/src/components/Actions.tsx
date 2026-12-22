@@ -13,6 +13,7 @@ import { graphMissing, offerGraph } from './GraphOffer';
 import { ArchiveIcon, ClockIcon, DeleteForeverIcon, ForwardIcon, InboxIcon, JunkIcon, MoreIcon, MoveIcon, ReadIcon, ReplyAllIcon, ReplyIcon, RoleIcon, StarFilledIcon, StarIcon, TagIcon, TrashIcon, UnreadIcon } from './Icons';
 import { forwardAsAttachments, startReply } from '../lib/compose';
 import { openContextMenu, type MenuItem } from './ContextMenu';
+import { printMessage } from './BodyMenu';
 import { t } from '../locales';
 
 // ------------------------------------------------------------- popover placement
@@ -900,6 +901,17 @@ function CardMenu(props: {
             </button>
           )}
         </For>
+        {/* This message alone (Ctrl/⌘+P prints the conversation). */}
+        <button
+          role="menuitem"
+          class="vm-item"
+          onClick={() => {
+            props.onClose(true);
+            printMessage(props.target.ids[0]);
+          }}
+        >
+          <span class="vm-label">{t('messageMenu.print')}</span>
+        </button>
       </div>
     </Portal>
   );

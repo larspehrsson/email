@@ -395,6 +395,22 @@ const SCENES = [
     },
   },
   {
+    // Print… on a conversation: its window, as it prints.
+    name: 'print',
+    async run({ page, context, shot }) {
+      await context.addInitScript(() => (window.print = () => (window.printed = true)));
+      await openRow(page, '.row:has-text("Morning Brief")');
+      const popup = context.waitForEvent('page');
+      await page.click('.folder-layer .row:has-text("Morning Brief")', { button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Print…/ }).click();
+      const w = await popup;
+      await w.setViewportSize({ width: 760, height: 640 });
+      await w.waitForFunction(() => window.printed);
+      await w.waitForTimeout(300);
+      await shot(w, await w.title());
+    },
+  },
+  {
     // ⌘F: a word found in the open message, the current match marked.
     name: 'find',
     async run({ page, shot }) {
@@ -757,11 +773,11 @@ async function main() {
         await page.waitForSelector('.row');
         await page.waitForTimeout(600);
         const file = `${scene.name}${theme === 'dark' ? '-dark' : ''}.png`;
-        const shot = async (target) => {
+        const shot = async (target, title = 'New Message') => {
           await target.waitForTimeout(250);
           const raw = await target.screenshot({ animations: 'disabled', caret: 'hide' });
           const kind = target === page ? 'main' : 'compose';
-          await frame(browser, raw, target.viewportSize(), { kind, theme, title: 'New Message' }, join(OUT, file));
+          await frame(browser, raw, target.viewportSize(), { kind, theme, title }, join(OUT, file));
           console.log(`  ${file}`);
         };
         await scene.run({ page, context, shot, base });
