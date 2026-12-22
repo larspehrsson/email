@@ -106,8 +106,12 @@ export function newText(text: string, earlier: readonly string[]): NewText {
   // picture an earlier message has: the quote's copy of one, left out with it). A picture of the
   // reply's own stops it, even under a quote header seen before (another reply to the same message).
   const theirs = (l: string) => isPicture(l) && pics.has(l.trim());
+  // An edit (#149: what it changes quoted above, ✏️ and its new text under it) ends as the old
+  // one did, so lines seen before are its own there: only a marked quote under it goes.
+  const edit = readsAsEdit(lines.filter((l) => !/^\s*>/.test(l)).join('\n'));
+  const under = (l: string) => (edit ? /^\s*>/.test(l) : quoted(l) || theirs(l));
   let k = bottom;
-  while (k > 0 && (!lines[k - 1]!.trim() || quoted(lines[k - 1]!) || theirs(lines[k - 1]!))) k--;
+  while (k > 0 && (!lines[k - 1]!.trim() || under(lines[k - 1]!))) k--;
   let above = lines.length;
   let end = lines.length;
   // A quote only if there's something to it: a marked line, or a long line seen before (a
@@ -118,7 +122,7 @@ export function newText(text: string, earlier: readonly string[]): NewText {
     // A sign-off already said in an earlier message ("Best,", the name), just above: never the
     // reply's first line ("+1", said by everyone before, is still what this one says).
     const first = lines.findIndex((l) => l.trim());
-    while (end - 1 > first && (!lines[end - 1]!.trim() || known.has(normLine(lines[end - 1]!)))) end--;
+    while (!edit && end - 1 > first && (!lines[end - 1]!.trim() || known.has(normLine(lines[end - 1]!)))) end--;
   }
   // A signature after the standard "-- " line: the lines up to `n`, without it.
   const sigOf = (n: number) => {

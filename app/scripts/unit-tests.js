@@ -757,6 +757,20 @@ test('chat formatting (#173): ⌘B, ⌘I and ⌘⇧X put the selection in marks,
   assert.deepEqual(apply('Plain', 5, 5, 's'), ['Plain~~', '']);
 });
 
+test('chat: an edit that ends as the message it edits keeps its end (#149)', () => {
+  const old = 'Here are the numbers:\n\nacct 4 141\n\nShould I try it again, or would you rather it cleaned up?';
+  // As this app sends one: what it changes quoted above, ✏️ and the new text, its last paragraph unchanged.
+  const edit = `> ${old.split('\n').join('\n> ')}\n\n\u270F\uFE0F Here are the numbers:\n\nacct 4 141 (all synced)\n\nShould I try it again, or would you rather it cleaned up?`;
+  const n = newText(edit, [old]);
+  assert.match(n.text, /\u270F\uFE0F Here are the numbers:\n\nacct 4 141 \(all synced\)\n\nShould I try it again, or would you rather it cleaned up\?$/);
+  assert.equal(n.cut, false);
+  // A marked quote under it still goes.
+  const quoted = `${edit}\n\nOn Monday, Jane Doe wrote:\n> Earlier words that are long enough`;
+  assert.match(newText(quoted, [old]).text, /would you rather it cleaned up\?$/);
+  // An ordinary reply's quote of the message before is still left out.
+  assert.equal(newText(`Sure.\n\n${old}`, [old]).text, 'Sure.');
+});
+
 test('chat: an edit’s text, and whether a bubble’s text reads as one (#149)', () => {
   assert.equal(editText('\u270F\uFE0F Lunch at 1?'), 'Lunch at 1?');
   assert.equal(editText(' \u270F Lunch at 1?'), 'Lunch at 1?');
