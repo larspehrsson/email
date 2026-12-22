@@ -173,7 +173,8 @@ It's set on each computer, and nothing on one tells another, so it's offered
 (`components/GraphOffer.tsx`): right after a Microsoft account is added, once on each
 computer a few seconds after start for one without it (answered once: `graph.offered` in
 localStorage), and whenever tags or snooze are used on one (the buttons stay on for it). Shared
-mailboxes aren't offered it: theirs would be their account's. A Microsoft account whose own mail
+mailboxes aren't offered it: theirs would be their account's. The account is looked up again when
+those seconds are over: it may have been switched to Graph or removed meanwhile. A Microsoft account whose own mail
 is still on IMAP (added before new accounts went on Graph) is asked once instead, at that startup
 moment, whether to get its mail through Graph (`SwitchDialog`, `Core::set_mail_graph` as Settings'
 Mail through does, its shared mailboxes named and going with it; `graph.switchOffered`): that

@@ -3360,8 +3360,40 @@ describe('mail through Microsoft Graph', () => {
 });
 
 describe('shared mailboxes through Microsoft Graph', () => {
+  test('an account switched to Microsoft Graph just after start isn’t offered it for tags and snooze', async () => {
+    const { page, errors, close } = await open({
+      threaded: false,
+      query: '&shared',
+      // The offer's wait (3 s) ends when the test says so.
+      init: () => {
+        const later = window.setTimeout;
+        window.offers = [];
+        window.setTimeout = (fn, ms, ...args) => (ms === 3000 ? window.offers.push(fn) : later(fn, ms, ...args));
+      },
+    });
+    try {
+      await page.waitForFunction(() => window.offers.length > 0);
+      await page.keyboard.press('ControlOrMeta+,');
+      const card = await accountCard(page, 'john@example.net', 'Connection');
+      await card.getByRole('button', { name: 'Use Microsoft Graph instead…' }).click();
+      await page.locator('.modal.confirm').getByRole('button', { name: 'Switch' }).click();
+      await card.locator('.st-mail-way', { hasText: 'Microsoft Graph' }).waitFor();
+      await page.evaluate(() => window.offers.forEach((fn) => fn()));
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('.graph-offer').count(), 0, 'tags and snooze came with the switch');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a work account’s shared mailboxes switch with it, the confirmation naming them', async () => {
-    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    const { page, errors, close } = await open({
+      threaded: false,
+      query: '&shared',
+      // Already asked about tags and snooze: that dialog would cover Settings on a slow computer.
+      init: () => localStorage.setItem('graph.offered', JSON.stringify(['john@example.net'])),
+    });
     try {
       await page.keyboard.press('ControlOrMeta+,');
       const card = await accountCard(page, 'john@example.net', 'Connection');
