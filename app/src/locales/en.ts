@@ -1260,6 +1260,10 @@ export const en = {
     saved: 'Saved {name} to Downloads',
     savedAs: 'Saved {name}',
     savedAll: { one: 'Saved {count} attachment to Downloads', other: 'Saved {count} attachments to Downloads' },
+    // iOS, which has no Downloads folder that apps share
+    saveToFiles: 'Save to Files',
+    savedToFiles: 'Saved {name} to Files › Email',
+    savedAllToFiles: { one: 'Saved {count} attachment to Files › Email', other: 'Saved {count} attachments to Files › Email' },
     /** A chip's tooltip, line by line. */
     tipOpen: 'Click to open · ▾ to save',
     tipSave: "Click to save: this file type can't be opened directly",

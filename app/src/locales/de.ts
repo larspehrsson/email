@@ -1025,6 +1025,10 @@ export const de = {
     saved: '{name} in Downloads gespeichert',
     savedAs: '{name} gespeichert',
     savedAll: { one: '{count} Anhang in Downloads gespeichert', other: '{count} Anhänge in Downloads gespeichert' },
+    // iOS, which has no Downloads folder that apps share
+    saveToFiles: 'In „Dateien“ sichern',
+    savedToFiles: '{name} in „Dateien“ › Email gesichert',
+    savedAllToFiles: { one: '{count} Anhang in „Dateien“ › Email gesichert', other: '{count} Anhänge in „Dateien“ › Email gesichert' },
     tipOpen: 'Klicken zum Öffnen · ▾ zum Speichern',
     tipSave: 'Klicken zum Speichern: Dieser Dateityp lässt sich nicht direkt öffnen',
     tipRemote: 'Wird vom Server heruntergeladen',

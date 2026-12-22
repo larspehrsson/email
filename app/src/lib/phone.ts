@@ -6,7 +6,8 @@ import { createEffect, createSignal, onCleanup } from 'solid-js';
 // keep their own layout).
 //
 // What's on top closes with the phone's Back: each thing opened over the list is a layer, with a
-// step in the page's history, which is what Android goes back in.
+// step in the page's history, which is what Android goes back in, and iOS on a swipe from the
+// left edge (iphone.rs).
 
 const PHONE_BELOW = 640;
 
@@ -44,43 +45,64 @@ if (mainPage) {
 // ------------------------------------------------------------- Back
 
 interface Layer {
-  /** Back was pressed. Resolves to false when it stays open after all (a draft kept open). */
+  /** Back was pressed. A promise of false: it stays open after all (a draft kept open). (Only a
+   *  promise says so: a signal's setter returns the false it was given.) */
   close: () => void | Promise<boolean | void>;
 }
 /** What's open over the list, the topmost last; the page's history is as many steps in. */
 const layers: Layer[] = [];
-/** Steps back made here, for a layer closed some other way: nothing to close when they arrive. */
-let own = 0;
+/** How many steps in the history is. */
+const steps = () => (history.state as { layers?: number } | null)?.layers ?? 0;
+/** Going back here, for layers closed some other way: nothing to close when that arrives. */
+let own = false;
+let settling = false;
 
-const step = () => history.pushState({ layers: layers.length }, '');
+/** Bring the history in step with what's open: once what's going on is done, as one thing closing
+ *  and another opening (Settings, for a dialog of its own) is no step at all. */
+function settle(): void {
+  if (settling) return;
+  settling = true;
+  setTimeout(() => {
+    settling = false;
+    if (own) return;
+    if (steps() > layers.length) {
+      own = true;
+      history.go(layers.length - steps());
+    } else {
+      while (steps() < layers.length) history.pushState({ layers: steps() + 1 }, '');
+    }
+  });
+}
 
 /** Something opened over what's there: Back closes it. Returns what to call once it's closed
  *  (by Back too: nothing happens then). */
 function openLayer(close: Layer['close']): () => void {
   const layer: Layer = { close };
   layers.push(layer);
-  step();
+  // At once, so a Back right after it closes this; unless something else is just closing.
+  if (!own && !settling && steps() === layers.length - 1) history.pushState({ layers: layers.length }, '');
+  else settle();
   return () => {
     const at = layers.indexOf(layer);
     if (at < 0) return;
     layers.splice(at, 1);
-    own++;
-    history.back();
+    settle();
   };
 }
 
 if (mainPage) {
   window.addEventListener('popstate', () => {
-    if (own > 0) {
-      own--;
+    if (own) {
+      own = false;
+      settle();
       return;
     }
     const layer = layers.pop();
     if (!layer) return;
-    void Promise.resolve(layer.close()).then((closed) => {
-      if (closed !== false) return;
-      layers.push(layer);
-      step();
+    const closing = layer.close();
+    void Promise.resolve(closing).then((closed) => {
+      if (closing instanceof Promise && closed === false) layers.push(layer);
+      settle();
     });
   });
 }

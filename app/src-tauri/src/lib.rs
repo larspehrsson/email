@@ -20,6 +20,8 @@ mod log_files;
 mod login_item;
 #[cfg(target_os = "linux")]
 mod login_portal;
+#[cfg(target_os = "ios")]
+mod iphone;
 mod mcp;
 mod notify;
 #[cfg(target_os = "android")]
@@ -364,7 +366,7 @@ fn reload_after_page_ended(label: &str) -> bool {
 
 /// Linux: WebKitGTK says when the page's process has ended (see `reload_after_page_ended`).
 /// (macOS: Tauri's `on_web_content_process_terminate`, in `run`.)
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
 fn reload_when_page_ends(window: &tauri::WebviewWindow) {
     let label = window.label().to_string();
     let _ = window.with_webview(move |wv| {
@@ -377,7 +379,7 @@ fn reload_when_page_ends(window: &tauri::WebviewWindow) {
         });
     });
 }
-#[cfg(not(all(unix, not(any(target_os = "macos", target_os = "android")))))]
+#[cfg(not(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios")))))]
 fn reload_when_page_ends(_window: &tauri::WebviewWindow) {}
 
 async fn health_log() {
@@ -474,14 +476,14 @@ async fn add_microsoft_account(
     display_name: Option<String>,
 ) -> Res<Account> {
     let core = core.inner().clone();
-    core.add_microsoft_account(login_hint, display_name, |url| open_sign_in(&app, &url)).await.map_err(err)
+    close_sign_in(&app, core.add_microsoft_account(login_hint, display_name, |url| open_sign_in(&app, &url)).await).map_err(err)
 }
 
 /// Sign a Microsoft account in again (its sign-in expired or was revoked).
 #[tauri::command]
 async fn microsoft_sign_in_again(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
     let core = core.inner().clone();
-    core.microsoft_sign_in_again(account_id, |url| open_sign_in(&app, &url)).await.map_err(err)
+    close_sign_in(&app, core.microsoft_sign_in_again(account_id, |url| open_sign_in(&app, &url)).await).map_err(err)
 }
 
 /// Add a Gmail or Google Workspace account: sign in in the system browser, with the Google
@@ -494,14 +496,14 @@ async fn add_google_account(
     display_name: Option<String>,
 ) -> Res<Account> {
     let core = core.inner().clone();
-    core.add_google_account(login_hint, display_name, |url| open_sign_in(&app, &url)).await.map_err(err)
+    close_sign_in(&app, core.add_google_account(login_hint, display_name, |url| open_sign_in(&app, &url)).await).map_err(err)
 }
 
 /// Sign a Gmail account in with Google: again (expired or revoked), or instead of its app password.
 #[tauri::command]
 async fn google_sign_in(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
     let core = core.inner().clone();
-    core.google_sign_in(account_id, |url| open_sign_in(&app, &url)).await.map_err(err)
+    close_sign_in(&app, core.google_sign_in(account_id, |url| open_sign_in(&app, &url)).await).map_err(err)
 }
 
 /// Tags and snooze for a Microsoft account through Microsoft Graph: a browser sign-in asking
@@ -509,7 +511,7 @@ async fn google_sign_in(app: tauri::AppHandle, core: State<'_, Arc<Core>>, accou
 #[tauri::command]
 async fn enable_graph(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
     let core = core.inner().clone();
-    core.enable_graph(account_id, |url| open_sign_in(&app, &url)).await.map_err(err)
+    close_sign_in(&app, core.enable_graph(account_id, |url| open_sign_in(&app, &url)).await).map_err(err)
 }
 
 /// Add a shared mailbox, by its address, as an account of its own (`Core::add_shared_mailbox`).
@@ -523,7 +525,7 @@ async fn add_shared_mailbox(core: State<'_, Arc<Core>>, account_id: i64, address
 #[tauri::command]
 async fn set_mail_graph(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account_id: i64, on: bool) -> Res<()> {
     let core = core.inner().clone();
-    core.set_mail_graph(account_id, on, |url| open_sign_in(&app, &url)).await.map_err(err)
+    close_sign_in(&app, core.set_mail_graph(account_id, on, |url| open_sign_in(&app, &url)).await).map_err(err)
 }
 
 #[tauri::command]
@@ -587,7 +589,7 @@ async fn set_google_client(core: State<'_, Arc<Core>>, id: Option<String>, secre
 #[tauri::command]
 async fn google_connect(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account_id: i64) -> Res<String> {
     let core = core.inner().clone();
-    let email = core.google_connect(account_id, |url| open_sign_in(&app, &url)).await.map_err(err)?;
+    let email = close_sign_in(&app, core.google_connect(account_id, |url| open_sign_in(&app, &url)).await).map_err(err)?;
     let _ = core.google_sync(account_id).await;
     Ok(email)
 }
@@ -625,7 +627,7 @@ fn cancel_sign_in(core: State<'_, Arc<Core>>) {
 /// that lets a browser already open on another virtual desktop come forward with the page (the
 /// opener plugin starts xdg-open without one). Elsewhere, and if GTK can't, the opener plugin.
 fn open_link(app: &tauri::AppHandle, from: &str, url: &str) {
-    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
     if let Some(w) = app.get_webview_window(from) {
         let (app, url) = (app.clone(), url.to_string());
         let queued = w.clone().run_on_main_thread(move || {
@@ -643,7 +645,7 @@ fn open_link(app: &tauri::AppHandle, from: &str, url: &str) {
             return;
         }
     }
-    #[cfg(not(all(unix, not(any(target_os = "macos", target_os = "android")))))]
+    #[cfg(not(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios")))))]
     let _ = from;
     if let Err(e) = app.opener().open_url(url, None::<&str>) {
         tracing::warn!("opening a link: {e}");
@@ -654,9 +656,22 @@ fn open_sign_in(app: &tauri::AppHandle, url: &str) {
     // The browser is in front while its answer is waited for.
     #[cfg(target_os = "android")]
     phone::keep_running(app);
-    if let Err(e) = app.opener().open_url(url, None::<&str>) {
+    #[cfg(target_os = "ios")]
+    let opened = iphone::open_sign_in(app, url);
+    #[cfg(not(target_os = "ios"))]
+    let opened = app.opener().open_url(url, None::<&str>);
+    if let Err(e) = opened {
         tracing::warn!("opening the sign-in page: {e}");
     }
+}
+
+/// The sign-in ended, `answer` its outcome: on iOS its page is over the app, and closes.
+fn close_sign_in<T>(app: &tauri::AppHandle, answer: T) -> T {
+    #[cfg(target_os = "ios")]
+    iphone::close_sign_in(app);
+    #[cfg(not(target_os = "ios"))]
+    let _ = app;
+    answer
 }
 
 #[tauri::command]
@@ -823,7 +838,9 @@ async fn open_attachment(
     mark_downloaded(&path);
     #[cfg(target_os = "android")]
     let opened = phone::open_file(&app, &path);
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    let opened = iphone::open_file(&app, &path);
+    #[cfg(desktop)]
     let opened = app.opener().open_path(path.to_string_lossy(), None::<&str>);
     opened.map_err(|e| format!("Couldn't open {name}: {e}"))
 }
@@ -885,8 +902,8 @@ async fn save_attachment_as(
 ) -> Res<Option<String>> {
     use tauri_plugin_dialog::DialogExt;
     let (name, _mime, data) = core.attachment(message_id, index).await.map_err(err)?;
-    // Android's dialog gives no path to write to: to Downloads there, as Save does.
-    if cfg!(target_os = "android") {
+    // A phone's dialog gives no path to write to: where Save saves, there.
+    if cfg!(mobile) {
         return save_download(&app, &name, &data).map(Some);
     }
     let mut dialog = app.dialog().file().set_file_name(mail_core::mime::safe_file_name(&name));
@@ -925,7 +942,7 @@ async fn save_image_as(app: tauri::AppHandle, src: String, name: String) -> Res<
     let base = mail_core::mime::safe_file_name(&name);
     let stem = base.rsplit_once('.').map_or(base.as_str(), |(s, _)| s).trim();
     let file = format!("{}.{ext}", if stem.is_empty() { "image" } else { stem });
-    if cfg!(target_os = "android") {
+    if cfg!(mobile) {
         return save_download(&app, &file, &picture.data).map(Some);
     }
     let mut dialog = app.dialog().file().set_file_name(file);
@@ -974,10 +991,13 @@ fn write_unique(dir: &std::path::Path, name: &str, data: &[u8]) -> Result<std::p
     Err(format!("Couldn't find a free file name for {name}."))
 }
 
+/// (iOS: the app's own folder in Files, as it can't write in another.)
 fn downloads_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    let dir = app
-        .path()
-        .download_dir()
+    #[cfg(target_os = "ios")]
+    let dir = app.path().document_dir();
+    #[cfg(not(target_os = "ios"))]
+    let dir = app.path().download_dir();
+    let dir = dir
         .or_else(|_| app.path().home_dir())
         .map_err(|e| format!("No Downloads folder: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -1011,6 +1031,9 @@ async fn reveal_path(app: tauri::AppHandle, path: String) -> Res<()> {
     if !(p.is_file() || p.is_dir()) || !allowed.iter().flatten().any(|d| p.starts_with(d)) {
         return Err("That file isn't available.".into());
     }
+    #[cfg(target_os = "ios")]
+    return iphone::show_in_files(&app, &p);
+    #[cfg(not(target_os = "ios"))]
     app.opener().reveal_item_in_dir(&p).map_err(|e| e.to_string())
 }
 
@@ -1567,6 +1590,8 @@ fn is_app_url(url: &tauri::Url) -> bool {
 /// happen in the browser), so they're removed at every start and every hour after: none follows
 /// you for long. On a thread of its own: reading them on the main thread deadlocks on Windows.
 /// All windows share one store, so the main one's is enough.
+/// (iOS: iphone.rs, as Tauri's way of reading them ends the app there.)
+#[cfg(not(target_os = "ios"))]
 fn forget_cookies<R: tauri::Runtime>(window: tauri::WebviewWindow<R>) {
     std::thread::spawn(move || loop {
         match window.cookies() {
@@ -1606,7 +1631,26 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
             false
         })
         .build()?;
+    // iOS stops the app while another is in front: its connections are dead when it's back.
+    #[cfg(target_os = "ios")]
+    window.on_window_event(|event| match event {
+        tauri::WindowEvent::Suspended => iphone::left(),
+        tauri::WindowEvent::Resumed => {
+            if let Some(away) = iphone::back() {
+                tracing::info!(away_s = away.as_secs(), "in front again");
+                if away > Duration::from_secs(20) {
+                    mail_core::imap::woke();
+                }
+            }
+        }
+        _ => {}
+    });
+    #[cfg(target_os = "ios")]
+    iphone::swipe_goes_back(&window);
     reload_when_page_ends(&window);
+    #[cfg(target_os = "ios")]
+    iphone::forget_cookies(window);
+    #[cfg(not(target_os = "ios"))]
     forget_cookies(window);
     Ok(())
 }
@@ -1731,7 +1775,7 @@ fn set_start_at_login(app: tauri::AppHandle, on: bool) -> Res<()> {
 #[tauri::command]
 fn set_start_at_login(on: bool) -> Res<()> {
     let _ = on;
-    Err("Android decides when apps run; there's no starting at login on it.".into())
+    Err("The phone decides when apps run; there's no starting at login on it.".into())
 }
 
 /// Async here: a Flatpak waits for the system's answer, which may be the user's, and the window
@@ -2320,20 +2364,35 @@ struct FileInfo {
     size: u64,
 }
 
+/// A file chosen in iOS's picker (`file://…`), copied to `dir`.
+#[cfg(target_os = "ios")]
+fn copy_picked(url: &str, dir: &std::path::Path) -> Res<std::path::PathBuf> {
+    let from = tauri::Url::parse(url).ok().and_then(|u| u.to_file_path().ok()).ok_or("its address isn't a file's")?;
+    let to = dir.join(from.file_name().ok_or("it has no name")?);
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
+    Ok(to)
+}
+
 /// Name and size of files chosen to attach (picker or drop). Folders and missing files are left
 /// out.
 #[tauri::command]
 async fn file_info(app: tauri::AppHandle, paths: Vec<String>) -> Res<Vec<FileInfo>> {
-    // Android lends a chosen file by an address of its own, and only for a while: copied to
-    // where a draft's files are kept (`draft_attachment_files`, cleaned up the same way).
-    #[cfg(target_os = "android")]
+    // A phone lends a chosen file only for a while, Android by an address of its own, iOS as a
+    // temporary copy: copied to where a draft's files are kept (`draft_attachment_files`, cleaned
+    // up the same way).
+    #[cfg(mobile)]
     let paths = {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("draft-files");
         let mut own = Vec::with_capacity(paths.len());
         for (i, p) in paths.into_iter().enumerate() {
-            own.push(if p.starts_with("content:") {
-                let copy = phone::copy_in(&app, &p, &root.join(format!("picked-{stamp}-{i}")));
+            own.push(if p.starts_with("content:") || p.starts_with("file:") {
+                let dir = root.join(format!("picked-{stamp}-{i}"));
+                #[cfg(target_os = "android")]
+                let copy = phone::copy_in(&app, &p, &dir);
+                #[cfg(target_os = "ios")]
+                let copy = copy_picked(&p, &dir);
                 copy.map_err(|e| format!("Couldn't read the chosen file: {e}"))?.to_string_lossy().into_owned()
             } else {
                 p
@@ -2341,7 +2400,7 @@ async fn file_info(app: tauri::AppHandle, paths: Vec<String>) -> Res<Vec<FileInf
         }
         own
     };
-    #[cfg(not(target_os = "android"))]
+    #[cfg(desktop)]
     let _ = &app;
     Ok(paths
         .into_iter()
@@ -2429,7 +2488,7 @@ pub fn run() {
     use_system_certificates();
     let builder = tauri::Builder::default();
     // A window's page whose process ended: loaded again (see `reload_after_page_ended`).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     let builder = builder.on_web_content_process_terminate(|webview| {
         tracing::warn!(window = webview.label(), "the page's process ended; loading the page again");
         if reload_after_page_ended(webview.label()) {
@@ -2519,6 +2578,8 @@ pub fn run() {
                 }
             };
             tracing::info!("data directory: {}", dir.display());
+            #[cfg(target_os = "ios")]
+            iphone::keep_out_of_backup(&dir);
             // Files copied for drafts opened from server drafts (`draft_attachment_files`) that
             // no draft or queued message uses any more.
             match core.unused_draft_file_dirs(&dir.join("draft-files")) {

@@ -362,7 +362,7 @@ adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-u
 The Android project is in `app/src-tauri/gen/android` (made by `tauri android init`, then edited, so it's kept in git; its `generated` folders aren't). What only a desktop has is behind Tauri's `cfg(desktop)`; `src/mobile/updater.rs` stands in for the updater.
 
 - **Layout** (`lib/phone.ts`): below 640 px the main window shows one thing at a time (`html.phone`, the end of `styles.css`), so `npm run dev` in a narrow browser window shows it too. The reader slides over the list (`showReader`), the folders are the rail's flyout, and the views and Settings are along the bottom (`PhoneBar.tsx`). Settings is its in-page dialog, and a message is written in the same page (`PhoneCompose`; `composeHere` in `lib/windows.ts`), as there are no other windows.
-- **Back**: whatever opens over the list calls `backCloses`, which adds a step to the page's history; Android goes back in that. With nothing open, Back leaves the app as Home does (`MainActivity.kt`).
+- **Back**: whatever opens over the list calls `backCloses`, which keeps the page's history as many steps in as there are things open; Android goes back in that. With nothing open, Back leaves the app as Home does (`MainActivity.kt`).
 - **Passwords** are in the app's own storage, encrypted with a key in Android's Keystore (`android-native-keyring-store`). The app is left out of Android's backup, which would copy the mail to Google.
 - **Certificates**: Android has no file of trusted roots, only a folder, which `use_system_certificates` points `SSL_CERT_DIR` at.
 - **Android itself** is asked through a small plugin (`src/phone.rs`, `PhonePlugin.kt`), which the page can't call: opening a file in another app, saving to Downloads, copying in a file chosen in the picker, notifications.
@@ -376,6 +376,37 @@ To test against the local mail server (below) on an emulator, `adb reverse tcp:3
 adb push target/test-server/ca.crt /data/local/tmp/ca.crt
 adb shell run-as dev.mailclient.desktop cp /data/local/tmp/ca.crt files/test-ca.crt
 ```
+
+## iOS (a proof of concept)
+
+The phone's version above, on an iPhone. Tried in the simulator only; it isn't released or built by CI. What's there and what isn't:
+
+- Works: accounts with a password or Microsoft's sign-in, reading, writing and sending, attachments (iOS shows them, and saves them in the app's folder in Files), notifications while the app runs.
+- Not there: new mail while the app isn't in front (below), updating itself, AI apps, opening `mailto:` links, a Save As that asks where, zooming with two fingers.
+- Not tried: a real iPhone, an iPad's layout, signing in with Google.
+
+Building needs Xcode with an iOS simulator, `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`, and CocoaPods, `xcodegen` and `libimobiledevice`, which Tauri asks for:
+
+```sh
+cd app
+npx tauri ios build --debug --target aarch64-sim
+xcrun simctl install booted src-tauri/gen/apple/build/arm64-sim/Email.app
+xcrun simctl launch booted dev.mailclient.desktop
+```
+
+A real iPhone needs an Apple developer team to sign for it (`APPLE_DEVELOPMENT_TEAM`, or `bundle.iOS.developmentTeam`); none is set.
+
+The Xcode project in `app/src-tauri/gen/apple` is made from its `project.yml` (`tauri ios init`, then edited, so it's kept in git): change that file, not the project. What's asked of iOS itself is in `src/iphone.rs`, in Rust; the page can't call it.
+
+- **In the background**: iOS stops an app soon after another is in front. The app asks for a little longer (about half a minute), so a message just sent still goes out. Nothing arrives after that until the app is opened, when it reconnects as after a computer's sleep (`imap::woke`). Mail pushed at any time would need a server that watches the mailbox and goes through Apple's.
+- **Back** is a swipe from the left edge (`swipe_goes_back`), which goes back in the page's history as Android's does.
+- **Layout**: the page fills the screen, and `html.ios` (the end of `styles.css`) keeps clear of the clock and the bar at the bottom. `platform` is `macos`, for the keys; `ios` (`lib/platform.ts`) tells them apart. The keyboard comes over the page, which gets that much shorter (`--keyboard`). The page is fixed at its size, as iOS would otherwise zoom in on a field and stay there.
+- **Certificates**: there's no list of trusted authorities to read, so iOS is asked about each certificate (`rustls-platform-verifier`). It refuses some that other systems take, such as a server's own valid for more than 825 days.
+- **Passwords** are in the phone's keychain (`apple-native-keyring-store`). The mail is left out of the phone's backup.
+- **Signing in** at Google or Microsoft opens over the app, not in Safari: with Safari in front, iOS would stop the app that waits for the answer.
+- **App Store**: the name lookup links `SystemConfiguration`, some of which isn't public on iOS. A review may object.
+
+To test against the local mail server (below), which is `localhost` in the simulator too, have the simulator trust its certificate: `xcrun simctl keychain booted add-root-cert target/test-server/ca.crt`.
 
 ## Test against real servers
 

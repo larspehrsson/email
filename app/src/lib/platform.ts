@@ -17,14 +17,36 @@ function detect(): Platform {
 }
 
 export const platform: Platform = detect();
-document.documentElement.classList.add(platform);
+/** An iPhone or iPad: a Mac's keys (`platform`), without its window. (An iPad says it's a Mac; no
+ *  Mac has a touch screen.) */
+export const ios = platform === 'macos' && navigator.maxTouchPoints > 1;
+document.documentElement.classList.add(ios ? 'ios' : platform);
+
+if (ios) {
+  // The page fills the screen, under the clock and the bar at the bottom too: the styles keep
+  // clear of them (`--safe-top`, `--safe-bottom`).
+  // Not zoomed: iOS does that to any smaller text that's typed in, and leaves it so.
+  document.querySelector('meta[name="viewport"]')?.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover');
+  // The keyboard comes over the page, which iOS then moves up. The page gets shorter instead.
+  const view = window.visualViewport;
+  const fit = () => {
+    if (!view || view.scale > 1.01) return;
+    const covered = Math.max(0, Math.round(window.innerHeight - view.height));
+    const root = document.documentElement;
+    root.style.setProperty('--keyboard', `${covered}px`);
+    root.classList.toggle('keyboard', covered > 80);
+    if (view.offsetTop > 0 || window.scrollY > 0) window.scrollTo(0, 0);
+  };
+  view?.addEventListener('resize', fit);
+  view?.addEventListener('scroll', fit);
+}
 
 /**
  * Value for `data-tauri-drag-region`. Only macOS drags the window from pane tops (its title
  * bar is an overlay); elsewhere the native title bar does that, and "false" stops Tauri's drag
  * script from swallowing mouse presses (and with them text selection) in those areas.
  */
-export const DRAG: 'true' | 'false' = platform === 'macos' ? 'true' : 'false';
+export const DRAG: 'true' | 'false' = platform === 'macos' && !ios ? 'true' : 'false';
 
 // A window in the background doesn't animate: its continuous animations (sync spinner and
 // progress bar, loading shimmer) pause while another window, like a compose window, has

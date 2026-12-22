@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow, bail};
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 use keyring_core as keyring;
 use tokio::sync::broadcast;
 
@@ -273,6 +273,11 @@ impl Secrets {
         match android_native_keyring_store::Store::new() {
             Ok(store) => keyring_core::set_default_store(store),
             Err(e) => tracing::error!("the phone's key store can't be used; passwords can't be saved or read: {e}"),
+        }
+        #[cfg(target_os = "ios")]
+        match apple_native_keyring_store::protected::Store::new() {
+            Ok(store) => keyring_core::set_default_store(store),
+            Err(e) => tracing::error!("the phone's keychain can't be used; passwords can't be saved or read: {e}"),
         }
         Secrets::Keyring(Mutex::new(Vault { cache: None, marker: data_dir.join(VAULT_MARKER), waited: false }))
     }

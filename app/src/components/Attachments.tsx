@@ -2,6 +2,7 @@ import { createEffect, createMemo, createResource, createRoot, createSignal, For
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Attachment } from '../api';
 import { fmtSize } from '../lib/format';
+import { ios } from '../lib/platform';
 import { showToast } from './Toast';
 import { ChevronIcon, CloudIcon, DownloadIcon, FileIcon, ImageIcon } from './Icons';
 import { contextMenuOpen, openContextMenu, type MenuItem } from './ContextMenu';
@@ -54,7 +55,7 @@ async function runAttachment(messageId: number, a: Attachment, action: Action) {
       const path = await api.saveAttachment(messageId, a.index);
       showToast({
         kind: 'ok',
-        text: t('attachmentChips.saved', { name: baseName(path) }),
+        text: t(ios ? 'attachmentChips.savedToFiles' : 'attachmentChips.saved', { name: baseName(path) }),
         path,
       });
     }
@@ -73,7 +74,7 @@ async function saveAll(messageId: number, count: number) {
     // "Show in folder" highlights the first file; they're all in Downloads.
     showToast({
       kind: 'ok',
-      text: t('attachmentChips.savedAll', { count: paths.length || count }),
+      text: t(ios ? 'attachmentChips.savedAllToFiles' : 'attachmentChips.savedAll', { count: paths.length || count }),
       path: paths[0],
     });
   } catch (e) {
@@ -125,7 +126,7 @@ function attachmentMenu(e: MouseEvent, messageId: number, a: Attachment, saveFir
   };
   const saves: MenuItem[] = [
     {
-      label: t('attachmentChips.saveToDownloads'),
+      label: t(ios ? 'attachmentChips.saveToFiles' : 'attachmentChips.saveToDownloads'),
       run: () => void runAttachment(messageId, a, 'save'),
     },
     { label: t('attachmentChips.saveAs'), run: () => void saveAs(messageId, a) },

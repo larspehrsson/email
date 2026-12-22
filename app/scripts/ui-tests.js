@@ -38,10 +38,11 @@ const PLATFORMS = {
   linux: { ua: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'Linux x86_64', name: 'Linux' },
   windows: { ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'Win32', name: 'Windows' },
   android: { ua: 'Mozilla/5.0 (Linux; Android 16; K) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/134.0.0.0 Mobile Safari/537.36', platform: 'Linux aarch64', name: 'Android' },
+  ios: { ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148', platform: 'iPhone', name: 'iOS' },
   macos: { ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'MacIntel', name: 'macOS' },
 };
 
-/** The app in a new page. `platform` ('linux', 'windows', 'macos', 'android'): run as on that system,
+/** The app in a new page. `platform` ('linux', 'windows', 'macos', 'android', 'ios'): run as on that system,
  *  whatever this computer is (else as this one), for a test of one system's chrome.
  *  `graphQuestion`: the mock's Microsoft account on IMAP is asked, a few seconds after start,
  *  whether to get its mail through Microsoft Graph, as the app does once; else it's taken as
@@ -54,13 +55,15 @@ async function open({ threaded, query = '', init, platform, graphQuestion = fals
     locale: 'en-US',
     timezoneId: 'America/New_York',
     ...(as ? { userAgent: as.ua } : {}),
-    ...(platform === 'android' ? { hasTouch: true, isMobile: true } : {}),
+    ...(platform === 'android' || platform === 'ios' ? { hasTouch: true, isMobile: true } : {}),
   });
   if (as) {
     await context.addInitScript(({ platform, name }) => {
       Object.defineProperty(Navigator.prototype, 'platform', { get: () => platform });
       Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => ({ platform: name, brands: [], mobile: false }) });
     }, as);
+    // (Chrome says one finger, whatever the device.)
+    if (platform === 'ios') await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => 5 }));
   }
   await context.clock.setFixedTime(NOW);
   if (!graphQuestion) {
@@ -12461,6 +12464,67 @@ describe('on a phone', () => {
       assert.deepEqual(await page.evaluate(() => window.followed), ['https://example.com/booking']);
       await page.waitForTimeout(300);
       assert.equal(context.pages().length, 1, 'and not the frame as well');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a dialog opened from Settings, which closes for it, closes with Back too', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE });
+    try {
+      const steps = () => page.evaluate(() => history.state?.layers ?? 0);
+      assert.equal(await steps(), 0);
+      await page.locator('.phone-tab').last().click();
+      await page.locator('.st-nav-item', { hasText: 'Accounts' }).first().click();
+      await page.getByRole('button', { name: /Add account/ }).first().click();
+      await page.waitForSelector('.st-nav-item', { state: 'detached' });
+      const dialog = page.locator('.modal');
+      await dialog.waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(await steps(), 1, 'one thing is open, one step in');
+      await page.goBack();
+      await dialog.waitFor({ state: 'detached' });
+      await page.waitForTimeout(300);
+      assert.equal(await steps(), 0, 'nothing left for Back to close');
+      await listOnTop(page);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('on an iPhone: no window bar to drag, files go to Files, and the page makes room for the keyboard', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'ios' });
+    try {
+      const root = page.locator('html');
+      assert.match(await root.getAttribute('class'), /\bios\b/);
+      assert.doesNotMatch(await root.getAttribute('class'), /\bmacos\b/);
+      assert.equal(await page.locator('[data-tauri-drag-region="true"]').count(), 0);
+
+      await page.locator('button[aria-label="View options"]').first().tap();
+      await page.locator('.vm-item', { hasText: 'With attachments only' }).tap();
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(300);
+      await page.locator('.folder-layer .row').first().tap();
+      await page.waitForSelector('.phone-back');
+      await page.locator('.reader .att-chip-menu').first().tap();
+      await page.locator('.ctx-menu [role="menuitem"]', { hasText: 'Save to Files' }).waitFor();
+      await page.keyboard.press('Escape');
+      await page.goBack();
+      await listOnTop(page);
+
+      await page.locator('.search-compose').tap();
+      await page.waitForSelector('.phone-compose .cmp-fields');
+      await page.waitForTimeout(400); // it slides in
+      // The keyboard, as iOS tells of it: the part of the page in view gets shorter.
+      await page.evaluate(() => {
+        const full = innerHeight;
+        Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => full - 340 });
+        visualViewport.dispatchEvent(new Event('resize'));
+      });
+      const { y, height } = await page.locator('.phone-compose').boundingBox();
+      assert.equal(Math.round(y + height), PHONE.height - 340, 'the message ends where the keyboard starts');
       assert.deepEqual(errors, []);
     } finally {
       await close();

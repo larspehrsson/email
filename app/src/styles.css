@@ -10202,3 +10202,64 @@ html.phone .st-tab-panel::-webkit-scrollbar {
 html.phone .cmp-toolbar .fmt-attach {
   order: -1;
 }
+
+/* iOS: the page is under the clock and the bar along the bottom too (lib/platform.ts) */
+html.ios {
+  --safe-top: env(safe-area-inset-top);
+  --safe-bottom: env(safe-area-inset-bottom);
+  --keyboard: 0px;
+}
+html.ios.keyboard {
+  --safe-bottom: 0px;
+}
+html.ios body {
+  height: calc(100% - var(--keyboard));
+}
+html.ios .onboarding {
+  padding-top: calc(var(--safe-top) + 16px);
+  padding-bottom: calc(var(--safe-bottom) + 16px);
+}
+html.ios.phone {
+  --phone-tabs-h: calc(56px + var(--safe-bottom));
+}
+html.ios.phone .phone-tabs {
+  padding-bottom: var(--safe-bottom);
+}
+/* what's behind the clock: the shade of the bar under it */
+html.ios.phone .pane-list,
+html.ios.phone .pane-reader {
+  padding-top: var(--safe-top);
+  background:
+    linear-gradient(var(--bg-band), var(--bg-band)) top / 100% var(--safe-top) no-repeat,
+    var(--bg-reader);
+}
+html.ios.phone .pane-list {
+  background-color: var(--bg-list);
+}
+html.ios.phone .pane-reader {
+  padding-bottom: var(--safe-bottom);
+}
+html.ios.phone .phone-compose {
+  padding: var(--safe-top) 0 var(--safe-bottom);
+}
+html.ios.phone .flyout {
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+}
+html.ios.phone .modal-backdrop {
+  bottom: var(--keyboard);
+  padding-top: calc(var(--safe-top) + 12px);
+  padding-bottom: calc(var(--safe-bottom) + 12px);
+}
+html.ios.phone .modal-backdrop:has(> .modal.settings) {
+  padding: 0;
+}
+html.ios.phone .modal.settings {
+  padding: var(--safe-top) 0 var(--safe-bottom);
+  background:
+    linear-gradient(var(--bg-sidebar), var(--bg-sidebar)) top / 100% var(--safe-top) no-repeat,
+    var(--bg-reader);
+}
+html.ios.keyboard .search-compose {
+  display: none;
+}

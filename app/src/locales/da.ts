@@ -1025,6 +1025,10 @@ export const da = {
     saved: 'Gemte {name} i Overførsler',
     savedAs: 'Gemte {name}',
     savedAll: { one: 'Gemte {count} vedhæftet fil i Overførsler', other: 'Gemte {count} vedhæftede filer i Overførsler' },
+    // iOS, which has no Downloads folder that apps share
+    saveToFiles: 'Gem i Arkiver',
+    savedToFiles: 'Gemte {name} i Arkiver › Email',
+    savedAllToFiles: { one: 'Gemte {count} vedhæftet fil i Arkiver › Email', other: 'Gemte {count} vedhæftede filer i Arkiver › Email' },
     tipOpen: 'Klik for at åbne · ▾ for at gemme',
     tipSave: 'Klik for at gemme: denne filtype kan ikke åbnes direkte',
     tipRemote: 'Hentes fra serveren',

@@ -1233,6 +1233,8 @@ async fn idle_task(shared: Arc<Shared>, follow_focus: bool) -> Result<()> {
     // catch-up didn't settle isn't retried until the server's side changes.
     let mut caught_up: Option<(i64, u32, Option<u64>)> = None;
     let mut check = shared.check.subscribe();
+    // One for the whole task: waking while a push is handled counts too, once that's done.
+    let mut woke = imap::wake_watch();
     loop {
         let inbox = shared
             .store
@@ -1261,7 +1263,10 @@ async fn idle_task(shared: Arc<Shared>, follow_focus: bool) -> Result<()> {
 
         let (mut c, fresh) = match conn.take() {
             Some(c) => (c, false),
-            None => (shared.connect().await?, true),
+            None => {
+                woke.mark_unchanged();
+                (shared.connect().await?, true)
+            }
         };
         if !c.pushes() {
             tracing::info!("server has no IDLE; relying on polling");
@@ -1305,7 +1310,6 @@ async fn idle_task(shared: Arc<Shared>, follow_focus: bool) -> Result<()> {
         } else {
             Box::pin(std::future::pending())
         };
-        let mut woke = imap::wake_watch();
         let pushed = tokio::select! {
             r = c.watch(stop, watching) => r?,
             // IDLE is silent by design, so it has no stall timeout: after sleep, start over.

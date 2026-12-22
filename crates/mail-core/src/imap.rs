@@ -14,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
-use tokio_rustls::rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
+use tokio_rustls::rustls::{ClientConfig, pki_types::ServerName};
 
 use crate::mime;
 use crate::model::{FolderRole, flags};
@@ -90,6 +90,12 @@ fn wake_signal() -> &'static tokio::sync::watch::Sender<u64> {
 /// Changes when the computer wakes from sleep (for waits outside `stall_timeout`, like IDLE).
 pub fn wake_watch() -> tokio::sync::watch::Receiver<u64> {
     wake_signal().subscribe()
+}
+
+/// The app was stopped for a while, and runs again (a phone, with another app in front): as after
+/// a sleep.
+pub fn woke() {
+    wake_signal().send_modify(|g| *g += 1);
 }
 
 /// Watch for sleep: the wall clock keeps running while the computer sleeps, the monotonic
@@ -335,13 +341,25 @@ pub(crate) fn tls_config() -> Arc<ClientConfig> {
     CONFIG
         .get_or_init(|| {
             ensure_crypto_provider();
-            let mut roots = RootCertStore::empty();
-            for cert in rustls_native_certs::load_native_certs().certs {
-                let _ = roots.add(cert);
-            }
-            Arc::new(ClientConfig::builder().with_root_certificates(roots).with_no_client_auth())
+            Arc::new(trusting_the_system())
         })
         .clone()
+}
+
+#[cfg(not(target_os = "ios"))]
+fn trusting_the_system() -> ClientConfig {
+    let mut roots = tokio_rustls::rustls::RootCertStore::empty();
+    for cert in rustls_native_certs::load_native_certs().certs {
+        let _ = roots.add(cert);
+    }
+    ClientConfig::builder().with_root_certificates(roots).with_no_client_auth()
+}
+
+/// iOS has no list of the authorities it trusts to read: it's asked about each certificate.
+#[cfg(target_os = "ios")]
+fn trusting_the_system() -> ClientConfig {
+    use rustls_platform_verifier::ConfigVerifierExt;
+    ClientConfig::with_platform_verifier().expect("the crypto backend is set")
 }
 
 struct XOAuth2 {

@@ -1022,6 +1022,10 @@ export const zhCN = {
     saved: '已将 {name} 保存到“下载”',
     savedAs: '已保存 {name}',
     savedAll: { other: '已将 {count} 个附件保存到“下载”' },
+    // iOS, which has no Downloads folder that apps share
+    saveToFiles: '存储到“文件”',
+    savedToFiles: '已将 {name} 存储到“文件” › Email',
+    savedAllToFiles: { other: '已将 {count} 个附件存储到“文件” › Email' },
     tipOpen: '点击打开 · ▾ 保存',
     tipSave: '点击保存：此文件类型无法直接打开',
     tipRemote: '将从服务器下载',

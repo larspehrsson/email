@@ -2950,6 +2950,7 @@ dependencies = [
  "percent-encoding",
  "rustls",
  "rustls-native-certs",
+ "rustls-platform-verifier",
  "socket2",
  "tokio",
  "tokio-rustls",
@@ -3109,7 +3110,9 @@ dependencies = [
  "notify-rust",
  "objc2",
  "objc2-foundation",
+ "objc2-ui-kit",
  "objc2-user-notifications",
+ "objc2-web-kit",
  "serde",
  "serde_json",
  "smappservice-rs",
@@ -3165,6 +3168,7 @@ dependencies = [
  "ammonia",
  "android-native-keyring-store",
  "anyhow",
+ "apple-native-keyring-store",
  "async-imap",
  "aws-lc-rs",
  "base64 0.23.1",
@@ -3182,6 +3186,7 @@ dependencies = [
  "pdf-extract",
  "rusqlite",
  "rustls-native-certs",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "socket2",
@@ -3695,6 +3700,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-javascript-core"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a1e6550c4caed348956ce3370c9ffeca70bb1dbed4fa96112e7c6170e074586"
+dependencies = [
+ "objc2",
+ "objc2-core-foundation",
+]
+
+[[package]]
 name = "objc2-osa-kit"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3788,6 +3803,8 @@ dependencies = [
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-foundation",
+ "objc2-javascript-core",
+ "objc2-security",
 ]
 
 [[package]]
