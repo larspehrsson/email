@@ -6456,6 +6456,29 @@ describe('conversation actions', () => {
       await close();
     }
   });
+
+  test('a conversation all in Trash: Forward and Reply use its newest message there', async () => {
+    const { page, errors, context, close } = await open({ threaded: true });
+    try {
+      await page.locator('.sidebar .account .folder', { hasText: 'Trash' }).first().click();
+      const row = page.locator('.folder-layer .row').first();
+      await row.click();
+      await page.locator('.conv-scroll .card-slot').first().waitFor();
+      const band = page.locator('.reader-band .act-bar');
+      for (const [action, subject] of [['Forward', /^Fwd: /], ['Reply', /^Re: /]]) {
+        const popup = context.waitForEvent('page', { timeout: 5000 });
+        await band.locator(`[aria-label^="${action}"]`).first().click();
+        const w = await popup;
+        w.on('pageerror', (e) => errors.push(e.message));
+        await w.locator('.cmp-editor .ProseMirror').waitFor();
+        assert.match(await w.locator('.cmp-subject').inputValue(), subject);
+        await w.close();
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe('images', () => {
