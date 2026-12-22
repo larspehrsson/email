@@ -15,7 +15,7 @@ import { autoLinks, fencedParts, inCodeBlock } from '../src/lib/textParts.ts';
 import { folderLayout } from '../src/lib/folderLayout.ts';
 import { analyzePlain } from '../src/lib/quotes.ts';
 import { tallFrameMedia, tallMedia } from '../src/lib/frameMedia.ts';
-import { EMOJI, searchEmoji } from '../src/lib/emoji.ts';
+import { EMOJI, emojiName, namedEmoji, searchEmoji, suggestEmoji, typedEmoji } from '../src/lib/emoji.ts';
 import { chatLike, CODE_LINE, codeParts, commonTail, editText, FORMAT, formatHtml, formatMarks, formatRuns, marksFormat, mayBeReaction, newText, PICTURE, pictureLine, reactionEmoji, readsAsEdit, toggleMark, unformatted, withoutSignOff, withoutTail } from '../src/lib/chat.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
@@ -601,6 +601,48 @@ test("emoji: each once in its category, found by a word's start, the name's matc
   // In two categories, found once.
   assert.equal(searchEmoji('christmas').length, 1);
   assert.deepEqual(searchEmoji('zzzzqq'), []);
+});
+
+test('emoji by name: each has one of its own, that brings it back', () => {
+  const all = [...new Set(EMOJI.flatMap((c) => c.list).map((x) => x.e))];
+  for (const e of all) {
+    const name = emojiName(e);
+    assert.match(name, /^[a-z0-9_+-]+$/, `${e}'s name`);
+    assert.equal(namedEmoji(`:${name}:`)?.e, e, `:${name}: is ${e}`);
+  }
+  const named = (s) => namedEmoji(s)?.e;
+  assert.equal(named('Thanks :+1:'), '👍');
+  assert.equal(named('Thanks :thumbs_up:'), '👍');
+  assert.equal(named(':Tada:'), '🎉', 'any case');
+  assert.equal(named('👍:tada:'), '🎉', 'right after another');
+  assert.equal(named('❤️:tada:'), '🎉', 'right after another');
+  assert.equal(named(':nothing_like_it:'), undefined);
+  assert.equal(named('a:wink:'), undefined, 'inside a word');
+  assert.deepEqual(namedEmoji('Hi :wink:'), { e: '😉', at: 3 });
+});
+
+test('emoji by name: what counts as a name being typed', () => {
+  assert.deepEqual(typedEmoji('See you :win'), { name: 'win', at: 8 });
+  assert.deepEqual(typedEmoji(':Win'), { name: 'win', at: 0 });
+  assert.deepEqual(typedEmoji('(:+1'), { name: '+1', at: 1 });
+  for (const s of ['', ':', ':w', 'at 10:30', 'at :30', 'https://ex', 'Note:call', 'Note: call', ':)', ':D', ':-)', '::win', ':win ', ':wink:', ':100'])
+    assert.equal(typedEmoji(s), null, `"${s}"`);
+});
+
+test('emoji by name: the likeliest first', () => {
+  const first = (q) => suggestEmoji(q)[0]?.e;
+  assert.equal(first('win'), '😉');
+  assert.equal(first('heart'), '❤️');
+  assert.equal(first('he'), '❤️');
+  assert.equal(first('thumbs'), '👍');
+  assert.equal(first('+1'), '👍');
+  assert.equal(first('check'), '✅');
+  assert.equal(first('up_arr'), '⬆️');
+  assert.equal(first('celebr'), '🥳', "by another of its words");
+  assert.deepEqual(suggestEmoji('party')[0], { e: '🥳', name: 'party' }, 'shown by the name it was found by');
+  assert.equal(suggestEmoji('s').length, 6);
+  assert.deepEqual(suggestEmoji('zzzzqq'), []);
+  assert.deepEqual(suggestEmoji('__'), []);
 });
 
 test('quotes: a "-- " signature under the quote still folds it, shown under the pill; writing there does not (#20)', () => {

@@ -684,6 +684,87 @@ describe('compose', () => {
     }
   });
 
+  test('an emoji by its name: `:win` offers it at the cursor, `:wink:` puts it in; Undo gives the name back', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('c');
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      const editor = w.locator('.cmp-editor .ProseMirror');
+      await editor.waitFor();
+      await editor.click();
+      const list = w.locator('.emoji-suggest');
+      // Not a time, a link, a smiley or a label.
+      await w.keyboard.type('At 10:30, http://ex :) :D Note:wink ');
+      assert.equal(await list.count(), 0, 'no list for other colons');
+      await w.keyboard.type(':w');
+      assert.equal(await list.count(), 0, 'nor for one letter');
+      await w.keyboard.type('in');
+      await list.waitFor();
+      assert.equal(await list.locator('.emoji-option.on').textContent(), '😉:wink:');
+      // Just under the line, in the window, and still as more is typed.
+      const at = await list.boundingBox();
+      const line = await editor.locator('p').first().boundingBox();
+      assert.ok(at.y >= line.y + line.height - 6 && at.y < line.y + line.height + 12, `list ${at.y}, line ends ${line.y + line.height}`);
+      await w.keyboard.type('k');
+      const then = await list.boundingBox();
+      assert.deepEqual([then.x, then.y], [at.x, at.y], 'stays where it is');
+      // Enter puts it in, with no new line.
+      await w.keyboard.press('Enter');
+      await list.waitFor({ state: 'detached' });
+      await hasText(editor, 'At 10:30, http://ex :) :D Note:wink 😉', 'Enter');
+      assert.equal(await editor.locator('p').count(), 1, 'no new line');
+      await w.keyboard.press('ControlOrMeta+z');
+      await hasText(editor, 'At 10:30, http://ex :) :D Note:wink :wink', 'Undo');
+      assert.equal(await list.count(), 0, 'undone, not offered again');
+      // In full: at once.
+      await w.keyboard.press('ControlOrMeta+a');
+      await w.keyboard.type('Great :tada:');
+      await hasText(editor, 'Great 🎉', 'its whole name');
+      assert.equal(await list.count(), 0);
+      await w.keyboard.press('ControlOrMeta+z');
+      await hasText(editor, 'Great :tada:', 'Undo gives the name back');
+      // The arrows choose, Tab puts in; a click does too.
+      await w.keyboard.press('ControlOrMeta+a');
+      await w.keyboard.type(':thumbs');
+      await list.waitFor();
+      await w.keyboard.press('ArrowDown');
+      assert.equal(await list.locator('.emoji-option.on').textContent(), '👎:thumbsdown:');
+      await w.keyboard.press('Tab');
+      await hasText(editor, '👎', 'Tab');
+      await w.keyboard.type(' :hea');
+      await list.locator('.emoji-option', { hasText: ':heart:' }).click();
+      await hasText(editor, '👎 ❤️', 'a click');
+      await w.keyboard.type('!');
+      await hasText(editor, '👎 ❤️!', 'typing goes on after it');
+      // Esc closes the list, not the window, and it stays closed for that name.
+      await w.keyboard.type(' :smi');
+      await list.waitFor();
+      await w.keyboard.press('Escape');
+      await list.waitFor({ state: 'detached' });
+      await w.keyboard.type('l');
+      await w.waitForTimeout(150);
+      assert.equal(await list.count(), 0, 'closed for this name');
+      assert.equal(await w.locator('.modal-backdrop').count(), 0, 'the window isn’t closing');
+      await w.keyboard.type(' :smi');
+      await list.waitFor();
+      // The cursor elsewhere: gone.
+      await w.keyboard.press('Home');
+      await list.waitFor({ state: 'detached' });
+      // Not in code.
+      await w.keyboard.press('ControlOrMeta+a');
+      await w.keyboard.press('Backspace');
+      await w.keyboard.press('ControlOrMeta+e');
+      await w.keyboard.type('x :wink: :win');
+      await hasText(editor.locator('code'), 'x :wink: :win', 'code stays as typed');
+      assert.equal(await list.count(), 0, 'no list in code');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('pasted text keeps its formatting and colors, but none too light to read on white; code from an editor stays code', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
@@ -10819,6 +10900,63 @@ describe('a conversation as a chat', () => {
       await picker.waitFor({ state: 'detached' });
       assert.ok(await box.evaluate((b) => document.activeElement === b), 'Esc: back in the box');
       assert.equal(await box.inputValue(), '👍See you there!');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('an emoji by its name in the box: offered over it, Enter puts it in without sending; in full; not in code', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const box = page.locator('.chat-box textarea');
+      const list = page.locator('.chat-box .emoji-suggest');
+      const field = page.locator('.chat-field');
+      const sending = page.locator('.chat-row .chat-undo, .toast', { hasText: /Sending|Undo/ });
+      await box.click();
+      await page.keyboard.type('See you :win');
+      await list.waitFor();
+      const lb = await list.boundingBox();
+      const fb = await field.boundingBox();
+      assert.ok(lb.y + lb.height <= fb.y && lb.y >= 0, `list ${lb.y}+${lb.height}, field ${fb.y}`);
+      const rows = await page.locator('.chat-row').count();
+      await page.keyboard.press('Enter');
+      await list.waitFor({ state: 'detached' });
+      assert.equal(await box.inputValue(), 'See you 😉');
+      assert.equal(await page.locator('.chat-row').count(), rows, 'not sent');
+      assert.equal(await sending.count(), 0, 'not sent');
+      await page.keyboard.press('ControlOrMeta+z');
+      assert.equal(await box.inputValue(), 'See you :win', 'Undo gives the name back');
+      // In full, in the middle of the text.
+      await box.fill('Yes, there');
+      await page.keyboard.press('Home');
+      for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
+      await page.keyboard.type(' :+1:');
+      assert.equal(await box.inputValue(), 'Yes, 👍 there');
+      await page.keyboard.type('!');
+      assert.equal(await box.inputValue(), 'Yes, 👍! there', 'the cursor after it');
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.type(':tada:');
+      assert.equal(await box.inputValue(), '🎉');
+      await page.keyboard.press('ControlOrMeta+z');
+      assert.equal(await box.inputValue(), ':tada:', 'Undo gives the name back');
+      // Esc closes the list and stays in the box; Enter is then the box's own again.
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.type('Hi :smi');
+      await list.waitFor();
+      await page.keyboard.press('Escape');
+      await list.waitFor({ state: 'detached' });
+      assert.ok(await box.evaluate((b) => document.activeElement === b), 'still in the box');
+      // The code between backticks stays as typed.
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.type('`x :wink: :win');
+      assert.equal(await box.inputValue(), '`x :wink: :win');
+      assert.equal(await list.count(), 0, 'no list in code');
+      await page.keyboard.type('`');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((n) => document.querySelectorAll('.chat-row').length > n, rows);
+      assert.equal(await box.inputValue(), '', 'Enter sends');
       assert.deepEqual(errors, []);
     } finally {
       await close();

@@ -14,6 +14,8 @@ import { t } from '../locales';
 import { showToast } from './Toast';
 import { ArrowUpIcon, CloseIcon, PaperclipIcon, SmileIcon } from './Icons';
 import { EmojiPicker } from './EmojiPicker';
+import { createEmojiSuggest } from './EmojiSuggest';
+import { namedEmoji, rememberEmoji } from '../lib/emoji';
 import { useRowMenu, type ActionTarget } from './Actions';
 import { htmlText, ownText, PictureView } from './ChatText';
 import { Bubble, Unseen, type Shown, type Where } from './ChatBubble';
@@ -839,6 +841,39 @@ export function ChatView(props: {
     closeEmoji();
   };
 
+  // Emoji by name (`:win`): offered over the box, and put in when typed in full (`:wink:`).
+  /** The box's text up to the cursor; null where there's none for emoji (code, a selection). */
+  const beforeCursor = (): string | null => {
+    if (box.selectionStart !== box.selectionEnd) return null;
+    const before = box.value.slice(0, box.selectionStart);
+    const line = before.slice(before.lastIndexOf('\n') + 1);
+    return inCodeBlock(before) || line.split('`').length % 2 === 0 ? null : before;
+  };
+  /** As typing, so the box's own undo gives the name back. */
+  const putEmoji = (e: string, at: number) => {
+    const end = box.selectionStart;
+    box.setSelectionRange(at, end);
+    if (!document.execCommand('insertText', false, e)) box.setRangeText(e, at, end, 'end');
+    setDraft(box.value);
+  };
+  const suggest = createEmojiSuggest({ field: () => box, put: putEmoji });
+  const onType = (e: InputEvent) => {
+    setDraft(box.value);
+    // Undone or pasted: not typed.
+    if (/^(history|insertFrom)/.test(e.inputType)) return suggest.close();
+    const before = beforeCursor();
+    const named = e.data === ':' && before !== null ? namedEmoji(before) : null;
+    if (named) {
+      suggest.close();
+      rememberEmoji(named.e);
+      putEmoji(named.e, named.at);
+    } else suggest.typed(before);
+  };
+  // Sent, or another chat's text: nothing being typed.
+  createEffect(() => {
+    if (!draft()) suggest.close();
+  });
+
   // ---- reactions (#131): React on a bubble's menu, a row of emoji over it (the picker for more)
   const [reacting, setReacting] = createSignal<{ m: MessageSummary; x: number; top: number; bottom: number; right: boolean; more: boolean } | null>(null);
   let reactEl: HTMLDivElement | undefined;
@@ -1348,9 +1383,13 @@ export function ChatView(props: {
             value={draft()}
             placeholder={replyTo() ? (people() > 1 && !answered() ? t('chat.replyAll') : t('chat.replyTo', { name: firstName(replyTo()!) ?? '' })) : ''}
             aria-label={t('chat.box')}
-            onInput={(e) => setDraft(e.currentTarget.value)}
+            onInput={onType}
             onPaste={onPaste}
+            onBlur={() => suggest.close()}
+            onKeyUp={() => suggest.open() && suggest.moved(beforeCursor())}
+            onClick={() => suggest.open() && suggest.moved(beforeCursor())}
             onKeyDown={(e) => {
+              if (suggest.key(e)) return;
               // Enter sends and Shift+Enter is a new line, or Enter is a new line (Settings ›
               // General › Sending); ⌘↵ / Ctrl+Enter sends either way. (Not while an input method
               // is composing.)
@@ -1379,6 +1418,7 @@ export function ChatView(props: {
               }
             }}
           />
+          <suggest.List />
           <span class="chat-tools">
             <button
               type="button"

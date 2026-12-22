@@ -9217,6 +9217,48 @@ body.dragging-message iframe {
   color: var(--text-3);
   font-size: 13px;
 }
+/* Emoji offered while a name is typed (`:win`): at the composer's cursor, over the chat's box. */
+.emoji-suggest {
+  position: fixed;
+  z-index: 40;
+  width: 230px;
+  padding: 5px;
+  border-radius: 8px;
+  border: 1px solid var(--sep);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-card);
+}
+.chat-field .emoji-suggest {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+}
+.emoji-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: default;
+}
+.emoji-option.on {
+  background: var(--bg-hover);
+}
+.emoji-option-e {
+  flex: none;
+  width: 22px;
+  font-size: 18px;
+  line-height: 1;
+  text-align: center;
+}
+.emoji-option-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .fmt-swatch {
   width: 22px;
   height: 22px;

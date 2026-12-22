@@ -11,7 +11,8 @@ import { Color, FontFamily, TextStyle } from '@tiptap/extension-text-style';
 import Highlight from '@tiptap/extension-highlight';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { mergeAttributes } from '@tiptap/core';
-import { Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
+import { closeHistory } from '@tiptap/pm/history';
+import { Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { DOMParser as PMDOMParser, Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import type { EditorView } from '@tiptap/pm/view';
 import { pastedPictures, scalePicture } from '../lib/pictures';
@@ -54,6 +55,8 @@ import { QuoteBlock, blockId, lettingGo, quoteStart } from './QuoteBlock';
 import { splitQuote } from '../lib/quoteBlocks';
 import { t } from '../locales';
 import { EmojiPicker } from './EmojiPicker';
+import { createEmojiSuggest } from './EmojiSuggest';
+import { namedEmoji, rememberEmoji } from '../lib/emoji';
 import { TableMenu } from './TableMenu';
 
 /** The quoted original under the text: read-only, at the composer's margins. */
@@ -1150,6 +1153,53 @@ export function Composer() {
     void send(cur);
   };
 
+  // Emoji by name (`:win`): offered at the cursor, and put in when typed in full (`:wink:`).
+  /** The text of the cursor's paragraph up to it; null where there's none for emoji. */
+  const beforeCursor = (state: EditorState): string | null => {
+    const { $from, empty } = state.selection;
+    if (!empty || !$from.parent.isTextblock || $from.parent.type.spec.code) return null;
+    if ((state.storedMarks ?? $from.marks()).some((m) => m.type.spec.code)) return null;
+    return $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc');
+  };
+  /** `e` for the text from `at` in the cursor's paragraph up to it, undone on its own. */
+  const putEmoji = (view: EditorView, e: string, at: number) => {
+    const { $from, from } = view.state.selection;
+    view.dispatch(closeHistory(view.state.tr.insertText(e, $from.start() + at, from)).scrollIntoView());
+  };
+  const suggest = createEmojiSuggest({
+    field: () => editor()?.view.dom,
+    put: (e, at) => {
+      const ed = editor();
+      if (!ed) return;
+      putEmoji(ed.view, e, at);
+      ed.view.focus();
+    },
+  });
+  // Under the colon's line, or over it where there's no room; it stays there while the name is typed.
+  const SUGGEST = { width: 230, height: 192 };
+  const [scrolled, setScrolled] = createSignal(0);
+  const suggestStyle = createMemo((): JSX.CSSProperties => {
+    const at = suggest.at();
+    const ed = editor();
+    scrolled();
+    if (at === undefined || !ed) return {};
+    const r = ed.view.coordsAtPos(ed.state.selection.$from.start() + at);
+    const left = `${Math.max(8, Math.min(r.left, window.innerWidth - SUGGEST.width - 8))}px`;
+    return r.bottom + 4 + SUGGEST.height <= window.innerHeight || r.top < SUGGEST.height
+      ? { left, top: `${r.bottom + 4}px` }
+      : { left, bottom: `${window.innerHeight - r.top + 4}px` };
+  });
+  createEffect(() => {
+    if (!suggest.open()) return;
+    const again = () => setScrolled((n) => n + 1);
+    document.addEventListener('scroll', again, true);
+    window.addEventListener('resize', again);
+    onCleanup(() => {
+      document.removeEventListener('scroll', again, true);
+      window.removeEventListener('resize', again);
+    });
+  });
+
   onMount(() => {
     const ed = new Editor({
       element: editorEl,
@@ -1206,11 +1256,23 @@ export function Composer() {
         // Paste as plain text: ⇧⌘V (or the Mac's ⌥⇧⌘V), Ctrl+Shift+V elsewhere. Webviews differ
         // on that key (some paste with formatting, some not at all), so the app reads the text.
         handleKeyDown: (view, event) => {
+          if (suggest.key(event)) return true;
           if (!isPastePlain(event)) return false;
           event.preventDefault();
           void clipboardText().then((text) => {
             if (text && !view.isDestroyed) view.pasteText(text);
           });
+          return true;
+        },
+        // The colon that ends an emoji's name: the emoji. Undo gives the name back.
+        handleTextInput: (view, from, to, text) => {
+          if (text !== ':' || from !== to) return false;
+          const before = beforeCursor(view.state);
+          const named = before === null ? null : namedEmoji(`${before}:`);
+          if (!named) return false;
+          view.dispatch(view.state.tr.insertText(':'));
+          rememberEmoji(named.e);
+          putEmoji(view, named.e, named.at);
           return true;
         },
         // A picture on the clipboard (a screenshot, an image copied from a page): into the
@@ -1236,7 +1298,15 @@ export function Composer() {
       },
       content: withRealTables(c0.html),
       onUpdate: ({ editor: e }) => updateCompose({ html: e.isEmpty ? '' : e.getHTML() }),
-      onTransaction: () => setTick((t) => t + 1),
+      onTransaction: ({ editor: e, transaction: tr }) => {
+        setTick((t) => t + 1);
+        // Typed, not undone, pasted or put in by the app.
+        const typed = tr.docChanged && e.view.hasFocus() && !tr.getMeta('history$') && !tr.getMeta('paste');
+        if (typed) suggest.typed(beforeCursor(e.state));
+        else if (tr.docChanged) suggest.close();
+        else if (tr.selectionSet) suggest.moved(beforeCursor(e.state));
+      },
+      onBlur: () => suggest.close(),
     });
     setEditor(ed);
     // Recipients but no subject yet (a new message to someone, from an address's menu or the
@@ -1706,6 +1776,7 @@ export function Composer() {
           )}
         </Show>
       </div>
+      <suggest.List style={suggestStyle()} />
     </section>
   );
 }
