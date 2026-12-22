@@ -10,6 +10,7 @@ import { accountMarks, hash } from '../src/lib/accountMarks.ts';
 import { parseMailto } from '../src/lib/mailto.ts';
 import { monthGrid, parseTime, stepTime } from '../src/lib/clock.ts';
 import { declaredSize, rescueHttpImages } from '../src/lib/images.ts';
+import { cellLines } from '../src/lib/tables.ts';
 import { autoLinks, fencedParts } from '../src/lib/textParts.ts';
 import { folderLayout } from '../src/lib/folderLayout.ts';
 import { analyzePlain } from '../src/lib/quotes.ts';
@@ -36,6 +37,13 @@ const addrs = (list) => list.map((x) => x.addr);
 
 const reply = { to: [a('ann@example.com', 'Ann')], cc: [] };
 const replyAll = { to: [a('ann@example.com', 'Ann'), a('bob@example.com')], cc: [a('cy@example.com'), a('di@example.com')] };
+
+test('a table’s cells go without their paragraphs’ margins; the text around it as it was', () => {
+  assert.equal(
+    cellLines('<p>Hi</p><table data-grid=""><tbody><tr><th style="a"><p>A</p></th><td><p>1</p><p>2</p></td></tr></tbody></table><p>Bye</p>'),
+    '<p>Hi</p><table data-grid=""><tbody><tr><th style="a"><p style="margin:0">A</p></th><td><p style="margin:0">1</p><p style="margin:0">2</p></td></tr></tbody></table><p>Bye</p>',
+  );
+});
 
 test('reply all adds the others, each in its field', () => {
   const next = switchRecipients({ to: reply.to, cc: [], bcc: [] }, reply, replyAll);

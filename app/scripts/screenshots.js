@@ -105,6 +105,32 @@ const SCENES = [
     },
   },
   {
+    // A table in a message, and what its button does with it.
+    name: 'table',
+    async run({ page, context, shot }) {
+      const popup = context.waitForEvent('page');
+      await page.focus('.list-scroll');
+      await page.keyboard.press('c');
+      const w = await popup;
+      await w.setViewportSize({ width: 760, height: 560 });
+      await w.waitForSelector('.addr-input');
+      await w.waitForTimeout(400);
+      await w.fill('.cmp-subject input, input.cmp-subject', 'Saturday').catch(() => {});
+      await w.click('.ProseMirror');
+      await w.keyboard.type('Hi Jane,\nWho brings what:');
+      await w.click('.fmt-table-btn');
+      await w.click('.tbl-cell[aria-label="3 × 4"]');
+      const cells = ['What', 'Who', 'When', 'Map and compass', 'John', 'Friday', 'Sandwiches', 'Jane', 'Saturday, 7:00', 'First aid kit', 'Jim', 'In the car'];
+      for (const [i, x] of cells.entries()) {
+        await w.keyboard.type(x);
+        if (i < cells.length - 1) await w.keyboard.press('Tab');
+      }
+      await w.click('.fmt-table-btn');
+      await w.waitForTimeout(200);
+      await shot(w);
+    },
+  },
+  {
     // Quick search with a query and its results.
     name: 'search',
     async run({ page, shot }) {
