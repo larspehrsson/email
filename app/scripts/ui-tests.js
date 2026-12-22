@@ -54,6 +54,7 @@ async function open({ threaded, query = '', init, platform, graphQuestion = fals
     locale: 'en-US',
     timezoneId: 'America/New_York',
     ...(as ? { userAgent: as.ua } : {}),
+    ...(platform === 'android' ? { hasTouch: true, isMobile: true } : {}),
   });
   if (as) {
     await context.addInitScript(({ platform, name }) => {
@@ -12354,6 +12355,39 @@ describe('on a phone', () => {
       await page.waitForSelector('.phone-compose', { state: 'detached' });
       await listOnTop(page);
       assert.equal(context.pages().length, 1, 'no window of its own for any of them');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a finger on the list scrolls it, and never drags a message', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, query: '&many', viewport: PHONE, platform: 'android' });
+    try {
+      const touch = await context.newCDPSession(page);
+      const at = (type, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 200, y }] });
+      const swipe = async () => {
+        await at('touchStart', 600);
+        for (let y = 580; y >= 300; y -= 20) await at('touchMove', y);
+        await at('touchEnd');
+        await page.waitForTimeout(100);
+      };
+      // Seen at any moment, not only at the end.
+      await page.evaluate(() => {
+        window.dragged = 0;
+        new MutationObserver(() => {
+          if (document.querySelector('.drag-ghost') || document.body.classList.contains('dragging-message')) window.dragged++;
+        }).observe(document.body, { childList: true, attributes: true });
+      });
+      // A tap comes to the page as a mouse press once the finger is already up.
+      await page.locator('.folder-layer .row').nth(1).tap();
+      await page.waitForSelector('.phone-back');
+      await page.goBack();
+      await listOnTop(page);
+      await swipe();
+      await swipe();
+      assert.equal(await page.evaluate(() => window.dragged), 0);
+      assert.ok((await page.locator('.folder-layer .list-scroll').first().evaluate((e) => e.scrollTop)) > 0, 'it scrolled');
       assert.deepEqual(errors, []);
     } finally {
       await close();

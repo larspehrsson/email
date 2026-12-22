@@ -366,6 +366,7 @@ The Android project is in `app/src-tauri/gen/android` (made by `tauri android in
 - **Passwords** are in the app's own storage, encrypted with a key in Android's Keystore (`android-native-keyring-store`). The app is left out of Android's backup, which would copy the mail to Google.
 - **Certificates**: Android has no file of trusted roots, only a folder, which `use_system_certificates` points `SSL_CERT_DIR` at.
 - **Android itself** is asked through a small plugin (`src/phone.rs`, `PhonePlugin.kt`), which the page can't call: opening a file in another app, saving to Downloads, copying in a file chosen in the picker, notifications.
+- **A finger** scrolls: it never drags messages, favorites or accounts (`messageDrag.ts`, `Sidebar.tsx`). A tap is told to the page as a mouse press too, after the finger is up, so what a mouse press starts must not wait for its release.
 - **Links** in a message are followed by the page, not the frame they're in (`watchFrameLinks`): Android's web view opens no windows, and the sandboxed frame can't leave itself.
 - **In the background**: Android stops an app soon after another is in front. `MailService.kt` keeps it running, with the notification Android requires ("Watching for new mail"), so mail is still pushed. Swiping the app away stops it, and nothing starts it again until it's opened.
 
