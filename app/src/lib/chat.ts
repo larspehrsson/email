@@ -261,12 +261,12 @@ export function chatLike(senders: readonly string[]): boolean {
 export type Style = 'b' | 'i' | 's' | 'code';
 export const FORMAT: Readonly<Record<Style, string>> = { b: '\uE000', i: '\uE001', s: '\uE002', code: '\uE003' };
 const STYLE_OF = new Map(Object.entries(FORMAT).map(([k, v]) => [v, k as Style]));
-const MARKERS = /[\uE000-\uE003]/g;
+const MARKERS = /[\uE000-\uE004]/g;
 /** The mark typed for each. */
 const MARK: Readonly<Record<Style, string>> = { b: '*', i: '_', s: '~', code: '`' };
 const TAG: Readonly<Record<Style, string>> = { b: 'b', i: 'i', s: 's', code: 'code' };
 
-/** `text` without its formatting. */
+/** `text` without its formatting (and code blocks' line marks, `CODE_LINE`). */
 export function unformatted(text: string): string {
   return text.replace(MARKERS, '');
 }
@@ -295,10 +295,29 @@ export function marksFormat(line: string): string {
   return s.replace(/[\uE100-\uEFFF]/g, (c) => kept[c.charCodeAt(0) - 0xe100] ?? c);
 }
 
-/** Formatted text as typed again: each style's mark where it was (for Edit, which puts a sent
- *  message back in the box). */
+/** Formatted text as typed again: each style's mark where it was, and a code block between ```
+ *  lines, without the blank lines that set it apart (for Edit, which puts a sent message back
+ *  in the box). */
 export function formatMarks(text: string): string {
-  return text.replace(MARKERS, (c) => MARK[STYLE_OF.get(c)!]);
+  const out: string[] = [];
+  let inCode = false;
+  let closed = false;
+  for (const l of text.split('\n')) {
+    const code = l.startsWith(CODE_LINE);
+    if (code && !inCode) {
+      while (out.length && !out[out.length - 1]!.trim()) out.pop();
+      out.push('```');
+    } else if (!code && inCode) {
+      out.push('```');
+      closed = true;
+    }
+    inCode = code;
+    if (closed && !code && !l.trim()) continue;
+    closed = false;
+    out.push(code ? l.slice(1) : l.replace(MARKERS, (c) => MARK[STYLE_OF.get(c)!] ?? ''));
+  }
+  if (inCode) out.push('```');
+  return out.join('\n');
 }
 
 /** Formatted text (a line) as HTML, `esc` escaping the text: <b>, <i>, <s> and <code>, nested
@@ -383,4 +402,33 @@ export function toggleMark(value: string, start: number, end: number, style: Exc
   const b = Math.max(a, end - trail);
   const text = value.slice(a, b);
   return { from: a, to: b, insert: m + text + m, start: a + 1, end: b + 1 };
+}
+
+// ---- code blocks: lines between ``` lines in the box (`fencedParts`), sent as <pre><code>. In a bubble's text
+// each line of one starts with `CODE_LINE` (`htmlText` reads a <pre> so), its spacing as it is
+// and its blank lines too, so it holds together as one block; `FormattedText` draws it.
+
+export const CODE_LINE = '\uE004';
+/** Whether the end of `before` (the box's text up to the caret) is in a code block: a ``` line
+ *  opened it and none closed it yet (as `fencedParts` reads fences), so Enter there is a new
+ *  line, not a send. */
+export function inCodeBlock(before: string): boolean {
+  return before.split('\n').filter((l) => /^\s*```/.test(l)).length % 2 === 1;
+}
+
+/** A bubble's text as its code blocks (lines marked `CODE_LINE`, the marks taken off) and the
+ *  text around them. */
+export function codeParts(text: string): ({ code: string } | { text: string })[] {
+  const parts: ({ code: string } | { text: string })[] = [];
+  let run: string[] = [];
+  let inCode = false;
+  for (const l of text.split('\n')) {
+    const code = l.startsWith(CODE_LINE);
+    if (code !== inCode && run.length) parts.push(inCode ? { code: run.join('\n') } : { text: run.join('\n') });
+    if (code !== inCode) run = [];
+    inCode = code;
+    run.push(code ? l.slice(1) : l);
+  }
+  if (run.length) parts.push(inCode ? { code: run.join('\n') } : { text: run.join('\n') });
+  return parts;
 }

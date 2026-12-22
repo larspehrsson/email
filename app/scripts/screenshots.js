@@ -472,7 +472,7 @@ const SCENES = [
       await page.locator('.chat-switch').click();
       await page.locator('.chat-row.last.mine').last().waitFor();
       await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
-      await page.locator('.chat-box textarea').fill('*Change of plan:* meet at _7:15_, not ~7:30~. The route is in `ridge-loop.gpx`.');
+      await page.locator('.chat-box textarea').fill('*Change of plan:* meet at _7:15_, not ~7:30~. The route is in `ridge-loop.gpx`:\n```\nStart    7:15  car park\nSummit   9:40  2.1 km\nBack    12:00\n```');
       await page.keyboard.press('Enter');
       // Sent (past the time to undo it), not greyed.
       await page.locator('.chat-row.sending').waitFor({ state: 'detached', timeout: 30_000 });
