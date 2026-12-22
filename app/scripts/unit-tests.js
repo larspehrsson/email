@@ -9,6 +9,7 @@ import { switchRecipients } from '../src/lib/recipients.ts';
 import { accountMarks, hash } from '../src/lib/accountMarks.ts';
 import { parseMailto } from '../src/lib/mailto.ts';
 import { monthGrid, parseTime, stepTime } from '../src/lib/clock.ts';
+import { inviteMoment, invitePast, inviteWhen } from '../src/lib/inviteTime.ts';
 import { declaredSize, rescueHttpImages } from '../src/lib/images.ts';
 import { cellLines } from '../src/lib/tables.ts';
 import { autoLinks, fencedParts, inCodeBlock } from '../src/lib/textParts.ts';
@@ -976,4 +977,26 @@ test('each user-select in the styles has its -webkit- form too (WebKit, the Linu
     if (plain.join() !== webkit.join()) missing.push(m[1].trim().split('\n').pop());
   }
   assert.deepEqual(missing, []);
+});
+
+test('an invitation’s times: the moment in a named zone, whole days, and a zone nobody knows', () => {
+  const t = (o) => ({ date: null, at: null, local: null, zone: null, ...o });
+  const iso = (o) => new Date(inviteMoment(t(o))).toISOString();
+  assert.equal(iso({ at: 1_798_124_400 }), new Date(1_798_124_400_000).toISOString());
+  assert.equal(iso({ local: '2026-12-24T10:00', zone: 'Europe/Berlin' }), '2026-12-24T09:00:00.000Z');
+  assert.equal(iso({ local: '2026-07-01T10:00', zone: 'America/New_York' }), '2026-07-01T14:00:00.000Z', 'summer time');
+  // The hours after New York's clocks change (2 AM on March 8).
+  assert.equal(iso({ local: '2026-03-08T01:30', zone: 'America/New_York' }), '2026-03-08T06:30:00.000Z');
+  assert.equal(iso({ local: '2026-03-08T03:30', zone: 'America/New_York' }), '2026-03-08T07:30:00.000Z');
+  const odd = t({ local: '2026-12-24T10:00', zone: 'Company Time' });
+  assert.equal(inviteMoment(odd), null);
+  assert.equal(inviteWhen(odd, null, 'en-US', {}), '2026-12-24 10:00 Company Time', 'as written');
+  const day = (d) => t({ date: d });
+  assert.equal(inviteWhen(day('2026-12-24'), day('2026-12-24'), 'en-US', {}), 'Thu, Dec 24, 2026');
+  assert.match(inviteWhen(day('2026-12-24'), day('2026-12-26'), 'en-US', {}), /Thu, Dec 24.+Sat, Dec 26, 2026/);
+  const at = (s) => new Date(s).getTime();
+  assert.equal(invitePast(day('2026-12-24'), day('2026-12-24'), at('2026-12-24T23:59')), false, 'the whole day');
+  assert.equal(invitePast(day('2026-12-24'), day('2026-12-24'), at('2026-12-25T00:00')), true);
+  assert.equal(invitePast(t({ at: 100 }), t({ at: 200 }), 150_000), false, 'still on');
+  assert.equal(invitePast(odd, null, at('2030-01-01T00:00')), false, 'not known');
 });

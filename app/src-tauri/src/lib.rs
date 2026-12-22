@@ -152,6 +152,13 @@ async fn unsubscribe(
     Ok(outcome)
 }
 
+/// Answer the invitation in message `id`: an email to its organizer, which Undo takes back for
+/// `delay_secs`.
+#[tauri::command]
+async fn answer_invite(core: State<'_, Arc<Core>>, id: i64, answer: mail_core::invite::InviteAnswer, delay_secs: Option<u32>) -> Res<SendQueued> {
+    core.answer_invite(id, answer, delay_secs).await.map_err(err)
+}
+
 /// How much of a list's mail is here, and read (the Unsubscribe button's tooltip).
 #[tauri::command]
 async fn unsubscribe_counts(core: State<'_, Arc<Core>>, id: i64) -> Res<ListCounts> {
@@ -2448,6 +2455,7 @@ pub fn run() {
             allow_remote_domain,
             unsubscribe,
             unsubscribe_counts,
+            answer_invite,
             account_logos,
             google_status,
             mcp_status,

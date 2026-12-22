@@ -57,6 +57,7 @@ import type {
   ExportPlan,
   ExportStatus,
   ListCounts,
+  InviteAnswer,
   UnsubscribeMethod,
   UnsubscribeOutcome,
 } from './types';
@@ -420,6 +421,8 @@ export const api = {
   unsubscribe: (id: number, method: UnsubscribeMethod): Promise<UnsubscribeOutcome> => call('unsubscribe', { id, method }),
   /** How much of that list's mail is here, and read (nothing is contacted). */
   unsubscribeCounts: (id: number): Promise<ListCounts> => call('unsubscribe_counts', { id }),
+  /** Answer the invitation in message `id`: an email to its organizer (Undo: `cancelSend`). */
+  answerInvite: (id: number, answer: InviteAnswer, delaySecs: number): Promise<SendQueued> => call('answer_invite', { id, answer, delaySecs }),
   /** Whether "Always load…" can cover everyone at a domain (Settings › General › Privacy). */
   domainRules: (): Promise<boolean> => call('domain_rules', undefined),
   setDomainRules: (on: boolean): Promise<void> => call('set_domain_rules', { on }),

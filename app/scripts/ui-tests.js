@@ -5234,6 +5234,97 @@ describe('sender check', () => {
   });
 });
 
+// `?invites` (src/mock.ts): an invitation to answer, one canceled, a guest's answer, one past.
+describe('meeting invitations', () => {
+  const row = (page, subject) => page.locator('.folder-layer .row').filter({ hasText: subject }).first();
+  const card = (page) => page.locator('.reader .invite');
+  const answer = (page, name) => card(page).getByRole('button', { name, exact: true });
+  const pressed = (page) => card(page).locator('.invite-answers [aria-pressed="true"]').allTextContents();
+  const sentSubjects = async (page, find) => {
+    await page.locator('.sidebar .account').first().locator('.folder', { hasText: /^Sent/ }).first().click();
+    await page.waitForTimeout(300);
+    return page.locator('.folder-layer .row').filter({ hasText: find }).count();
+  };
+
+  test('its card says what, when and where, and Accept emails the organizer; Undo takes it back', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&invites' });
+    try {
+      await row(page, 'Invitation: Roadmap review').click();
+      await card(page).waitFor();
+      const text = await card(page).innerText();
+      for (const part of ['Jane Doe invited you', 'Roadmap review', 'repeats weekly', 'Room 4, second floor', '3 guests', 'Your answer is emailed to jane.doe@example.net'])
+        assert.ok(text.includes(part), `${part} in ${text}`);
+      assert.match(await card(page).locator('.invite-when').innerText(), /10:00.+11:00/);
+      assert.match(await card(page).locator('.invite-guests').getAttribute('title'), /Jim Doe <jim\.doe@example\.net> \(accepted\)/);
+      assert.deepEqual(await pressed(page), []);
+      const place = () => page.locator('.reader .invite, .reader .invite-answers .btn, .reader .reader-body').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width].map(Math.round).join(); }));
+      const before = await place();
+      await answer(page, 'Accept').click();
+      await hasTextWithin(card(page).locator('.invite-note'), 'You accepted', 2000, 'the note');
+      assert.deepEqual(await pressed(page), ['Accept']);
+      assert.deepEqual(await place(), before, 'nothing moved');
+      await page.locator('.toast').getByRole('button', { name: 'Undo' }).click();
+      await hasTextWithin(card(page).locator('.invite-note'), 'Your answer is emailed to jane.doe@example.net', 2000, 'undone');
+      assert.deepEqual(await pressed(page), []);
+      // Changed before the first has gone: only the last goes, and it's still there when read again.
+      await answer(page, 'Accept').click();
+      await hasTextWithin(card(page).locator('.invite-note'), 'You accepted', 2000, 'accepted again');
+      await page.waitForTimeout(200);
+      await answer(page, 'Decline').click();
+      await hasTextWithin(card(page).locator('.invite-note'), 'You declined', 2000, 'changed');
+      await page.waitForTimeout(200);
+      await row(page, 'Accepted: Team lunch').click();
+      await hasTextWithin(card(page).locator('.invite-label'), 'Jane Doe accepted', 2000, 'a guest’s answer');
+      await row(page, 'Invitation: Roadmap review').click();
+      await hasTextWithin(card(page).locator('.invite-note'), 'You declined', 2000, 'kept');
+      assert.equal(await sentSubjects(page, 'Declined: Roadmap review'), 1);
+      assert.equal(await sentSubjects(page, 'Accepted: Roadmap review'), 0, 'the one replaced never went');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('nothing to answer in one canceled, a guest’s answer or one that’s over; other mail has no card', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&invites' });
+    try {
+      for (const [subject, where, label] of [
+        ['Canceled: Budget planning', '.invite-label', 'Canceled by the organizer'],
+        ['Accepted: Team lunch', '.invite-label', 'Jane Doe accepted'],
+        ['Invitation: Garden tour', '.invite-note', 'This event is over'],
+      ]) {
+        await row(page, subject).click();
+        await hasTextWithin(card(page).locator(where), label, 3000, subject);
+        assert.equal(await card(page).locator('.invite-answers').count(), 0, subject);
+        assert.ok(await card(page).getByRole('button', { name: 'Open in calendar app' }).isVisible(), subject);
+      }
+      await page.locator('.folder-layer .row').filter({ hasNotText: /Invitation|Canceled|Accepted/ }).first().click();
+      await card(page).waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('one that can’t be sent says why and isn’t shown as answered; in a conversation too', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&invites' });
+    try {
+      await row(page, 'Invitation: Roadmap review').click();
+      await card(page).waitFor();
+      await page.evaluate(() => localStorage.setItem('mock.sendError', 'No outgoing (SMTP) server is set.'));
+      await answer(page, 'Maybe').click();
+      await hasTextWithin(page.locator('.toast'), 'No outgoing (SMTP) server is set.', 3000, 'why');
+      assert.deepEqual(await pressed(page), []);
+      await page.evaluate(() => localStorage.removeItem('mock.sendError'));
+      await answer(page, 'Maybe').click();
+      await hasTextWithin(card(page).locator('.invite-note'), 'You answered maybe', 2000, 'answered');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('unsubscribe', () => {
   // `?newsletters` (src/mock.ts): Example Weekly (one-click and a mailto:, 4 messages, 1 read),
   // the Garden Club (a mailto: only) and Example Deals (its page only, no List-Id).

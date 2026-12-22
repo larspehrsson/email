@@ -426,6 +426,8 @@ pub struct MessageDetail {
     /// How to leave the list it came from, by its List-Unsubscribe headers (`Core::unsubscribe`);
     /// None for mail without them, the user's own, and mail in Trash or Spam.
     pub unsubscribe: Option<UnsubscribeOffer>,
+    /// The invitation it carries (`invite`), for the card over it.
+    pub invite: Option<crate::invite::Invite>,
 }
 
 /// A message's sender as the account's server checked it on arrival (#104): its

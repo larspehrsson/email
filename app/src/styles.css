@@ -9801,3 +9801,89 @@ body.dragging-message iframe {
     padding: 0;
   }
 }
+
+/* A meeting invitation, over its message: the day as a calendar's leaf, then what, when, where. */
+.invite {
+  flex: none;
+  display: flex;
+  gap: 14px;
+  margin: 4px 28px 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--sep);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  font-size: 13px;
+}
+.invite.cm-invite {
+  margin: 0 18px 12px;
+}
+.invite-day {
+  flex: none;
+  align-self: flex-start;
+  width: 46px;
+  padding: 5px 0 6px;
+  border: 1px solid var(--sep);
+  border-radius: 8px;
+  background: var(--bg);
+  text-align: center;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.invite-day > span {
+  display: block;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 650;
+}
+.invite-day > b {
+  font-size: 20px;
+  font-weight: 600;
+}
+.invite-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.invite-label,
+.invite-guests,
+.invite-note {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.invite-title {
+  margin: 1px 0 3px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.invite.off .invite-title,
+.invite.off .invite-when {
+  text-decoration: line-through;
+}
+.invite-where {
+  white-space: pre-line;
+}
+.invite-guests {
+  width: fit-content;
+  cursor: help;
+}
+.invite-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 10px;
+}
+.invite-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* (The border is always there: the chosen one only changes color.) */
+.invite-answers .btn.on,
+.invite-answers .btn.on:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.invite-note {
+  margin-top: 8px;
+}

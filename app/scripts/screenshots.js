@@ -282,6 +282,19 @@ const SCENES = [
     },
   },
   {
+    // A meeting invitation, accepted.
+    name: 'invitation',
+    query: '&invites',
+    async run({ page, shot }) {
+      await openRow(page, '.row:has-text("Invitation: Roadmap review") >> nth=0');
+      await bodyShown(page);
+      await page.click('.reader .invite-answers .btn >> nth=0');
+      await page.waitForSelector('.reader .invite-answers .btn.on');
+      await page.waitForTimeout(300);
+      await shot(page);
+    },
+  },
+  {
     // Who a message is from (#104): a forged one, marked in the list, its shield's explanation open.
     name: 'sender-check',
     async run({ page, shot }) {

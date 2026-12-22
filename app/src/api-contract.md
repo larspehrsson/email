@@ -59,6 +59,8 @@ interface MessageDetail {
   // user's own, and mail in Trash or Spam. method: 'oneClick' (only with a DKIM signature the
   // account's server checked over both headers) | 'mailto' | 'link', best first.
   unsubscribe: { method; https: string | null; mailto: string | null; listId: string | null; unsubscribed: number | null } | null;
+  // The meeting invitation it carries (Invite in types.ts), with the user's answer; null: none.
+  invite: Invite | null;
 }
 
 /**
@@ -208,6 +210,7 @@ interface SyncStatus {
 | `change_smtp_server` | `{ accountId, host: string \| null, port: number \| null }` | `void` — signs in to `host`:`port` with the account's credentials (nothing sent), then keeps it and restarts sync; `host: null` puts back the usual one for its IMAP server. Throws what the server answered |
 | `unsubscribe` | `{ id, method }` | `{ ok, failure: 'offline' \| 'refused' \| 'timeout' \| 'failed' \| null, status, detail, link }` — leaves the message's list by a method it offers (read again from the stored message; never an address from the UI): `oneClick` POSTs `List-Unsubscribe=One-Click` to its https: address (2xx is done; a redirect isn't followed); `mailto` sends what its mailto: describes from the address it came to, via the outbox (shows in Sent); `link` opens its page in the browser (`link`). Done, the list is remembered per account (`unsubscribe.unsubscribed`) |
 | `unsubscribe_counts` | `{ id }` | `{ messages, read, byList }` — the message's list's mail in its account (by List-Id, else the sender's address), Trash and Spam left out, and how much was read; nothing is contacted |
+| `answer_invite` | `{ id, answer: 'accepted' \| 'tentative' \| 'declined', delaySecs }` | `SendQueued` — answers the message's invitation: an email to its organizer with an iTIP reply, from the address invited, via the outbox (`cancel_send` undoes it; shows in Sent) |
 | `set_allow_remote` | `{ id, allow }` | `void` — remembers the "Load images" choice per message |
 | `message_in_folder` | `{ id, folderId }` | `boolean` — whether message `id` is (still) in folder `folderId`; `folderId: null` = whether it still exists anywhere in its account. Used to drop a selection that was archived/deleted elsewhere |
 | `set_read` | `{ id, read }` | `void` — updates locally at once (emits `messages-changed` + `folders-changed`), then syncs `\Seen` to the server |

@@ -35,6 +35,8 @@ pub struct Outgoing {
     pub reaction: Option<String>,
     /// An edit (#149) of the message with this Message-ID (no angle brackets): its `Chat-Edit`.
     pub edit_of: Option<String>,
+    /// An answer to an invitation: the reply for the organizer's calendar (`Invite::reply`).
+    pub calendar_reply: Option<String>,
 }
 
 impl Outgoing {
@@ -562,6 +564,11 @@ pub fn build(msg: &Outgoing, message_id: &str, date: i64) -> Result<Vec<u8>> {
         alternatives.push(MimePart::new("text/vnd.google.email-reaction+json", r.as_str()));
     }
     alternatives.push(html_part);
+    if let Some(ics) = &msg.calendar_reply {
+        // Last, and with its method, as calendars look for it (RFC 6047).
+        let kind = mail_builder::headers::content_type::ContentType::new("text/calendar").attribute("method", "REPLY").attribute("charset", "utf-8");
+        alternatives.push(MimePart::new(kind, ics.as_str()));
+    }
     let alternative = MimePart::new("multipart/alternative", alternatives);
     let body = if msg.attachments.is_empty() {
         alternative
@@ -936,6 +943,7 @@ mod tests {
             references: vec!["first@example.net".into(), "orig@example.net".into()],
             reaction: None,
             edit_of: None,
+            calendar_reply: None,
         };
         let raw = build(&msg, "new@example.com", 1_700_000_000).unwrap();
         let s = String::from_utf8_lossy(&raw);

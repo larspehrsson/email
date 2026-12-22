@@ -1133,6 +1133,36 @@ export const en = {
     tryMailto: 'Send an email instead',
     tryLink: 'Open its page instead',
   },
+  /** The card over a message with a meeting invitation. */
+  invite: {
+    invitation: 'Invitation',
+    /** {name}: the organizer. */
+    from: '{name} invited you',
+    /** An event sent for information, with nothing to answer. */
+    event: 'Event',
+    canceled: 'Canceled by the organizer',
+    /** A guest's answer to the user's own invitation. {name}: the guest. */
+    they: { accepted: '{name} accepted', tentative: '{name} might come', declined: '{name} declined' },
+    theyAnswered: '{name} answered',
+    repeats: { daily: 'repeats daily', weekly: 'repeats weekly', monthly: 'repeats monthly', yearly: 'repeats yearly' },
+    /** One time of an event that repeats, not all of them. */
+    oneOfSeries: 'only this time of a repeating event',
+    guests: { one: '{count} guest', other: '{count} guests' },
+    /** After a guest's name, in the list on hover. */
+    guest: { accepted: 'accepted', tentative: 'maybe', declined: 'declined' },
+    /** The three buttons, and their group's name. */
+    yourAnswer: 'Your answer',
+    accepted: 'Accept',
+    tentative: 'Maybe',
+    declined: 'Decline',
+    /** Under them: {to}, the organizer's address. */
+    goesTo: 'Your answer is emailed to {to}',
+    you: { accepted: 'You accepted', tentative: 'You answered maybe', declined: 'You declined' },
+    past: 'This event is over',
+    /** Opens the .ics in the system's calendar app. */
+    open: 'Open in calendar app',
+    openTitle: 'Open the event in this computer’s calendar app, to add it there',
+  },
   /** A conversation's cards, in the reader's place. */
   conversationView: {
     label: 'Conversation',

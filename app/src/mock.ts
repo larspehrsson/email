@@ -31,6 +31,8 @@ import type {
   ListFilter,
   TagDef,
   UnsubscribeOffer,
+  Invite,
+  InviteAnswer,
   Action,
   ActionResult,
   MenuActionId,
@@ -437,6 +439,51 @@ const LONG_HISTORY_HTML = `<p>Hi Elena,</p>
 <blockquote type="cite"><div class="moz-cite-prefix">On 10/14/26 4:02 PM, Elena Rossi wrote:</div>
 <p>Here's the first draft of the plan. Option A is cheaper but slower; option B gets us to launch three weeks earlier.</p></blockquote>
 <p>Best,<br>John</p>`;
+
+/** `?invites`: messages with a meeting invitation, by what's in it. `day`: days from now. */
+interface MockInvite {
+  subject: string;
+  from: Addr;
+  day: number;
+  invite: Omit<Invite, 'start' | 'end' | 'answered'>;
+}
+const JOHN = { name: 'John Doe', addr: 'john.doe@example.com', answer: null, optional: false };
+const JANE = { name: 'Jane Doe', addr: 'jane.doe@example.net' };
+const INVITES: MockInvite[] = [
+  {
+    subject: 'Invitation: Roadmap review',
+    from: JANE,
+    day: 2,
+    invite: {
+      kind: 'request',
+      summary: 'Roadmap review',
+      location: 'Room 4, second floor',
+      organizer: JANE,
+      guests: [JOHN, { name: 'Jim Doe', addr: 'jim.doe@example.net', answer: 'accepted', optional: false }, { name: null, addr: 'ann@example.net', answer: null, optional: true }],
+      repeats: 'weekly',
+      oneOfSeries: false,
+      answerable: true,
+    },
+  },
+  {
+    subject: 'Canceled: Budget planning',
+    from: JANE,
+    day: 3,
+    invite: { kind: 'cancel', summary: 'Budget planning', location: null, organizer: JANE, guests: [JOHN], repeats: null, oneOfSeries: false, answerable: false },
+  },
+  {
+    subject: 'Accepted: Team lunch',
+    from: JANE,
+    day: 4,
+    invite: { kind: 'reply', summary: 'Team lunch', location: null, organizer: JOHN, guests: [{ ...JANE, answer: 'accepted', optional: false }], repeats: null, oneOfSeries: false, answerable: false },
+  },
+  {
+    subject: 'Invitation: Garden tour',
+    from: JANE,
+    day: -5,
+    invite: { kind: 'request', summary: 'Garden tour', location: null, organizer: JANE, guests: [JOHN], repeats: null, oneOfSeries: false, answerable: true },
+  },
+];
 
 /** `?newsletters`: lists with List-Unsubscribe headers (#117), each by its method. Invented
  *  senders on reserved domains. Example Weekly has a signed one-click (and a mailto:), the
@@ -873,6 +920,9 @@ export function createMockBackend(): Backend {
   const SETTINGS_UI: Record<string, unknown> = { 'ui.theme': 'dark', 'ui.keyPreset': 'thunderbird' };
   /** message id -> the list it came from (`?newsletters`, #117) */
   const listOf = new Map<number, MockList>();
+  /** message id -> its invitation (`?invites`), and the answers sent to them, oldest first */
+  const inviteOf = new Map<number, MockInvite>();
+  const inviteAnswers: { message: number; qid: number; answer: InviteAnswer }[] = [];
   /** "account id:list key" -> when it was unsubscribed from (Unix seconds) */
   const unsubscribedLists = new Map<string, number>();
   /** Last search result set; any messages-changed invalidates it. */
@@ -1761,6 +1811,7 @@ export function createMockBackend(): Backend {
       spam: own ? null : folders.get(m.folderId)?.role === 'junk' ? 'folder' : spamFlagged(m.fromAddr) ? 'filter' : null,
       fromVouched: vouchedFor(m),
       unsubscribe: unsubscribeOffer(m),
+      invite: inviteIn(m),
     };
   }
 
@@ -1768,6 +1819,18 @@ export function createMockBackend(): Backend {
   function listKey(m: MessageSummary): string {
     const id = listOf.get(m.id)?.listId;
     return id ? `<${id}>` : m.fromAddr.toLowerCase();
+  }
+
+  /** The invitation in a message, an hour from 10 on its day, with the user's last answer. */
+  function inviteIn(m: MessageSummary): Invite | null {
+    const i = inviteOf.get(m.id);
+    if (!i) return null;
+    const d = new Date();
+    d.setDate(d.getDate() + i.day);
+    d.setHours(10, 0, 0, 0);
+    const at = (ms: number) => ({ date: null, at: ms / 1000, local: null, zone: null });
+    const answered = inviteAnswers.filter((a) => a.message === m.id).pop()?.answer ?? null;
+    return { ...i.invite, start: at(d.getTime()), end: at(d.getTime() + 3_600_000), answered };
   }
 
   /** The Unsubscribe button's offer, as the core's: none for the user's own mail or mail in
@@ -2021,6 +2084,26 @@ export function createMockBackend(): Backend {
             m.date = (list[0]?.date ?? m.date) - (i + 1) * 30;
           },
         );
+      }
+      if (new URLSearchParams(location.search).has('invites')) {
+        const rest = free.slice(samples.length + 14);
+        INVITES.forEach((i, n) => {
+          const m = rest[n];
+          const md = m && meta.get(m.id);
+          if (!m || !md) return;
+          inviteOf.set(m.id, i);
+          m.fromName = i.from.name ?? '';
+          m.fromAddr = i.from.addr;
+          m.subject = i.subject;
+          m.snippet = i.invite.summary;
+          m.hasAttachments = true;
+          m.answered = false;
+          m.forwarded = false;
+          md.attachments = [{ name: 'invite.ics', mime: 'text/calendar', size: 1_240, index: 0, downloaded: true, openable: true }];
+          downloaded.add(m.id);
+          m.hasBody = true;
+          m.date = (list[0]?.date ?? m.date) - (n + 1) * 50;
+        });
       }
       if (new URLSearchParams(location.search).has('newsletters')) {
         // (After the settings samples' two, so both flags can be on.)
@@ -3536,6 +3619,31 @@ export function createMockBackend(): Backend {
       done();
       return { ok: true, failure: null, status: null, detail: null, link: nl.https };
     },
+    async answer_invite({ id, answer, delaySecs }) {
+      const m = byId.get(id);
+      const i = m && inviteIn(m);
+      if (!m || !i?.answerable || !i.organizer) throw "This message has no invitation to answer: it names no organizer, it's your own, it was canceled, or it's in Spam.";
+      const word = { accepted: 'Accepted', tentative: 'Tentative', declined: 'Declined' }[answer];
+      const q = await handlers.send_message({
+        request: {
+          accountId: meta.get(id)?.accountId ?? 0,
+          to: [i.organizer],
+          cc: [],
+          bcc: [],
+          subject: `${word}: ${i.summary}`,
+          html: `<p>John Doe: ${word}: ${i.summary}</p>`,
+          attachments: [],
+          replyingTo: id,
+          forwarding: null,
+          forwardAttachments: [],
+          draft: null,
+          draftId: null,
+          delaySecs,
+        },
+      });
+      inviteAnswers.push({ message: id, qid: q.id, answer });
+      return q;
+    },
     async unsubscribe_counts({ id }) {
       await sleep(15);
       const m = byId.get(id);
@@ -4250,6 +4358,8 @@ export function createMockBackend(): Backend {
     async cancel_send({ id }) {
       await sleep(10);
       const o = outgoing.get(id);
+      const answer = inviteAnswers.findIndex((a) => a.qid === id);
+      if (o && answer >= 0) inviteAnswers.splice(answer, 1);
       let stored: { draft: unknown; sendAt: number } | undefined;
       try {
         const q = JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}') as Record<number, { draft: unknown; sendAt: number }>;

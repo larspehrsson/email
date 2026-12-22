@@ -1,6 +1,7 @@
 //! Mail core: local store, IMAP sync engine and MIME rendering, independent of any UI.
 
 pub mod imap;
+pub mod invite;
 pub mod actions;
 pub mod addressbook;
 pub mod ai;
@@ -2306,18 +2307,19 @@ impl Core {
     /// Queue a message: built now, sent after the undo window (`SEND_DELAY_MS`) unless taken
     /// back with `cancel_send`.
     pub async fn send_message(&self, req: SendRequest) -> Result<SendQueued> {
-        self.queue_message(req, true).await
+        self.queue_message(req, true, None).await
     }
 
     /// `send_message`; `suggest`: its recipients go to the top of the composer's suggestions
     /// (not a list's unsubscribe address).
-    async fn queue_message(&self, req: SendRequest, suggest: bool) -> Result<SendQueued> {
+    async fn queue_message(&self, req: SendRequest, suggest: bool, calendar_reply: Option<String>) -> Result<SendQueued> {
         let account = self.account(req.account_id)?;
         if account.smtp().is_none() {
             bail!("No outgoing (SMTP) server is set for {}: set one in Settings › Accounts › Connection.", account.email);
         }
         let draft_id = req.draft_id;
         let mut msg = self.outgoing_of(&account, &req)?;
+        msg.calendar_reply = calendar_reply;
         let recipients = msg.recipients();
         if recipients.is_empty() {
             bail!("Add at least one recipient.");
@@ -3410,6 +3412,7 @@ impl Core {
                         }
                         d.unsubscribe = self.unsubscribe_offer(id, &raw)?.map(|(offer, _)| offer);
                     }
+                    d.invite = self.invite_in(id, &raw)?;
                     d.tags = self.store.message_tags(id)?;
                     d.from_vouched = self.store.is_from_vouched(id)?;
                 }
@@ -3617,7 +3620,7 @@ impl Core {
                     replaces: None,
                     delay_secs: None,
                 };
-                self.queue_message(req, false).await?;
+                self.queue_message(req, false, None).await?;
                 UnsubscribeOutcome { ok: true, ..Default::default() }
             }
             UnsubscribeMethod::Link => {
@@ -3635,6 +3638,90 @@ impl Core {
             self.store.set_unsubscribed(account_id, &unsubscribe::list_key(h.list_id.as_deref(), &from), how, now)?;
         }
         Ok(outcome)
+    }
+
+    /// The invitation in message `id`, with what the user answered: their newest reply to it in
+    /// Sent (so an answer from another computer counts, and one undone doesn't), else what the
+    /// organizer had when sending it. Not to be answered: the user's own, and mail in Spam (it
+    /// would tell a spammer the address is read).
+    fn invite_in(&self, id: i64, raw: &[u8]) -> Result<Option<invite::Invite>> {
+        let Some(mut inv) = invite::of_message(raw) else { return Ok(None) };
+        let Some(account_id) = self.store.message_account(id)? else { return Ok(None) };
+        let mut mine: Vec<String> = self.store.identities()?.into_iter().filter(|i| i.account_id == account_id).map(|i| i.email).collect();
+        mine.push(self.account(account_id)?.email);
+        let organizer = inv.organizer.as_ref().map(|o| o.addr.clone()).unwrap_or_default();
+        inv.answerable = inv.answerable
+            && !mine.iter().any(|a| a.eq_ignore_ascii_case(&organizer))
+            && !self.store.in_sent_or_drafts(id)?
+            && !self.store.in_junk(id)?;
+        if inv.answerable {
+            for reply in self.store.own_replies_to(id)? {
+                let Some(raw) = self.store.body(reply)? else { continue };
+                inv.answered = invite::answer_in(&raw, &inv);
+                if inv.answered.is_some() {
+                    break;
+                }
+            }
+            inv.answered = inv.answered.or_else(|| inv.answer_of(&mine));
+        }
+        Ok(Some(inv))
+    }
+
+    /// Answer the invitation in message `id`: a reply to its organizer, from the address that
+    /// was invited, with the answer for their calendar program. It goes through the outbox (Undo
+    /// takes it back) and shows in Sent. Nothing is put in a calendar of the user's.
+    pub async fn answer_invite(&self, id: i64, answer: invite::InviteAnswer, delay_secs: Option<u32>) -> Result<SendQueued> {
+        let raw = self.store.body(id)?.ok_or_else(|| anyhow!("This message isn't downloaded yet."))?;
+        let inv = self.invite_in(id, &raw)?.filter(|i| i.answerable).ok_or_else(|| {
+            anyhow!("This message has no invitation to answer: it names no organizer, it's your own, it was canceled, or it's in Spam.")
+        })?;
+        let organizer = inv.organizer.clone().ok_or_else(|| anyhow!("This invitation names no organizer to answer."))?;
+        let account = self.account(self.store.message_account(id)?.ok_or_else(|| anyhow!("no such message"))?)?;
+        let ids: Vec<identities::Identity> = self.store.identities()?.into_iter().filter(|i| i.account_id == account.id).collect();
+        // The guest it's for, else the address it came to (a forwarded one, or a group's).
+        let came_to: Vec<String> = mail_parser::MessageParser::default()
+            .parse_headers(&raw)
+            .map(|m| [m.to(), m.cc()].into_iter().flatten().flat_map(|a| a.iter()).filter_map(|a| a.address().map(str::to_string)).collect())
+            .unwrap_or_default();
+        let to: Vec<String> = came_to.into_iter().chain(mime::delivered_to(&raw)).collect();
+        let is_guest = |a: &str| inv.guests.iter().any(|g| g.addr.eq_ignore_ascii_case(a));
+        let from_identity = match ids.iter().find(|i| is_guest(&i.email)) {
+            _ if is_guest(&account.email) => None,
+            Some(i) => Some(i.id),
+            None => identities::for_reply(&account.email, &ids, &to),
+        };
+        let me = identities::sender(&account.email, &account.display_name, &ids, from_identity)
+            .ok_or_else(|| anyhow!("The address to send from is no longer one of {}'s.", account.email))?;
+        let ics = inv.reply(&me, answer, chrono::Utc::now().timestamp());
+        let (word, says) = match answer {
+            invite::InviteAnswer::Accepted => ("Accepted", "has accepted this invitation"),
+            invite::InviteAnswer::Tentative => ("Tentative", "might attend"),
+            invite::InviteAnswer::Declined => ("Declined", "has declined this invitation"),
+        };
+        let what = if inv.summary.is_empty() { "invitation".to_string() } else { inv.summary.clone() };
+        let name = me.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| me.addr.clone());
+        let req = SendRequest {
+            account_id: account.id,
+            to: vec![organizer],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: format!("{word}: {}", what.split_whitespace().collect::<Vec<_>>().join(" ")),
+            html: format!("<p>{} {says}: {}</p>", compose::escape_html(&name), compose::escape_html(&what)),
+            attachments: Vec::new(),
+            replying_to: Some(id),
+            reaction: None,
+            edit: false,
+            forwarding: None,
+            forward_attachments: Vec::new(),
+            forward_messages: Vec::new(),
+            draft: None,
+            draft_id: None,
+            from_identity,
+            listed: true,
+            replaces: None,
+            delay_secs,
+        };
+        self.queue_message(req, false, Some(ics)).await
     }
 
     /// How much of the list message `id` came from is in its account, and how much of it was
@@ -4989,6 +5076,91 @@ mod unsubscribe_tests {
         // A page: handed back for the window to open.
         let page = core.unsubscribe(signed, UnsubscribeMethod::Link).await.unwrap();
         assert_eq!(page.link.as_deref(), Some("https://example.com/u?id=1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod invite_tests {
+    use super::*;
+    use crate::invite::{InviteAnswer, InviteKind};
+    use crate::store::{HeaderRecord, ListedFolder};
+
+    fn invitation(message_id: &str, guest: &str, method: &str) -> String {
+        format!(
+            "From: Jane Doe <jane.doe@example.net>\r\nTo: {guest}\r\nSubject: Roadmap\r\nMessage-ID: <{message_id}>\r\nMIME-Version: 1.0\r\n\
+             Content-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nPlease come\r\n\
+             --b\r\nContent-Type: text/calendar; charset=utf-8; method={method}\r\n\r\nBEGIN:VCALENDAR\r\nMETHOD:{method}\r\nBEGIN:VEVENT\r\nUID:{message_id}\r\n\
+             SUMMARY:Roadmap & plans\r\nDTSTART:20261224T150000Z\r\nDTEND:20261224T160000Z\r\nORGANIZER;CN=Office:mailto:office@example.net\r\n\
+             ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{guest}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n--b--\r\n"
+        )
+    }
+
+    /// Answering an invitation: a reply to its organizer (not whoever sent it on), from the
+    /// address that was invited, with the answer for their calendar; read back from Sent, so
+    /// Undo takes it back and the newest counts. The user's own and Spam aren't answered.
+    #[tokio::test]
+    async fn an_answer_goes_to_the_organizer_and_is_read_back_from_sent() {
+        let dir = std::env::temp_dir().join(format!("mail-core-invite-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Core::open(&dir, Secrets::memory()).unwrap();
+        let acc = core.store.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "imap.gmail.com", 993).unwrap();
+        let lf = |raw: &str, role| ListedFolder { raw_name: raw.into(), path: vec![raw.into()], role: Some(role), selectable: true };
+        core.store.sync_folder_list(acc.id, &[lf("INBOX", FolderRole::Inbox), lf("Sent", FolderRole::Sent), lf("Spam", FolderRole::Junk)]).unwrap();
+        core.save_identity(identities::Identity { id: 0, account_id: acc.id, email: "jd@example.org".into(), name: "J. Doe".into(), new_signature_id: None, reply_signature_id: None, is_default: false }).unwrap();
+        let folder = |role| core.store.folders(acc.id).unwrap().into_iter().find(|f| f.role == Some(role)).unwrap().id;
+        let put = |role, uid: u32, mid: &str, raw: String| {
+            let f = folder(role);
+            let rec = HeaderRecord { uid, subject: "Roadmap".into(), message_id: Some(mid.into()), date: 1_800_000_000 + uid as i64, ..Default::default() };
+            core.store.upsert_headers(acc.id, f, &[rec], &std::collections::HashMap::new()).unwrap();
+            let id = core.store.message_ids_for_uids(f, &[uid]).unwrap()[0];
+            core.store.store_body(id, raw.as_bytes(), None, false, None).unwrap();
+            id
+        };
+        let invite = |id| core.get_message(id).unwrap().unwrap().invite.unwrap();
+
+        let id = put(FolderRole::Inbox, 1, "one@example.net", invitation("one@example.net", "john.doe@example.com", "REQUEST"));
+        let i = invite(id);
+        assert_eq!((i.kind, i.answerable, i.answered), (InviteKind::Request, true, None));
+
+        let first = core.answer_invite(id, InviteAnswer::Accepted, Some(60)).await.unwrap();
+        assert_eq!(invite(id).answered, Some(InviteAnswer::Accepted));
+        let raw = core.store.outgoing_raw(first.id).unwrap().unwrap();
+        let msg = mail_parser::MessageParser::default().parse(&raw).unwrap();
+        assert_eq!(msg.to().unwrap().first().unwrap().address(), Some("office@example.net"));
+        assert_eq!(msg.from().unwrap().first().unwrap().address(), Some("john.doe@example.com"));
+        assert_eq!(msg.subject(), Some("Accepted: Roadmap & plans"));
+        assert_eq!(msg.in_reply_to().as_text(), Some("one@example.net"));
+        assert!(msg.body_text(0).unwrap().contains("John Doe has accepted this invitation: Roadmap & plans"));
+        assert!(String::from_utf8_lossy(&raw).contains("text/calendar; method=\"REPLY\""), "{}", String::from_utf8_lossy(&raw));
+        let reply = invite::of_message(&raw).unwrap();
+        assert_eq!((reply.kind, reply.guests[0].addr.as_str(), reply.guests[0].answer), (InviteKind::Reply, "john.doe@example.com", Some(InviteAnswer::Accepted)));
+
+        // Undone, it wasn't answered; answered again, that one counts.
+        core.cancel_send(first.id).unwrap();
+        assert_eq!(invite(id).answered, None);
+        core.answer_invite(id, InviteAnswer::Declined, Some(60)).await.unwrap();
+        assert_eq!(invite(id).answered, Some(InviteAnswer::Declined));
+
+        // From the address that was invited.
+        let other = put(FolderRole::Inbox, 2, "two@example.net", invitation("two@example.net", "jd@example.org", "REQUEST"));
+        assert_eq!(invite(other).answered, None, "another event");
+        let q = core.answer_invite(other, InviteAnswer::Tentative, Some(60)).await.unwrap();
+        let raw = String::from_utf8(core.store.outgoing_raw(q.id).unwrap().unwrap()).unwrap();
+        assert!(raw.lines().any(|l| l.starts_with("From:") && l.contains("jd@example.org")), "{raw}");
+
+        // Not one that's off, in Spam, or the user's own.
+        for (uid, role, raw) in [
+            (3, FolderRole::Inbox, invitation("three@example.net", "john.doe@example.com", "CANCEL")),
+            (4, FolderRole::Junk, invitation("four@example.net", "john.doe@example.com", "REQUEST")),
+            (5, FolderRole::Inbox, invitation("five@example.net", "ann@example.net", "REQUEST").replace("office@example.net", "jd@example.org")),
+        ] {
+            let id = put(role, uid, &format!("m{uid}@example.net"), raw);
+            assert!(!invite(id).answerable, "{uid}");
+            assert!(core.answer_invite(id, InviteAnswer::Accepted, None).await.is_err(), "{uid}");
+        }
+        // Its part opens in the calendar app by its name.
+        assert!(core.get_message(id).unwrap().unwrap().attachments.iter().all(|a| a.name == "invite.ics" && a.openable));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

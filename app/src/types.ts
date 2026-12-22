@@ -216,6 +216,37 @@ export interface MessageDetail {
   /** How to leave the list it came from, by its List-Unsubscribe headers (#117); null for mail
    *  without them, the user's own, and mail in Trash or Spam. */
   unsubscribe?: UnsubscribeOffer | null;
+  /** The meeting invitation it carries, for the card over it. */
+  invite?: Invite | null;
+}
+
+export type InviteAnswer = 'accepted' | 'tentative' | 'declined';
+
+/** When an event starts or ends: a day (`date`, for its end the last one), a moment (`at`, Unix
+ *  seconds), or a time in a zone the invitation doesn't explain (`local` "2026-12-24T10:00",
+ *  `zone`; no zone: the same time wherever one is). */
+export interface InviteTime {
+  date: string | null;
+  at: number | null;
+  local: string | null;
+  zone: string | null;
+}
+
+export interface Invite {
+  /** `event`: sent for information, nothing to answer; `reply`: a guest's answer to the user's. */
+  kind: 'request' | 'cancel' | 'reply' | 'event';
+  summary: string;
+  start: InviteTime | null;
+  end: InviteTime | null;
+  location: string | null;
+  /** who an answer goes to */
+  organizer: Addr | null;
+  guests: { name: string | null; addr: string; answer: InviteAnswer | null; optional: boolean }[];
+  repeats: 'daily' | 'weekly' | 'monthly' | 'yearly' | null;
+  oneOfSeries: boolean;
+  answerable: boolean;
+  /** what the user answered: their reply in Sent, else what the organizer had */
+  answered: InviteAnswer | null;
 }
 
 /** Best first: a POST (only with a DKIM signature the account's server checked, covering both
@@ -1012,6 +1043,7 @@ export interface CommandMap {
   allow_remote_domain: { args: { id: number }; ret: string };
   unsubscribe: { args: { id: number; method: UnsubscribeMethod }; ret: UnsubscribeOutcome };
   unsubscribe_counts: { args: { id: number }; ret: ListCounts };
+  answer_invite: { args: { id: number; answer: InviteAnswer; delaySecs: number }; ret: SendQueued };
   remote_senders: { args: undefined; ret: string[] };
   domain_rules: { args: undefined; ret: boolean };
   set_domain_rules: { args: { on: boolean }; ret: void };

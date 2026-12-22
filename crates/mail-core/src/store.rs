@@ -6143,6 +6143,29 @@ impl Store {
             .optional()?)
     }
 
+    /// The user's own replies to message `id` (in Sent, one on its way too), newest first.
+    pub fn own_replies_to(&self, id: i64) -> Result<Vec<i64>> {
+        let db = self.rdb();
+        let row: Option<(i64, Option<i64>, Option<String>)> = db
+            .query_row("SELECT account_id, thread_id, message_id FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?;
+        let Some((account_id, Some(thread), Some(message_id))) = row else { return Ok(Vec::new()) };
+        let mut stmt = db.prepare_cached(
+            "SELECT m.id, m.in_reply_to FROM messages m WHERE m.thread_id=?1 AND m.account_id=?2 AND m.in_reply_to IS NOT NULL
+               AND EXISTS (SELECT 1 FROM entries e JOIN folders f ON f.id = e.folder_id WHERE e.message_id = m.id AND f.role = 'sent')
+             ORDER BY m.date DESC, m.id DESC",
+        )?;
+        let rows = stmt.query_map(params![thread, account_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (reply, to) = row?;
+            if referenced_ids(Some(&to), None).contains(&message_id) {
+                out.push(reply);
+            }
+        }
+        Ok(out)
+    }
+
     /// Whether message `id`'s From domain is vouched for, from its stored headers `raw`: the
     /// account's server checks senders (`Core::server_checks_senders`) and its topmost
     /// Authentication-Results passes for that domain (`mime::sender_vouched`); or it's the

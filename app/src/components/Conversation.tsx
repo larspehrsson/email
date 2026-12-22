@@ -35,6 +35,7 @@ import { isDraftMessage, openDraftSummary } from '../lib/compose';
 import { t } from '../locales';
 import { commandFor } from '../lib/shortcuts';
 import { isTextInput } from './ShortcutsSheet';
+import { InviteCard } from './InviteCard';
 import { SettingsBanner, SETTINGS_ATTACHMENT } from './SettingsImport';
 import { UnsubscribeButton } from './Unsubscribe';
 import { SenderCheckMark } from './SenderCheck';
@@ -265,6 +266,7 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
           </Show>
         </div>
       </Show>
+      <Show when={body.shown()?.d}>{(d) => <Show when={d().invite}>{(i) => <InviteCard detail={d()} invite={i()} class="cm-invite" />}</Show>}</Show>
       <div class="cm-body">
         <Switch>
           <Match when={body.phase() === 'error'}>
