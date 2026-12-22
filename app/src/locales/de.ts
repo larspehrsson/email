@@ -1508,6 +1508,10 @@ export const de = {
     gaveBack: '{size} Speicherplatz freigegeben',
     nothingBack: 'Komprimiert: Es gab keinen Platz freizugeben',
   },
+  phone: {
+    back: 'Zurück',
+    views: 'Ansichten',
+  },
   frame: {
     resizeSidebar: 'Größe der Seitenleiste ändern',
     resizeList: 'Größe der Nachrichtenliste ändern',

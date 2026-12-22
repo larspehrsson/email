@@ -9887,3 +9887,313 @@ body.dragging-message iframe {
 .invite-note {
   margin-top: 8px;
 }
+
+/* ==========================================================================
+   A phone (lib/phone.ts): one pane at a time. The list fills the screen; what's open from it,
+   and a message being written, slide over it. The class is only set in the main window.
+   ========================================================================== */
+
+html.phone {
+  --phone-tabs-h: 56px;
+  -webkit-text-size-adjust: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+html.phone .app {
+  display: block;
+  /* clip: hidden could still be scrolled by script, to the reader waiting off screen */
+  overflow: clip;
+  transition: none;
+}
+html.phone .pane-sidebar,
+html.phone .resizer {
+  display: none;
+}
+html.phone .pane-list {
+  position: absolute;
+  inset: 0 0 var(--phone-tabs-h);
+  height: auto;
+  border-right: 0;
+}
+html.phone .pane-reader {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  transform: translateX(100%);
+  visibility: hidden;
+  transition:
+    transform 200ms var(--ease),
+    visibility 0s 200ms;
+}
+html.phone .app.phone-reading .pane-reader {
+  transform: none;
+  visibility: visible;
+  transition: transform 200ms var(--ease);
+}
+html.phone .pane-reader > :not(.phone-back):not(.reader-layer):not(.find-bar) {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+html.phone .contacts-card-layer {
+  top: 48px;
+}
+.phone-back {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 48px;
+  padding: 0 4px;
+  background: var(--bg-band);
+}
+
+/* the views, along the bottom */
+.phone-tabs {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  height: var(--phone-tabs-h);
+  display: flex;
+  background: var(--bg-sidebar);
+  border-top: 1px solid var(--sep);
+}
+.phone-tab {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.phone-tab.on {
+  color: var(--accent);
+  font-weight: 600;
+}
+.phone-tab-icon {
+  position: relative;
+  display: grid;
+}
+
+/* the folders */
+html.phone .flyout {
+  z-index: 50;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.32);
+}
+html.phone .flyout .sidebar-toggle,
+html.phone .flyout .sidebar-top-btns {
+  display: none;
+}
+
+/* room for a finger */
+html.phone .icon-btn {
+  min-width: 40px;
+  height: 40px;
+}
+html.phone .search-bar {
+  --search-bar-h: 56px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 4px;
+}
+html.phone .search-field {
+  height: 40px;
+  border-radius: 20px;
+  padding: 0 8px 0 14px;
+}
+/* 16px: a phone's browser zooms in on a smaller field */
+html.phone .search-field input,
+html.phone input,
+html.phone select,
+html.phone textarea {
+  font-size: 16px;
+}
+html.phone .search-compose {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--phone-tabs-h) + 16px);
+  z-index: 20;
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  border-radius: 18px;
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+html.phone .search-compose svg {
+  width: 22px;
+  height: 22px;
+}
+html.phone .flyout .folder {
+  min-height: 40px;
+}
+
+html.phone .toast-host {
+  bottom: calc(var(--phone-tabs-h) + 12px);
+  z-index: 70;
+}
+
+/* a message being written */
+.phone-compose {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: var(--bg-reader);
+  animation: phone-in 200ms var(--ease);
+}
+@keyframes phone-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+html.phone .cmp-hint {
+  display: none;
+}
+html.phone .cmp-toolbar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html.phone .cmp-toolbar > * {
+  flex: none;
+}
+
+/* dialogs, and Settings: its sections in a row over the page */
+html.phone .modal-backdrop {
+  padding: 12px;
+}
+html.phone .modal-backdrop:has(> .modal.settings) {
+  padding: 0;
+}
+html.phone .modal.settings {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+html.phone .st-nav {
+  flex-direction: row;
+  align-items: center;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  padding: 10px 12px;
+  border-right: 0;
+  border-bottom: 1px solid var(--sep);
+}
+html.phone .st-nav h2 {
+  display: none;
+}
+html.phone .st-nav > * {
+  flex: none;
+}
+html.phone .st-nav-item,
+html.phone .st-nav-acct {
+  height: 36px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+html.phone .st-pane-head {
+  padding: 0 8px 0 16px;
+}
+
+/* the list and what's open from it: less room at the sides */
+html.phone .flyout > .sidebar {
+  width: 100%;
+}
+html.phone .conv-head.reader-band,
+html.phone .reader-band {
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  padding: 0 16px 8px;
+}
+html.phone .reader-band .conv-title,
+html.phone .reader-band .reader-subject {
+  margin-top: 0;
+}
+html.phone .reader-subject {
+  font-size: 18px;
+  /* two lines: there's no tooltip to read the rest in */
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+html.phone .conv-scroll {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+html.phone .cm-head {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding: 12px 12px 8px;
+}
+/* beside the picture, however little that leaves: the date goes under them */
+html.phone .cm-head-text {
+  flex: 1 1 60%;
+}
+html.phone .cm-head-right {
+  flex: 1 1 100%;
+  justify-content: flex-end;
+}
+
+/* Settings: a field's name over it */
+html.phone .st-body {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+html.phone .st-field {
+  display: block;
+}
+html.phone .st-field-label {
+  display: block;
+  margin-bottom: 6px;
+}
+html.phone .st-field-value {
+  flex-wrap: wrap;
+}
+html.phone .st-field-note {
+  flex: 1 1 100%;
+}
+html.phone .st-tabs {
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+html.phone .st-tab {
+  flex: none;
+}
+html.phone .st-tab-panel {
+  overflow-x: auto;
+}
+html.phone .cmp-bar {
+  padding: 0 8px 0 4px;
+}
+html.phone .cmp-row,
+html.phone .cmp-toolbar {
+  margin-left: 0;
+  margin-right: 0;
+}
+html.phone .st-head-actions .btn {
+  white-space: nowrap;
+}
+/* rows scrolled with a finger: no bar under them */
+html.phone .cmp-toolbar::-webkit-scrollbar,
+html.phone .st-nav::-webkit-scrollbar,
+html.phone .st-tabs::-webkit-scrollbar,
+html.phone .st-tab-panel::-webkit-scrollbar {
+  display: none;
+}
+/* first, not past the screen's edge */
+html.phone .cmp-toolbar .fmt-attach {
+  order: -1;
+}

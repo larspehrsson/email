@@ -33,6 +33,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow, bail};
+#[cfg(target_os = "android")]
+use keyring_core as keyring;
 use tokio::sync::broadcast;
 
 use crate::imap::{Credentials, ServerConfig};
@@ -267,6 +269,11 @@ impl Secrets {
     /// The OS keychain, for the app whose data folder is `data_dir` (where it notes that its
     /// keychain item exists).
     pub fn keyring(data_dir: &Path) -> Secrets {
+        #[cfg(target_os = "android")]
+        match android_native_keyring_store::Store::new() {
+            Ok(store) => keyring_core::set_default_store(store),
+            Err(e) => tracing::error!("the phone's key store can't be used; passwords can't be saved or read: {e}"),
+        }
         Secrets::Keyring(Mutex::new(Vault { cache: None, marker: data_dir.join(VAULT_MARKER), waited: false }))
     }
 

@@ -5,7 +5,9 @@ import { readText } from '@tauri-apps/plugin-clipboard-manager';
 import { emit as tauriEmit, listen as tauriListen } from '@tauri-apps/api/event';
 import { api, isTauri, type FileInfo } from '../api';
 import { t } from '../locales';
+import { createSignal } from 'solid-js';
 import { platform } from './platform';
+import { phone } from './phone';
 
 // Windows: the main window, and one compose window per draft ("compose-<draft id>"). In the
 // browser preview a compose window is a popup page (?compose=<id>), and windows talk over a
@@ -20,8 +22,8 @@ export const windowLabel: string = isTauri
       return id ? `compose-${id}` : q.has('settings') ? 'settings' : q.has('print') ? 'print-0' : 'main';
     })();
 
-/** The draft this window edits (compose windows only). */
-export const composeDraftId: number | null = windowLabel.startsWith('compose-') ? Number(windowLabel.slice(8)) : null;
+/** The draft this window edits (compose windows only; on a phone, the one being written). */
+export let composeDraftId: number | null = windowLabel.startsWith('compose-') ? Number(windowLabel.slice(8)) : null;
 export const isComposeWindow = composeDraftId != null;
 
 export const isSettingsWindow = windowLabel === 'settings';
@@ -93,8 +95,30 @@ export function endBoot(): void {
   document.documentElement.classList.remove('booting-compose', 'booting-settings');
 }
 
+/** On a phone, with its one window: the draft being written, over the mail (`PhoneCompose`). */
+const [composeHere, setComposeHere] = createSignal<number | null>(null);
+export { composeHere };
+/** What its composer asks before it closes (`onCloseRequested`). */
+let askCompose: (() => Promise<boolean>) | undefined;
+
+/** Close the message being written on a phone, as a compose window's close button does. False:
+ *  it stays open after all. */
+export async function askToCloseCompose(): Promise<boolean> {
+  if (composeHere() == null) return true;
+  if (askCompose && !(await askCompose())) return false;
+  await closeThisWindow();
+  return true;
+}
+
 /** Open draft `id` in its compose window (or bring that window forward). */
 export async function openComposeWindow(id: number): Promise<void> {
+  if (phone()) {
+    // One at a time: another being written is kept (or not) first.
+    if (composeHere() === id || !(await askToCloseCompose())) return;
+    composeDraftId = id;
+    setComposeHere(id);
+    return;
+  }
   if (isTauri) return api.openCompose(id);
   window.open(`${location.pathname}?compose=${id}`, `compose-${id}`, 'width=760,height=720');
 }
@@ -113,18 +137,29 @@ export function requestCloseThisWindow(): void {
 }
 
 export async function closeThisWindow(): Promise<void> {
+  if (composeHere() != null) {
+    composeDraftId = null;
+    askCompose = undefined;
+    setComposeHere(null);
+    return;
+  }
   // destroy: skips our own close-request handler (the decision has been made).
   if (isTauri) return getCurrentWindow().destroy();
   window.close();
 }
 
 export function setWindowTitle(title: string): void {
+  if (composeHere() != null) return;
   if (isTauri) void getCurrentWindow().setTitle(title);
   else document.title = title;
 }
 
 /** The window's close button / ⌘W: `ask` decides (true = close now). */
 export function onCloseRequested(ask: () => Promise<boolean>): void {
+  if (composeHere() != null) {
+    askCompose = ask;
+    return;
+  }
   if (!isTauri) return;
   void getCurrentWindow().onCloseRequested(async (e) => {
     e.preventDefault();
@@ -150,13 +185,21 @@ export interface WindowEvents {
 
 const channel = !isTauri && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('email-windows') : null;
 
+/** What this page itself listens for: on a phone the composer is in it, not in another window. */
+const listeners: { [K in keyof WindowEvents]?: ((p: WindowEvents[K]) => void)[] } = {};
+
 /** Tell the other windows (not this one: Tauri delivers an event to its sender too). */
 export function broadcast<K extends keyof WindowEvents>(event: K, payload: WindowEvents[K]): void {
+  if (event === 'compose-sent' && composeHere() != null) {
+    for (const cb of listeners[event] ?? []) cb(payload);
+    return;
+  }
   if (isTauri) void tauriEmit(event, { from: windowLabel, payload });
   else channel?.postMessage({ event, payload });
 }
 
 export function onBroadcast<K extends keyof WindowEvents>(event: K, cb: (p: WindowEvents[K]) => void): void {
+  ((listeners[event] ??= []) as ((p: WindowEvents[K]) => void)[]).push(cb);
   if (isTauri) {
     void tauriListen<{ from: string; payload: WindowEvents[K] }>(event, (e) => {
       if (e.payload.from !== windowLabel) cb(e.payload.payload);
@@ -188,6 +231,7 @@ export async function pickFolder(title: string): Promise<string | null> {
 
 /** Files dragged over / dropped on this window. `over`: show the drop target. */
 export function onFileDrop(over: (on: boolean) => void, drop: (files: FileInfo[]) => void): void {
+  if (composeHere() != null) return;
   if (isTauri) {
     void getCurrentWebview().onDragDropEvent((e) => {
       if (e.payload.type === 'enter' || e.payload.type === 'over') over(true);

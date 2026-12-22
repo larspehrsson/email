@@ -15,7 +15,6 @@ form_urlencoded = "1.2.2"
 futures = "0.3.34"
 hickory-resolver = "0.26.3"
 imap-proto = "0.17"
-keyring = "4.2.0"
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls-tls", "rustls-native-certs", "hostname", "pool"] }
 mail-builder = "0.4"
 mail-parser = "0.11.9"
@@ -31,6 +30,14 @@ tracing = "0.1.44"
 pdf-extract = "0.12.1"
 libc = "0.2.191"
 unicode-normalization = "0.1"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+keyring = "4.2.0"
+
+# Android: the same entries, kept encrypted with a key in the phone's Keystore.
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2.0.0"
+keyring-core = "1.0.1"
 
 [dev-dependencies]
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

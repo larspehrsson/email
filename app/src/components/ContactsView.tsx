@@ -5,6 +5,7 @@ import { cards, emptyCard, loadCards, reloadCards } from '../lib/addressBook';
 import { newMessageTo } from '../lib/compose';
 import { chipsOf as chips, inSource, STARRED, where } from '../lib/contactSources';
 import { hint } from '../lib/shortcuts';
+import { showReader } from '../lib/phone';
 import { intlLocale, t } from '../locales';
 import { accounts, setMainView, setSearchQuery, setSearchScope } from '../state';
 import { senderPictures } from '../lib/senderIcons';
@@ -237,7 +238,7 @@ export function ContactList(props: { aside?: boolean }) {
           <span class="ct-title">
             <PeopleIcon /> {t('addressBook.title')}
           </span>
-          <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact()}>
+          <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact().then(showReader)}>
             <PlusIcon />
           </button>
         </header>
@@ -253,7 +254,7 @@ export function ContactList(props: { aside?: boolean }) {
           onInput={(e) => setQuery(e.currentTarget.value)}
         />
         <Show when={props.aside}>
-          <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact()}>
+          <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact().then(showReader)}>
             <PlusIcon />
           </button>
         </Show>
@@ -273,7 +274,10 @@ export function ContactList(props: { aside?: boolean }) {
               aria-selected={form()?.id === c.id}
               class="ct-row"
               classList={{ on: form()?.id === c.id }}
-              onClick={() => void pick(c)}
+              onClick={() => {
+                void pick(c);
+                showReader();
+              }}
             >
               <Show when={senderPictures()}>
                 <Avatar name={c.name || c.company || null} addr={c.emails[0] ?? ''} vouched size={32} class="ct-avatar" lazy />

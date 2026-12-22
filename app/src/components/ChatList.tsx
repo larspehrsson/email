@@ -3,6 +3,7 @@ import type { Addr, ThreadSummary } from '../api';
 import { t } from '../locales';
 import { chatAccount, chats } from '../lib/chats';
 import { smartDate } from '../lib/format';
+import { showReader } from '../lib/phone';
 import { chatsAccount, selectedThreadId, selectThread } from '../state';
 import { Avatar } from './Avatar';
 import { selectedRowVars } from './MessageList';
@@ -86,7 +87,10 @@ export function ChatList(props: { aside?: boolean }) {
               data-tid={c.id}
               role="option"
               aria-selected={selectedThreadId() === c.id}
-              onClick={() => pick(c)}
+              onClick={() => {
+                pick(c);
+                showReader();
+              }}
               onDblClick={() => opener()}
             >
               <ChatPics c={c} />

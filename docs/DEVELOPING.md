@@ -341,6 +341,41 @@ New text goes in the catalog, and a component is converted when it's worked on: 
 
 The core's messages are still written where they're raised, in English; how they're translated is still open in #92.
 
+## Android (a proof of concept)
+
+The same UI and core run on Android, in one window. It isn't released or built by CI. What's there and what isn't:
+
+- Works: accounts with a password, reading, writing and sending, attachments, chats, search, notifications.
+- Not there: updating itself, AI apps (the MCP server), searching in PDFs, opening `mailto:` links from other apps, a Save As that asks where (it saves to Downloads), other processors than 64-bit ARM.
+- Not tried: signing in with Google or Microsoft, a real phone's battery use over a day.
+
+Building needs Android Studio's SDK (platform 36), a JDK 17 or later, an NDK (28.2 was used) and `rustup target add aarch64-linux-android`:
+
+```sh
+export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"   # macOS
+export ANDROID_HOME="$HOME/Library/Android/sdk" NDK_HOME="$HOME/Library/Android/sdk/ndk/28.2.13676358"
+cd app
+npx tauri android build --debug --target aarch64 --apk   # leave out --debug for a small, fast one, to be signed
+adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+```
+
+The Android project is in `app/src-tauri/gen/android` (made by `tauri android init`, then edited, so it's kept in git; its `generated` folders aren't). What only a desktop has is behind Tauri's `cfg(desktop)`; `src/mobile/updater.rs` stands in for the updater.
+
+- **Layout** (`lib/phone.ts`): below 640 px the main window shows one thing at a time (`html.phone`, the end of `styles.css`), so `npm run dev` in a narrow browser window shows it too. The reader slides over the list (`showReader`), the folders are the rail's flyout, and the views and Settings are along the bottom (`PhoneBar.tsx`). Settings is its in-page dialog, and a message is written in the same page (`PhoneCompose`; `composeHere` in `lib/windows.ts`), as there are no other windows.
+- **Back**: whatever opens over the list calls `backCloses`, which adds a step to the page's history; Android goes back in that. With nothing open, Back leaves the app as Home does (`MainActivity.kt`).
+- **Passwords** are in the app's own storage, encrypted with a key in Android's Keystore (`android-native-keyring-store`). The app is left out of Android's backup, which would copy the mail to Google.
+- **Certificates**: Android has no file of trusted roots, only a folder, which `use_system_certificates` points `SSL_CERT_DIR` at.
+- **Android itself** is asked through a small plugin (`src/phone.rs`, `PhonePlugin.kt`), which the page can't call: opening a file in another app, saving to Downloads, copying in a file chosen in the picker, notifications.
+- **Links** in a message are followed by the page, not the frame they're in (`watchFrameLinks`): Android's web view opens no windows, and the sandboxed frame can't leave itself.
+- **In the background**: Android stops an app soon after another is in front. `MailService.kt` keeps it running, with the notification Android requires ("Watching for new mail"), so mail is still pushed. Swiping the app away stops it, and nothing starts it again until it's opened.
+
+To test against the local mail server (below) on an emulator, `adb reverse tcp:31993 tcp:31993` and `adb reverse tcp:31025 tcp:31025` make it `localhost` there too. A debug build also trusts the certificate in the app's `files/test-ca.crt`:
+
+```sh
+adb push target/test-server/ca.crt /data/local/tmp/ca.crt
+adb shell run-as dev.mailclient.desktop cp /data/local/tmp/ca.crt files/test-ca.crt
+```
+
 ## Test against real servers
 
 `crates/mail-core/tests/server.rs` runs the sync engine against Dovecot (IMAP: CONDSTORE, QRESYNC, MOVE, IDLE, special-use folders) and Mailpit (SMTP), in Docker or Podman. Each test signs in as a new user, so it starts from an empty mailbox; a second connection plays another mail client (puts mail in, changes it, checks what reached the server). Covered: the first sync in chunks with all bodies, new mail by IDLE, read and deleted elsewhere, actions reaching the server (and an undone one not), and sending (out through SMTP, filed in Sent, the server's copy replacing the local one; for now ignored, as it hangs). CI runs them on every push.

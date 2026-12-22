@@ -1486,6 +1486,10 @@ export const zhCN = {
     gaveBack: '已回收 {size} 磁盘空间',
     nothingBack: '已压缩：没有可回收的空间',
   },
+  phone: {
+    back: '返回',
+    views: '视图',
+  },
   frame: {
     resizeSidebar: '调整侧边栏宽度',
     resizeList: '调整邮件列表宽度',

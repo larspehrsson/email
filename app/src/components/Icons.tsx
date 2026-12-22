@@ -296,6 +296,22 @@ export const ThreadIcon = (p: P) => (
 );
 
 /** A conversation shown as a chat (#131): a speech bubble. */
+export const BackIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M7 3 2.5 8 7 13M2.5 8h11" />
+  </Svg>
+);
+export const MenuIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+  </Svg>
+);
+export const GearIcon = (p: P) => (
+  <Svg {...p}>
+    <circle cx="8" cy="8" r="2.1" />
+    <path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" />
+  </Svg>
+);
 export const ChatIcon = (p: P) => (
   <Svg {...p}>
     <path d="M3.5 3h9A1.5 1.5 0 0 1 14 4.5v5.5a1.5 1.5 0 0 1-1.5 1.5H8l-3 2.5v-2.5H3.5A1.5 1.5 0 0 1 2 10V4.5A1.5 1.5 0 0 1 3.5 3Z" />

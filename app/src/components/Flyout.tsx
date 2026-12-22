@@ -1,5 +1,6 @@
 import { createEffect, on, onCleanup, onMount } from 'solid-js';
 import { flyout, RAIL_W, setFlyout } from '../lib/layout';
+import { backCloses, phone } from '../lib/phone';
 import { folderById, selectedFolderId } from '../state';
 import { msgDrag } from '../lib/messageDrag';
 import { Sidebar } from './Sidebar';
@@ -11,6 +12,8 @@ import { Sidebar } from './Sidebar';
 export function Flyout(props: { width: number }) {
   let el!: HTMLDivElement;
   const close = () => setFlyout(false);
+
+  backCloses(() => true, close);
 
   // Picking a folder closes it.
   createEffect(on(selectedFolderId, close, { defer: true }));
@@ -68,7 +71,7 @@ export function Flyout(props: { width: number }) {
   });
 
   return (
-    <div class="flyout" ref={el} style={{ left: `${RAIL_W}px`, width: `${props.width}px` }}>
+    <div class="flyout" ref={el} style={phone() ? { left: '0', width: 'min(330px, 86%)' } : { left: `${RAIL_W}px`, width: `${props.width}px` }}>
       <Sidebar flyout />
     </div>
   );

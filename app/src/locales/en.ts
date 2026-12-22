@@ -1826,6 +1826,11 @@ export const en = {
     gaveBack: 'Gave back {size} of disk space',
     nothingBack: 'Compacted: there was no space to give back',
   },
+  /** The one-pane layout of a phone (lib/phone.ts). */
+  phone: {
+    back: 'Back',
+    views: 'Views',
+  },
   /** The window's frame: the panes' resize handles, toasts, the system's file picker. */
   frame: {
     resizeSidebar: 'Resize sidebar',

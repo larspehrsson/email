@@ -76,6 +76,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "android-native-keyring-store"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e7549eeb03c580838eb31a569a6784b55e81411c04e33de4e2756369c04f8f9"
+dependencies = [
+ "base64 0.22.1",
+ "jni 0.21.1",
+ "keyring-core",
+ "log",
+ "ndk-context",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3145,6 +3163,7 @@ name = "mail-core"
 version = "0.1.0"
 dependencies = [
  "ammonia",
+ "android-native-keyring-store",
  "anyhow",
  "async-imap",
  "aws-lc-rs",
@@ -3155,6 +3174,7 @@ dependencies = [
  "hickory-resolver",
  "imap-proto",
  "keyring",
+ "keyring-core",
  "lettre",
  "libc",
  "mail-builder",

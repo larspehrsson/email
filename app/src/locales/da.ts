@@ -1516,6 +1516,10 @@ export const da = {
     gaveBack: 'Frigjorde {size} diskplads',
     nothingBack: 'Komprimeret: der var ingen plads at frigøre',
   },
+  phone: {
+    back: 'Tilbage',
+    views: 'Visninger',
+  },
   frame: {
     resizeSidebar: 'Tilpas sidepanelets bredde',
     resizeList: 'Tilpas beskedlistens bredde',

@@ -37,18 +37,20 @@ after(async () => {
 const PLATFORMS = {
   linux: { ua: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'Linux x86_64', name: 'Linux' },
   windows: { ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'Win32', name: 'Windows' },
+  android: { ua: 'Mozilla/5.0 (Linux; Android 16; K) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/134.0.0.0 Mobile Safari/537.36', platform: 'Linux aarch64', name: 'Android' },
   macos: { ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'MacIntel', name: 'macOS' },
 };
 
-/** The app in a new page. `platform` ('linux', 'windows', 'macos'): run as on that system,
+/** The app in a new page. `platform` ('linux', 'windows', 'macos', 'android'): run as on that system,
  *  whatever this computer is (else as this one), for a test of one system's chrome.
  *  `graphQuestion`: the mock's Microsoft account on IMAP is asked, a few seconds after start,
  *  whether to get its mail through Microsoft Graph, as the app does once; else it's taken as
- *  asked, so the question can't come over a slow test's steps. */
-async function open({ threaded, query = '', init, platform, graphQuestion = false }) {
+ *  asked, so the question can't come over a slow test's steps.
+ *  `viewport`: the window's size, for a phone's (`PHONE`). */
+async function open({ threaded, query = '', init, platform, graphQuestion = false, viewport = { width: 1400, height: 850 } }) {
   const as = platform ? PLATFORMS[platform] : null;
   const context = await browser.newContext({
-    viewport: { width: 1400, height: 850 },
+    viewport,
     locale: 'en-US',
     timezoneId: 'America/New_York',
     ...(as ? { userAgent: as.ua } : {}),
@@ -82,6 +84,9 @@ async function open({ threaded, query = '', init, platform, graphQuestion = fals
   await page.waitForTimeout(300);
   return { page, errors, context, close: () => context.close() };
 }
+
+/** A phone's screen: the main window shows one thing at a time (`lib/phone.ts`). */
+const PHONE = { width: 412, height: 860 };
 
 const selected = (page) => page.locator('.folder-layer .row.selected .row-subject').first();
 const reader = (page) => page.locator('h1').first();
@@ -12285,6 +12290,110 @@ describe('a conversation as a chat', () => {
       assert.equal(await pics.count(), 1);
       assert.match(await pics.first().getAttribute('src'), /^data:image\//);
       assert.equal(await page.locator('.chat-row').last().locator('.chat-pic').count(), 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('on a phone', () => {
+  /** The list is what's on screen: nothing is over it where its first row is. */
+  const listOnTop = (page) =>
+    page.waitForFunction(() => {
+      const row = document.querySelector('.folder-layer .row');
+      const b = row.getBoundingClientRect();
+      return row.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+    });
+
+  test('a message opens over the list, and Back returns to it', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE });
+    try {
+      await listOnTop(page);
+      const row = page.locator('.folder-layer .row').nth(1);
+      const subject = (await row.locator('.row-subject').textContent()).trim();
+      await row.click();
+      await page.waitForSelector('.phone-back');
+      assert.equal((await reader(page).textContent()).trim(), subject);
+      const { width } = await page.locator('.reader').first().boundingBox();
+      assert.equal(width, PHONE.width, 'the message has the whole width');
+      // The phone's own Back, then the arrow.
+      await page.goBack();
+      await listOnTop(page);
+      await row.click();
+      await page.locator('.phone-back button').click();
+      await listOnTop(page);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), PHONE.width, 'nothing sticks out at the side');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the folders, Settings and a new message open in the same page, and Back closes each', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, viewport: PHONE });
+    try {
+      await page.locator('.phone-menu').click();
+      await page.waitForTimeout(400);
+      assert.ok((await page.locator('.sidebar').first().boundingBox()).x >= 0, 'the folders are on screen');
+      await page.goBack();
+      await listOnTop(page);
+
+      await page.locator('.phone-tab').last().click();
+      await page.waitForSelector('.st-nav-item');
+      assert.ok(!(await page.locator('.st-nav-item').allTextContents()).includes('AI apps'), 'nothing a phone can\'t do');
+      await page.goBack();
+      await page.waitForSelector('.st-nav-item', { state: 'detached' });
+      await listOnTop(page);
+
+      await page.locator('.search-compose').click();
+      await page.waitForSelector('.phone-compose .cmp-fields');
+      const attach = await page.locator('.phone-compose .fmt-attach').boundingBox();
+      assert.ok(attach.x >= 0 && attach.x + attach.width <= PHONE.width, 'Attach is on screen');
+      await page.goBack();
+      await page.waitForSelector('.phone-compose', { state: 'detached' });
+      await listOnTop(page);
+      assert.equal(context.pages().length, 1, 'no window of its own for any of them');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a link in a message is opened by the page: Android\'s web view has no windows to open', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, viewport: PHONE, platform: 'android' });
+    try {
+      await page.locator('.folder-layer .row').first().click();
+      const frame = page.frameLocator('.reader iframe').first();
+      await frame.locator('body').evaluate((b) => {
+        b.insertAdjacentHTML('afterbegin', '<a id="here" href="https://example.com/booking">See your booking</a>');
+      });
+      // What follows the link: the page itself (its click is what Android passes to the browser).
+      await page.evaluate(() => {
+        window.followed = [];
+        document.addEventListener('click', (e) => {
+          const a = e.target.closest?.('a[href]');
+          if (a) window.followed.push(a.href);
+          e.preventDefault();
+        });
+      });
+      await frame.locator('#here').click();
+      assert.deepEqual(await page.evaluate(() => window.followed), ['https://example.com/booking']);
+      await page.waitForTimeout(300);
+      assert.equal(context.pages().length, 1, 'and not the frame as well');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a wider window keeps its panes', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('.folder-layer .row').nth(1).click();
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('.phone-back, .phone-tabs').count(), 0);
+      await listOnTop(page);
       assert.deepEqual(errors, []);
     } finally {
       await close();

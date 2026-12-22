@@ -77,6 +77,23 @@ export function watchFrameLinks(frame: HTMLIFrameElement, sender: string | null 
     if (a) at(a);
   });
   doc.addEventListener('focusout', () => setPeek(null));
+  // Android's web view opens no windows, and a link in the sandboxed frame can't leave it any other
+  // way: the page follows it instead (which goes to the browser, as the page's own links do).
+  if (/Android/.test(navigator.userAgent)) {
+    doc.addEventListener('click', (e) => {
+      const href = linkOf(e.target)?.getAttribute('href') ?? '';
+      if (!/^(https?|mailto|tel):/i.test(href)) return;
+      e.preventDefault();
+      setPeek(null);
+      const a = document.createElement('a');
+      a.href = href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.append(a);
+      a.click();
+      a.remove();
+    });
+  }
   // Scrolling moves the link away from the pointer; a new message replaces the frame.
   doc.addEventListener('scroll', () => setPeek(null), true);
   frame.contentWindow?.addEventListener('pagehide', () => setPeek(null));
