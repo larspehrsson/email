@@ -378,7 +378,29 @@ pub(crate) async fn https_raw(
         "Content-Length: {}\r\nAccept: application/json\r\nConnection: close\r\nUser-Agent: Email\r\n\r\n{body}",
         body.len()
     ));
-    tls.write_all(request.as_bytes()).await?;
+    exchange(&mut tls, host, request.as_bytes(), activity).await
+}
+
+/// Send `request` over `tls` and read the whole answer (see `https_raw`).
+async fn exchange<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    tls: &mut S,
+    host: &str,
+    request: &[u8],
+    activity: Option<&crate::imap::Activity>,
+) -> Result<(u16, String, Vec<u8>)> {
+    // In pieces, so a large message on a slow link goes on as long as it's getting through. Each
+    // flushed: the TLS stream keeps what the network doesn't take at once, and reading the answer
+    // doesn't send it, so a large request's end stayed here while the server waited for it.
+    for piece in request.chunks(64 * 1024) {
+        let sent = async {
+            tls.write_all(piece).await?;
+            tls.flush().await
+        };
+        tokio::time::timeout(QUIET_LIMIT, sent).await.map_err(|_| anyhow!("{host} stopped taking what was being sent"))??;
+        if let Some(a) = activity {
+            a.touch();
+        }
+    }
     let mut raw = Vec::new();
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -841,6 +863,25 @@ mod tests {
     }
 
     /// The browser's redirect reaches the listener, which hands back the code.
+    /// A request larger than the network takes at once gets there whole: what the TLS stream
+    /// holds back has to be flushed, or both ends wait for the other.
+    #[tokio::test]
+    async fn a_large_request_is_sent_to_its_end() {
+        let (near, mut far) = tokio::io::duplex(4096);
+        // (Keeps what's written until it's full or flushed, as the TLS stream may.)
+        let mut near = tokio::io::BufWriter::with_capacity(48 * 1024, near);
+        let request = vec![b'x'; 100_000];
+        let server = tokio::spawn(async move {
+            let mut got = vec![0u8; 100_000];
+            far.read_exact(&mut got).await.unwrap();
+            far.write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
+        });
+        let answer = tokio::time::timeout(Duration::from_secs(5), exchange(&mut near, "mail.example.com", &request, None)).await;
+        let (status, _, body) = answer.expect("the server waits for the rest").unwrap();
+        assert_eq!((status, &body[..]), (201, &b"ok"[..]));
+        server.await.unwrap();
+    }
+
     #[tokio::test]
     async fn the_redirect_brings_the_code() {
         let r = Redirect::listen().await.unwrap();
