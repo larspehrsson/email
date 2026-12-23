@@ -8872,6 +8872,8 @@ describe("a row's menu", () => {
     try {
       await page.evaluate(() => localStorage.setItem('mock.selectionDelay', '1200'));
       await page.reload();
+      // The messages, not just their places: a row still loading has no menu.
+      await rows(page).nth(2).locator('.row-subject').waitFor();
       await rows(page).nth(0).click();
       const b = rows(page).nth(2);
       const bId = await b.getAttribute('data-id');
