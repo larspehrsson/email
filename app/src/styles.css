@@ -8662,6 +8662,57 @@ body.dragging-message * {
   justify-content: center;
   color: var(--text-3);
 }
+/* Which part of a picture a contact gets: it moves under the circle. */
+.modal.frame-picture {
+  width: 348px;
+  padding: 22px 24px 20px;
+}
+.fp-stage {
+  position: relative;
+  width: 300px;
+  height: 300px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.fp-stage:active {
+  cursor: grabbing;
+}
+.fp-stage:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fp-stage img {
+  position: absolute;
+  /* (what's transparent in it is saved as white) */
+  background: #fff;
+  max-width: none;
+  pointer-events: none;
+}
+.fp-circle {
+  position: absolute;
+  inset: 30px;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 200px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+.fp-zoom {
+  display: block;
+  width: 100%;
+  margin: 14px 0 0;
+  accent-color: var(--accent);
+}
+.fp-hint {
+  margin: 8px 0 14px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
 /* In the form the picture is a button, its badge on the corner: nothing moves. */
 .ct-pic {
   position: relative;

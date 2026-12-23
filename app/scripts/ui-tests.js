@@ -9968,6 +9968,7 @@ describe('address book', () => {
     );
     return { name: 'me.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') };
   };
+  const usePicture = (page) => page.locator('.frame-picture').getByRole('button', { name: 'Use picture' }).click();
   const kept = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('mock.cardPhotos') ?? '{}'));
   const button = (page, name) => page.locator('.ct-detail').getByRole('button', { name, exact: true });
 
@@ -10033,6 +10034,7 @@ describe('address book', () => {
       const input = page.locator('.ct-pic input[type="file"]');
       // With a new contact: its middle, square, a JPEG of a sensible size.
       await input.setInputFiles(await pictureFile(page, 1600, 800, '#00f'));
+      await usePicture(page);
       const pic = page.locator('.ct-photo');
       await pic.waitFor();
       await button(page, 'Save').click();
@@ -10053,6 +10055,7 @@ describe('address book', () => {
       assert.ok(await button(page, 'Save').isDisabled());
       assert.deepEqual(await pic.boundingBox(), at);
       await input.setInputFiles(await pictureFile(page, 40, 40, '#0f0'));
+      await usePicture(page);
       await page.waitForFunction((was) => document.querySelector('.ct-photo').src !== was, first);
       await button(page, 'Cancel').click();
       assert.equal(await pic.getAttribute('src'), first);
@@ -10069,6 +10072,69 @@ describe('address book', () => {
       await button(page, 'Edit').waitFor();
       assert.equal(await pic.count(), 0);
       assert.deepEqual(Object.values(await kept(page)), [null]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a contact\'s picture: dragged and zoomed to the part wanted', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('button[aria-label="Address book"]').click();
+      await page.locator('button[aria-label="New contact"]').click();
+      await fillName(page, 'Jane', 'Doe');
+      const input = page.locator('.ct-pic input[type="file"]');
+      // Blue in the middle, red at both sides.
+      const file = await pictureFile(page, 1600, 800, '#00f');
+      const stage = page.locator('.fp-stage');
+      const middle = async () => {
+        const b = await stage.boundingBox();
+        await page.mouse.move(b.x + 150, b.y + 150);
+        return b;
+      };
+      const color = (x) =>
+        page.locator('.ct-photo').evaluate((i, x) => {
+          const c = Object.assign(document.createElement('canvas'), { width: i.naturalWidth, height: i.naturalHeight });
+          c.getContext('2d').drawImage(i, 0, 0);
+          const [r, , b] = c.getContext('2d').getImageData(Math.round(x * (i.naturalWidth - 1)), 9, 1, 1).data;
+          return r > b ? 'red' : 'blue';
+        }, x);
+      // Canceled: no picture, and Esc closes only this.
+      await input.setInputFiles(file);
+      await stage.waitFor();
+      await page.keyboard.press('Escape');
+      await stage.waitFor({ state: 'detached' });
+      assert.equal(await page.locator('.ct-photo').count(), 0);
+      assert.equal(await page.locator('.ct-first').inputValue(), 'Jane');
+      // Dragged to the right as far as it goes: its left edge, and no farther.
+      await input.setInputFiles(file);
+      await stage.waitFor();
+      const b = await middle();
+      await page.mouse.down();
+      await page.mouse.move(b.x + 700, b.y + 200, { steps: 4 });
+      await page.mouse.up();
+      assert.equal(Math.round(await stage.locator('img').evaluate((i) => parseFloat(i.style.left))), 30, 'at the circle\'s edge');
+      await usePicture(page);
+      await page.locator('.ct-photo').waitFor();
+      assert.deepEqual([await color(0.05), await color(0.95)], ['red', 'blue']);
+      // Zoomed in with the wheel: less of it, still filling the circle; then moved with a key.
+      await input.setInputFiles(file);
+      await stage.waitFor();
+      await middle();
+      const width = () => stage.locator('img').evaluate((i) => i.offsetWidth);
+      assert.equal(await width(), 480);
+      await page.mouse.wheel(0, -300);
+      await page.waitForFunction(() => document.querySelector('.fp-stage img').offsetWidth > 900);
+      assert.ok(Number(await page.locator('.fp-zoom').inputValue()) > 0.4, 'the slider follows');
+      await page.locator('.fp-zoom').fill('0');
+      assert.equal(await width(), 480);
+      await stage.focus();
+      const left = () => stage.locator('img').evaluate((i) => parseFloat(i.style.left));
+      const was = await left();
+      await page.keyboard.press('ArrowRight');
+      assert.equal(Math.round((await left()) - was), 8);
+      await page.locator('.frame-picture').getByRole('button', { name: 'Cancel' }).click();
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -10126,6 +10192,7 @@ describe('address book', () => {
       assert.match(await change.getAttribute('title'), /remove it in Outlook/);
       assert.equal(await change.getAttribute('aria-haspopup'), null, 'straight to choosing a file');
       await page.locator('.ct-pic input[type="file"]').setInputFiles(await pictureFile(page, 40, 40, '#00f'));
+      await usePicture(page);
       await page.locator('.ct-photo[src^="data:image/jpeg"]').waitFor();
       await button(page, 'Save').click();
       await button(page, 'Edit').waitFor();

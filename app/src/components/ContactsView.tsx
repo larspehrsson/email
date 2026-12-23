@@ -11,11 +11,12 @@ import { hint } from '../lib/shortcuts';
 import { intlLocale, t } from '../locales';
 import { accounts, setMainView, setSearchQuery, setSearchScope } from '../state';
 import { senderPictures } from '../lib/senderIcons';
-import { contactPicture } from '../lib/pictures';
+import { loadPicture } from '../lib/pictures';
 import { addressMenu } from './AddressMenu';
 import { Avatar } from './Avatar';
 import { googleLink, googleStatus, isOutlook, OUTLOOK_MAX, reloadGoogleStatus, syncGoogle, syncGoogleSoon } from '../lib/googleContacts';
 import { confirmDialog } from './Actions';
+import { framePicture, FramePictureHost } from './FramePicture';
 import { openContextMenu } from './ContextMenu';
 import { CloseIcon, ImageIcon, PeopleIcon, PlusIcon, SlidersIcon } from './Icons';
 import { focusSearch } from './SearchBar';
@@ -184,8 +185,11 @@ const removePhoto = () => setPhotoEdit(photos() === 'any' && details()?.photo ? 
 async function choosePhoto(file: File) {
   const id = form()?.id;
   try {
-    const src = await contactPicture(file);
+    const img = await loadPicture(file);
+    if (!img.naturalWidth || !img.naturalHeight) throw new Error();
     if (form()?.id !== id || !editing()) return;
+    const src = await framePicture(img);
+    if (!src || form()?.id !== id || !editing()) return;
     setMsg(null);
     setPhotoEdit(src);
   } catch {
@@ -351,6 +355,7 @@ const face = (c: Card) => ({ name: c.name || c.company || null, addr: c.emails[0
 /** The contact's picture, or their circle; in the form, a button to change it. */
 function Picture() {
   let file!: HTMLInputElement;
+  let editPhoto: HTMLButtonElement | undefined;
   // As saved: what's typed doesn't change the circle.
   const kept = () => cards().find((c) => c.id === form()?.id);
   const picture = (
@@ -380,6 +385,7 @@ function Picture() {
       {picture}
       <Show when={editing() && photos() !== 'none'}>
         <button
+          ref={editPhoto}
           class="ct-pic-edit"
           aria-label={label()}
           aria-haspopup={canRemovePhoto() ? 'menu' : undefined}
@@ -399,7 +405,7 @@ function Picture() {
           onChange={(e) => {
             const f = e.currentTarget.files?.[0];
             e.currentTarget.value = '';
-            if (f) void choosePhoto(f);
+            if (f) void choosePhoto(f).then(() => editPhoto?.focus());
           }}
         />
       </Show>
@@ -595,6 +601,7 @@ export function ContactCard() {
           <div class="ct-form">
             <div class="ct-head">
               <Picture />
+              <FramePictureHost />
               <div class="ct-head-text">
                 <Show when={editing()} fallback={<h2 class="ct-big ct-full-name">{title(f())}</h2>}>
                   <div class="ct-names">
