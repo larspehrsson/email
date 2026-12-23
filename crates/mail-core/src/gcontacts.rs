@@ -187,6 +187,28 @@ pub struct GoogleLink {
     pub count: u32,
     /// Its groups (as of the last sync), in the order to show them.
     pub groups: Vec<ContactGroup>,
+    /// What can be done here with its contacts' pictures.
+    pub photos: PhotoEdits,
+}
+
+/// What a service lets other apps do with a contact's picture: Google anything; Outlook change
+/// it but not take it away, and in a personal account neither (Graph has no way to).
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum PhotoEdits {
+    Any,
+    Change,
+    None,
+}
+
+impl PhotoEdits {
+    pub fn of(kind: LinkKind, email: &str) -> PhotoEdits {
+        match kind {
+            LinkKind::Google => PhotoEdits::Any,
+            LinkKind::Outlook if crate::oauth::personal_address(email) => PhotoEdits::None,
+            LinkKind::Outlook => PhotoEdits::Change,
+        }
+    }
 }
 
 /// One of an account's groups in Google Contacts ("labels" there): "My Contacts" (everyone the
@@ -258,6 +280,8 @@ pub enum PeopleError {
     Conflict,
     /// The sign-in is no good any more.
     SignIn(String),
+    /// What was asked isn't allowed, or isn't right: no use asking again.
+    Refused(String),
     Other(anyhow::Error),
 }
 
@@ -268,6 +292,7 @@ impl std::fmt::Display for PeopleError {
             PeopleError::NotFound => write!(f, "no such contact"),
             PeopleError::Conflict => write!(f, "the contact changed there meanwhile"),
             PeopleError::SignIn(why) => write!(f, "you need to connect again ({why})"),
+            PeopleError::Refused(why) => write!(f, "{why}"),
             PeopleError::Other(e) => write!(f, "{e:#}"),
         }
     }
@@ -296,6 +321,8 @@ pub trait PeopleApi {
     async fn create(&self, person: &Value) -> Result<Value, PeopleError>;
     async fn update(&self, resource: &str, person: &Value) -> Result<Value, PeopleError>;
     async fn delete(&self, resource: &str) -> Result<(), PeopleError>;
+    /// A contact's picture (a JPEG), or None to take it away; the contact as it is then.
+    async fn set_photo(&self, resource: &str, jpeg: Option<&[u8]>) -> Result<Value, PeopleError>;
     /// Every contact group (Google's `contactGroups` list, as JSON).
     async fn groups(&self) -> Result<Vec<Value>, PeopleError> {
         Ok(Vec::new())
@@ -322,6 +349,10 @@ pub trait PeopleApi {
     }
     fn etag(&self, p: &Value) -> Option<String> {
         etag_of(p)
+    }
+    /// Which picture a contact has (another one: another version; "": none).
+    fn photo_version(&self, p: &Value) -> String {
+        photo_url(p).unwrap_or_default()
     }
     fn deleted(&self, p: &Value) -> bool {
         p.pointer("/metadata/deleted").and_then(Value::as_bool).unwrap_or(false)
@@ -551,6 +582,8 @@ pub struct SyncReport {
     pub added: u32,
     pub changed: u32,
     pub removed: u32,
+    /// A picture chosen here that didn't go, and why; the rest synced.
+    pub photo_error: Option<String>,
 }
 
 impl SyncReport {
@@ -618,6 +651,28 @@ pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i6
         report.sent += 1;
     }
 
+    // ---- send: pictures chosen here. One that can't go doesn't stop the rest.
+    let mut sent_now: Vec<Value> = Vec::new();
+    for (card_id, resource, jpeg) in store.photos_to_send(account_id)? {
+        let who = || store.card(card_id).ok().flatten().map(|c| c.title().to_string()).unwrap_or_default();
+        match api.set_photo(&resource, (!jpeg.is_empty()).then_some(&jpeg[..])).await {
+            Ok(p) => {
+                store.photo_sent(card_id, &jpeg, &api.photo_version(&p))?;
+                pushed.insert(resource);
+                sent_now.push(p);
+                report.sent += 1;
+            }
+            // (Gone there: the read below says so.)
+            Err(PeopleError::NotFound) => {}
+            Err(e @ PeopleError::SignIn(_)) => return Err(other(e)),
+            Err(PeopleError::Refused(why)) => {
+                store.set_own_photo(card_id, None)?;
+                report.photo_error = Some(format!("{} didn't take the picture chosen for {}, so it's as it was: {why}", api.service(), who()));
+            }
+            Err(e) => report.photo_error = Some(format!("The picture chosen for {} hasn't been sent yet; the next sync tries again: {e}", who())),
+        }
+    }
+
     // ---- read: every page first, then apply.
     // A token from another set of fields (an older version of the app) can't be used.
     let mut token = link.sync_token.as_deref().and_then(|t| untag_token(api.fields(), t)).map(str::to_string);
@@ -648,10 +703,11 @@ pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i6
     let mut seen: HashSet<String> = HashSet::new();
     // Moved to another folder (Outlook), it's gone from one list and new in the other.
     let there: HashSet<String> = people.iter().filter(|p| !api.deleted(p)).filter_map(|p| api.resource(p)).collect();
-    for p in &people {
+    // (A contact whose picture was just sent: as it came back, not the list's, which may lag.)
+    for (p, now) in sent_now.iter().map(|p| (p, true)).chain(people.iter().map(|p| (p, false))) {
         let Some(res) = api.resource(p) else { continue };
         seen.insert(res.clone());
-        if pushed.contains(&res) {
+        if !now && pushed.contains(&res) {
             continue;
         }
         let deleted = api.deleted(p);
@@ -750,6 +806,7 @@ impl GoogleApi {
             404 => PeopleError::NotFound,
             401 => PeopleError::SignIn(message),
             400 if text.contains("FAILED_PRECONDITION") || text.contains("failedPrecondition") => PeopleError::Conflict,
+            400 | 403 | 413 => PeopleError::Refused(format!("Google Contacts answered {status}: {message}")),
             _ => PeopleError::Other(anyhow!("Google Contacts answered {status}: {message}")),
         })
     }
@@ -813,6 +870,21 @@ impl PeopleApi for GoogleApi {
     async fn delete(&self, resource: &str) -> Result<(), PeopleError> {
         self.call("DELETE", &format!("/v1/{resource}:deleteContact"), None).await.map(|_| ())
     }
+
+    async fn set_photo(&self, resource: &str, jpeg: Option<&[u8]>) -> Result<Value, PeopleError> {
+        let v = match jpeg {
+            Some(data) => {
+                let bytes = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data);
+                let body = json!({ "photoBytes": bytes, "personFields": PERSON_FIELDS });
+                self.call("PATCH", &format!("/v1/{resource}:updateContactPhoto"), Some(&body)).await?
+            }
+            None => self.call("DELETE", &format!("/v1/{resource}:deleteContactPhoto?personFields={}", q(PERSON_FIELDS)), None).await?,
+        };
+        match v.get("person") {
+            Some(p) if resource_of(p).is_some() => Ok(p.clone()),
+            _ => self.get(resource).await,
+        }
+    }
 }
 
 // ------------------------------------------------------------- tests
@@ -833,6 +905,8 @@ mod tests {
         log: RefCell<Vec<(u32, String)>>,
         version: RefCell<u32>,
         seq: RefCell<u32>,
+        /// What the next picture sent is answered with, instead of being taken.
+        photo_fails: RefCell<Option<PeopleError>>,
         page_size: usize,
         fail_page: RefCell<Option<usize>>,
         expire: RefCell<bool>,
@@ -969,6 +1043,18 @@ mod tests {
         }
         async fn groups(&self) -> Result<Vec<Value>, PeopleError> {
             Ok(self.groups.borrow().clone())
+        }
+        async fn set_photo(&self, resource: &str, jpeg: Option<&[u8]>) -> Result<Value, PeopleError> {
+            self.calls.borrow_mut().push(format!("photo {resource} {:?}", jpeg.map(<[u8]>::len)));
+            if let Some(e) = self.photo_fails.borrow_mut().take() {
+                return Err(e);
+            }
+            if !self.people.borrow().contains_key(resource) {
+                return Err(PeopleError::NotFound);
+            }
+            let photo = jpeg.map_or(json!([]), |_| json!([{ "url": format!("https://photos.example/{}", self.version.borrow()) }]));
+            self.edit(resource, |p| p["photos"] = photo);
+            Ok(self.people.borrow()[resource].clone())
         }
         async fn delete(&self, resource: &str) -> Result<(), PeopleError> {
             self.calls.borrow_mut().push(format!("delete {resource}"));
@@ -1160,10 +1246,10 @@ mod tests {
         let local = store
             .save_card(crate::addressbook::Card { id: 0, name: "Bob".into(), emails: vec!["bob@x.com".into()], phones: vec![], company: String::new(), notes: String::new(), google: None, ..Default::default() })
             .unwrap();
-        assert_eq!(store.google_cards_with_email("ann@x.com").unwrap(), vec![ann]);
-        assert_eq!(store.google_cards_with_email(" ANN@x.com ").unwrap(), vec![ann]);
-        assert!(store.google_cards_with_email("bob@x.com").unwrap().is_empty(), "card {local} isn't a Google contact");
-        assert!(store.google_cards_with_email("nobody@x.com").unwrap().is_empty());
+        assert_eq!(store.pictured_cards_with_email("ann@x.com").unwrap(), vec![ann]);
+        assert_eq!(store.pictured_cards_with_email(" ANN@x.com ").unwrap(), vec![ann]);
+        assert!(store.pictured_cards_with_email("bob@x.com").unwrap().is_empty(), "card {local} isn't a Google contact");
+        assert!(store.pictured_cards_with_email("nobody@x.com").unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1257,6 +1343,54 @@ mod tests {
         g.edit(&ann, |p| p["names"][0]["familyName"] = json!("Poe"));
         assert_eq!(block(sync(&store, acct, &g, 5)).unwrap().changed, 1);
         assert_eq!(card().last, "Poe");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pictures_chosen_here() {
+        let (dir, store, acct) = setup("photos");
+        let g = Fake::new(10);
+        let ann = g.add("Ann", "ann@x.com", "work");
+        block(sync(&store, acct, &g, 1)).unwrap();
+        let id = store.cards().unwrap()[0].id;
+        let photos = |g: &Fake| g.calls.borrow().iter().filter(|c| c.starts_with("photo")).cloned().collect::<Vec<_>>();
+        let version = || photo_url(&serde_json::from_str(&store.card_link(id).unwrap().unwrap().raw.unwrap()).unwrap());
+        // Sent once, and known here as the version Google answered with.
+        store.set_own_photo(id, Some(b"jpeg")).unwrap();
+        assert_eq!(store.own_photo(id).unwrap(), Some((b"jpeg".to_vec(), None)));
+        assert_eq!(block(sync(&store, acct, &g, 2)).unwrap().sent, 1);
+        assert_eq!(photos(&g), [format!("photo {ann} Some(4)")]);
+        assert!(version().is_some());
+        assert_eq!(store.own_photo(id).unwrap(), Some((b"jpeg".to_vec(), version())));
+        block(sync(&store, acct, &g, 3)).unwrap();
+        assert_eq!(photos(&g).len(), 1, "not again");
+        // Something else changed there meanwhile comes with the answer.
+        g.edit(&ann, |p| p["organizations"][0]["name"] = json!("Fabrikam"));
+        store.set_own_photo(id, Some(b"")).unwrap();
+        block(sync(&store, acct, &g, 4)).unwrap();
+        assert_eq!(photos(&g)[1], format!("photo {ann} None"), "taken away");
+        assert_eq!((version(), store.card(id).unwrap().unwrap().company.as_str()), (None, "Fabrikam"));
+        // Not reached: said, kept and tried again; the rest syncs.
+        *g.photo_fails.borrow_mut() = Some(PeopleError::Other(anyhow!("network")));
+        store.set_own_photo(id, Some(b"next")).unwrap();
+        g.add("Bob", "bob@x.com", "work");
+        let r = block(sync(&store, acct, &g, 5)).unwrap();
+        assert_eq!((r.added, r.sent), (1, 0));
+        assert!(r.photo_error.unwrap().contains("Ann hasn't been sent yet"));
+        assert_eq!(block(sync(&store, acct, &g, 6)).unwrap(), SyncReport { sent: 1, changed: 0, ..Default::default() });
+        // Refused: said, and not tried again.
+        *g.photo_fails.borrow_mut() = Some(PeopleError::Refused("too small".into()));
+        store.set_own_photo(id, Some(b"bad")).unwrap();
+        assert!(block(sync(&store, acct, &g, 7)).unwrap().photo_error.unwrap().contains("didn't take the picture chosen for Ann"));
+        assert_eq!(store.own_photo(id).unwrap(), None);
+        assert_eq!(block(sync(&store, acct, &g, 8)).unwrap(), SyncReport::default());
+        // A new contact's goes after it's made there.
+        let new = store.save_card(Card { name: "Kid".into(), ..Default::default() }).unwrap();
+        store.save_card_link(&new_link(new, acct, &[])).unwrap();
+        store.set_own_photo(new, Some(b"kid")).unwrap();
+        assert_eq!(block(sync(&store, acct, &g, 9)).unwrap().sent, 2);
+        store.delete_card(new).unwrap();
+        assert_eq!(store.own_photo(new).unwrap(), None, "goes with the contact");
         let _ = std::fs::remove_dir_all(dir);
     }
 

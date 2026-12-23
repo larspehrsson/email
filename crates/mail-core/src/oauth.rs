@@ -355,7 +355,7 @@ pub async fn graph_get(auth: &str, path: &str) -> Result<(u16, String)> {
 
 /// One HTTPS request (HTTP/1.1, a new connection each time); its status and body.
 pub(crate) async fn https(host: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Result<(u16, String)> {
-    let (status, _, body) = https_raw(host, method, path, headers, body, None).await?;
+    let (status, _, body) = https_raw(host, method, path, headers, body.as_bytes(), None).await?;
     Ok((status, String::from_utf8_lossy(&body).into_owned()))
 }
 
@@ -370,7 +370,7 @@ pub(crate) async fn https_raw(
     method: &str,
     path: &str,
     headers: &[(&str, &str)],
-    body: &str,
+    body: &[u8],
     activity: Option<&crate::imap::Activity>,
 ) -> Result<(u16, String, Vec<u8>)> {
     let tcp = tokio::time::timeout(Duration::from_secs(20), crate::net::connect(host, 443))
@@ -384,10 +384,11 @@ pub(crate) async fn https_raw(
         request.push_str(&format!("{k}: {v}\r\n"));
     }
     request.push_str(&format!(
-        "Content-Length: {}\r\nAccept: application/json\r\nConnection: close\r\nUser-Agent: Email\r\n\r\n{body}",
+        "Content-Length: {}\r\nAccept: application/json\r\nConnection: close\r\nUser-Agent: Email\r\n\r\n",
         body.len()
     ));
-    exchange(&mut tls, host, request.as_bytes(), activity).await
+    let request = [request.as_bytes(), body].concat();
+    exchange(&mut tls, host, &request, activity).await
 }
 
 /// Send `request` over `tls` and read the whole answer (see `https_raw`).

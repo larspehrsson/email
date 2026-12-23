@@ -383,6 +383,8 @@ export interface GoogleLink {
   count: number;
   /** its groups, in the order shown (My Contacts, Starred, then the user's own by name) */
   groups: ContactGroup[];
+  /** what can be done here with its contacts' pictures (missing: anything) */
+  photos?: 'any' | 'change' | 'none';
 }
 /** A value with Google's name for its kind ("Mobile", "Work"; may be empty). */
 export interface Labeled {
@@ -999,6 +1001,7 @@ export interface CommandMap {
   account_logos: { args: undefined; ret: { accountId: number; dataUrl: string }[] };
   google_status: { args: undefined; ret: GoogleStatus };
   contact_details: { args: { cardId: number }; ret: ContactDetails | null };
+  set_card_photo: { args: { cardId: number; dataUrl: string | null }; ret: void };
   message_source: { args: { id: number }; ret: string };
   mcp_status: { args: undefined; ret: McpStatus };
   set_mcp_settings: { args: { settings: McpSettings }; ret: void };

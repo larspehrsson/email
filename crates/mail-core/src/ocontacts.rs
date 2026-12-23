@@ -252,11 +252,15 @@ pub fn photo_version(c: &Value) -> Option<String> {
 #[allow(async_fn_in_trait)]
 pub trait Calls {
     async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value>;
+    async fn put_jpeg(&self, path: &str, jpeg: &[u8]) -> Result<()>;
 }
 
 impl Calls for crate::graph::Graph {
     async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
         crate::graph::Graph::call(self, method, path, body).await
+    }
+    async fn put_jpeg(&self, path: &str, jpeg: &[u8]) -> Result<()> {
+        self.request("PUT", path, Some(("image/jpeg", jpeg)), &Default::default()).await.map(|_| ())
     }
 }
 
@@ -316,6 +320,8 @@ fn failed(e: anyhow::Error) -> PeopleError {
         PeopleError::NotFound
     } else if let Some(s) = e.downcast_ref::<crate::oauth::SignInNeeded>() {
         PeopleError::SignIn(s.0.clone())
+    } else if e.downcast_ref::<crate::graph::GraphRejected>().is_some() {
+        PeopleError::Refused(format!("{e:#}"))
     } else {
         PeopleError::Other(e)
     }
@@ -372,6 +378,9 @@ impl<C: Calls> PeopleApi for OutlookApi<C> {
     fn etag(&self, p: &Value) -> Option<String> {
         p["changeKey"].as_str().map(str::to_string)
     }
+    fn photo_version(&self, p: &Value) -> String {
+        photo_version(p).unwrap_or_default()
+    }
     fn deleted(&self, p: &Value) -> bool {
         !p["@removed"].is_null()
     }
@@ -400,7 +409,7 @@ impl<C: Calls> PeopleApi for OutlookApi<C> {
         };
         let v = match self.call("GET", &at.path, None).await {
             // Where the default folder doesn't go by that name.
-            Err(PeopleError::NotFound | PeopleError::Other(_)) if at.path == whole(DEFAULT_FOLDER) => {
+            Err(PeopleError::NotFound | PeopleError::Refused(_) | PeopleError::Other(_)) if at.path == whole(DEFAULT_FOLDER) => {
                 self.call("GET", &format!("/v1.0/me/contacts/delta?$select={FIELDS}"), None).await?
             }
             r => r?,
@@ -443,6 +452,12 @@ impl<C: Calls> PeopleApi for OutlookApi<C> {
 
     async fn delete(&self, resource: &str) -> Result<(), PeopleError> {
         self.call("DELETE", &contact_path(resource), None).await.map(|_| ())
+    }
+
+    async fn set_photo(&self, resource: &str, jpeg: Option<&[u8]>) -> Result<Value, PeopleError> {
+        let Some(jpeg) = jpeg else { return Err(PeopleError::Refused("Outlook doesn't let other apps take a contact's picture away.".into())) };
+        self.0.put_jpeg(&photo_path(resource), jpeg).await.map_err(failed)?;
+        self.get(resource).await
     }
 
     /// The categories its contacts are in: Outlook's whole list is mostly for mail.
@@ -587,6 +602,12 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         }
+        async fn put_jpeg(&self, path: &str, jpeg: &[u8]) -> Result<()> {
+            let cid = path.strip_prefix("/v1.0/me/contacts/").and_then(|p| p.strip_suffix("/photo/$value")).unwrap().replace("%3D", "=");
+            self.sent.borrow_mut().push(("PUT".into(), json!(jpeg.len())));
+            self.edit(&cid, json!({}));
+            Ok(())
+        }
     }
 
     fn jane() -> Value {
@@ -720,6 +741,25 @@ mod tests {
         assert_eq!(c["emailAddresses"][0]["name"], "Jane D.", "an address keeps its name");
         assert_eq!(c["emailAddresses"][1], json!({ "address": "jane.roe@example.net", "name": "Jane Q. Roe" }));
         assert_eq!(sync(&store, a, &m), SyncReport::default(), "and it doesn't echo");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pictures_chosen_here() {
+        let (dir, store, a) = setup("photos");
+        let m = Mailbox::default();
+        let j = m.add("contacts", jane());
+        sync(&store, a, &m);
+        let id = store.cards().unwrap()[0].id;
+        store.set_own_photo(id, Some(b"jpeg")).unwrap();
+        assert_eq!(sync(&store, a, &m).sent, 1);
+        assert_eq!(*m.sent.borrow(), [("PUT".to_string(), json!(4))]);
+        // The contact's version once it has it: a later one there is asked for its picture.
+        assert_eq!(store.own_photo(id).unwrap(), Some((b"jpeg".to_vec(), photo_version(&m.get(&j)))));
+        assert_eq!(sync(&store, a, &m), SyncReport::default());
+        use gcontacts::{LinkKind, PhotoEdits};
+        assert_eq!(PhotoEdits::of(LinkKind::Outlook, "john.doe@example.com"), PhotoEdits::Change);
+        assert_eq!(PhotoEdits::of(LinkKind::Outlook, "john.doe@outlook.com"), PhotoEdits::None);
         let _ = std::fs::remove_dir_all(dir);
     }
 

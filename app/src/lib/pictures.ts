@@ -35,6 +35,23 @@ export async function scalePicture(
   return { src, width: shown, height: Math.round((shown * h) / w) };
 }
 
+/** `file` as a contact's picture: its middle, square, at most 512 px, a JPEG on white (what
+ *  Google and Outlook take). */
+export async function contactPicture(file: Blob): Promise<string> {
+  const img = await loadPicture(file);
+  const side = Math.min(img.naturalWidth, img.naturalHeight);
+  if (!side) throw new Error(t('pictures.unreadable'));
+  const px = Math.min(512, side);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = px;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, px, px);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, px, px);
+  return canvas.toDataURL('image/jpeg', 0.9);
+}
+
 /** A file as a loaded picture. Read as a data: URL: the app's content policy allows pictures
  *  from data: (not blob:, which a browser tab would take but the app's window refuses). */
 export async function loadPicture(file: Blob): Promise<HTMLImageElement> {

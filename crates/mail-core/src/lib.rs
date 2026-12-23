@@ -3052,16 +3052,69 @@ impl Core {
     /// one of theirs, or not synced yet). Its picture is fetched the first time (and again when it
     /// changes there), then kept.
     pub async fn contact_details(&self, card_id: i64) -> Result<Option<gcontacts::Details>> {
-        let Some(l) = self.store.card_link(card_id)? else { return Ok(None) };
-        let Some(raw) = &l.raw else { return Ok(None) };
+        let l = self.store.card_link(card_id)?;
+        let Some((l, raw)) = l.as_ref().and_then(|l| Some((l, l.raw.as_ref()?))) else {
+            // Kept only here (or not sent yet): only a picture chosen for it.
+            let photo = self.photo_of(card_id).await?.map(|i| i.data_url());
+            return Ok(photo.map(|p| gcontacts::Details { photo: Some(p), ..Default::default() }));
+        };
         let person: serde_json::Value = serde_json::from_str(raw)?;
         let mut d = if self.is_outlook(l.account_id) {
             ocontacts::details(&person, oauth::personal_address(&self.account(l.account_id)?.email))
         } else {
             gcontacts::details(&person)
         };
-        d.photo = self.card_photo(&l, &person).await?.map(|i| i.data_url());
+        d.photo = self.photo_of(card_id).await?.map(|i| i.data_url());
         Ok(Some(d))
+    }
+
+    /// A contact's picture: the one chosen here, until Google or Outlook has another; else theirs.
+    async fn photo_of(&self, card_id: i64) -> Result<Option<icons::Icon>> {
+        let link = self.store.card_link(card_id)?;
+        let person: Option<serde_json::Value> = link.as_ref().and_then(|l| serde_json::from_str(l.raw.as_deref()?).ok());
+        if let Some((data, sent)) = self.store.own_photo(card_id)? {
+            let there = match (&link, &person) {
+                (Some(l), Some(p)) if self.is_outlook(l.account_id) => ocontacts::photo_version(p).unwrap_or_default(),
+                (Some(_), Some(p)) => gcontacts::photo_url(p).unwrap_or_default(),
+                _ => String::new(),
+            };
+            if link.is_none() || sent.is_none_or(|s| s == there) {
+                return Ok((!data.is_empty()).then(|| icons::Icon { mime: "image/jpeg".into(), data }));
+            }
+        }
+        match (&link, &person) {
+            (Some(l), Some(p)) => self.card_photo(l, p).await,
+            _ => Ok(None),
+        }
+    }
+
+    /// Choose a contact's picture (a JPEG as a data: URL), or None to take it away; a linked
+    /// contact's goes to Google or Outlook at the next sync.
+    pub fn set_card_photo(&self, card_id: i64, data_url: Option<&str>) -> Result<()> {
+        let link = self.store.card_link(card_id)?;
+        if let Some(l) = &link
+            && self.is_outlook(l.account_id)
+        {
+            match gcontacts::PhotoEdits::of(gcontacts::LinkKind::Outlook, &self.account(l.account_id)?.email) {
+                gcontacts::PhotoEdits::None => bail!("Microsoft doesn't let other apps change the pictures of contacts in a personal account. Change it in Outlook."),
+                gcontacts::PhotoEdits::Change if data_url.is_none() => bail!("Outlook doesn't let other apps take a contact's picture away. Remove it in Outlook, or choose another."),
+                _ => {}
+            }
+        }
+        let Some(url) = data_url else {
+            // Nothing to tell anyone where there's no contact but this one.
+            let there = link.is_some_and(|l| l.resource.is_some());
+            return self.store.set_own_photo(card_id, there.then_some(&[][..]));
+        };
+        let data = url
+            .strip_prefix("data:image/jpeg;base64,")
+            .and_then(|b| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b).ok())
+            .filter(|d| icons::sniff(d) == Some("image/jpeg"))
+            .ok_or_else(|| anyhow!("That isn't a picture the app can use."))?;
+        if data.len() > 2 * 1024 * 1024 {
+            bail!("That picture is too big.");
+        }
+        self.store.set_own_photo(card_id, Some(&data))
     }
 
     /// A Google contact's own picture: kept once fetched (`card_photos`), fetched again when
@@ -3096,11 +3149,8 @@ impl Core {
 
     /// The picture of the Google (or Outlook) contact with this address, if they have one of their own.
     async fn contact_photo(&self, addr: &str) -> Result<Option<String>> {
-        for card_id in self.store.google_cards_with_email(addr)? {
-            let Some(l) = self.store.card_link(card_id)? else { continue };
-            let Some(raw) = &l.raw else { continue };
-            let person: serde_json::Value = serde_json::from_str(raw)?;
-            if let Some(icon) = self.card_photo(&l, &person).await? {
+        for card_id in self.store.pictured_cards_with_email(addr)? {
+            if let Some(icon) = self.photo_of(card_id).await? {
                 return Ok(Some(icon.data_url()));
             }
         }
@@ -3139,7 +3189,13 @@ impl Core {
         }
         .await;
         match &result {
-            Ok(r) => tracing::info!(account_id, sent = r.sent, added = r.added, changed = r.changed, removed = r.removed, service, "contacts synced"),
+            Ok(r) => {
+                if let Some(why) = &r.photo_error {
+                    tracing::warn!(account_id, service, "contacts: {why}");
+                    let _ = self.store.set_google_sync(account_id, None, None, Some(why));
+                }
+                tracing::info!(account_id, sent = r.sent, added = r.added, changed = r.changed, removed = r.removed, service, "contacts synced")
+            }
             Err(e) => {
                 tracing::warn!(account_id, service, "contacts: {e:#}");
                 let why = if e.downcast_ref::<gcontacts::PeopleError>().is_some_and(|p| matches!(p, gcontacts::PeopleError::SignIn(_))) {

@@ -2025,6 +2025,13 @@ export const en = {
     removePhone: 'Remove phone {n}',
     addPhone: '+ Add a phone number',
     outlookPhones: 'Outlook keeps up to {count} phone numbers.',
+    addPhoto: 'Add a picture',
+    changePhoto: 'Change the picture',
+    choosePhoto: 'Choose a picture…',
+    removePhoto: 'Remove picture',
+    photoUnreadable: "That file couldn't be read as a picture. Choose a PNG, JPEG, GIF or WebP file.",
+    photoInOutlook: "Microsoft doesn't let other apps change the pictures of contacts in a personal account. Change it in Outlook.",
+    photoRemoveInOutlook: "Change the picture. (To have none, remove it in Outlook: other apps can't.)",
     /** What Google (or Outlook) has beyond these fields, shown only. */
     fromGoogle: 'From Google Contacts',
     fromOutlook: 'From Outlook',

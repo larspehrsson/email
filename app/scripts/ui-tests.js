@@ -9951,6 +9951,115 @@ describe('writing help', () => {
 });
 
 describe('address book', () => {
+  /** A picture w × h, its middle `mid`, the rest red. */
+  const pictureFile = async (page, w, h, mid) => {
+    const png = await page.evaluate(
+      ([w, h, mid]) => {
+        const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+        const x = c.getContext('2d');
+        x.fillStyle = '#f00';
+        x.fillRect(0, 0, w, h);
+        x.fillStyle = mid;
+        const side = Math.min(w, h);
+        x.fillRect((w - side) / 2, (h - side) / 2, side, side);
+        return c.toDataURL('image/png').split(',')[1];
+      },
+      [w, h, mid],
+    );
+    return { name: 'me.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') };
+  };
+  const kept = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('mock.cardPhotos') ?? '{}'));
+  const button = (page, name) => page.locator('.ct-detail').getByRole('button', { name, exact: true });
+
+  test('a contact\'s picture: chosen, canceled, changed and taken away', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('button[aria-label="Address book"]').click();
+      await page.locator('button[aria-label="New contact"]').click();
+      await fillName(page, 'Jane', 'Doe');
+      await page.locator('input[aria-label="Email 1"]').fill('jane.doe@example.com');
+      const input = page.locator('.ct-pic input[type="file"]');
+      // With a new contact: its middle, square, a JPEG of a sensible size.
+      await input.setInputFiles(await pictureFile(page, 1600, 800, '#00f'));
+      const pic = page.locator('.ct-photo');
+      await pic.waitFor();
+      await button(page, 'Save').click();
+      await button(page, 'Edit').waitFor();
+      await pic.waitFor();
+      const seen = await pic.evaluate((i) => {
+        const c = Object.assign(document.createElement('canvas'), { width: i.naturalWidth, height: i.naturalHeight });
+        c.getContext('2d').drawImage(i, 0, 0);
+        const [r, , b] = c.getContext('2d').getImageData(3, 3, 1, 1).data;
+        return { type: i.src.slice(0, 15), w: i.naturalWidth, h: i.naturalHeight, blue: b > 200 && r < 60 };
+      });
+      assert.deepEqual(seen, { type: 'data:image/jpeg', w: 512, h: 512, blue: true });
+      assert.equal(await page.locator('.ct-pic-edit').count(), 0, 'only in the form');
+      // Changed, then canceled: the one there was. The picture is where it was all along.
+      const first = await pic.getAttribute('src');
+      const at = await pic.boundingBox();
+      await editContact(page);
+      assert.ok(await button(page, 'Save').isDisabled());
+      assert.deepEqual(await pic.boundingBox(), at);
+      await input.setInputFiles(await pictureFile(page, 40, 40, '#0f0'));
+      await page.waitForFunction((was) => document.querySelector('.ct-photo').src !== was, first);
+      await button(page, 'Cancel').click();
+      assert.equal(await pic.getAttribute('src'), first);
+      // Not a picture: said, and nothing changed.
+      await editContact(page);
+      await input.setInputFiles({ name: 'x.png', mimeType: 'image/png', buffer: Buffer.from('no') });
+      await hasText(page.locator('.ct-msg'), "That file couldn't be read as a picture. Choose a PNG, JPEG, GIF or WebP file.", 'said');
+      assert.equal(await pic.getAttribute('src'), first);
+      // Taken away.
+      await button(page, 'Change the picture').click();
+      await page.locator('.ctx-menu').getByText('Remove picture').click();
+      await pic.waitFor({ state: 'detached' });
+      await button(page, 'Save').click();
+      await button(page, 'Edit').waitFor();
+      assert.equal(await pic.count(), 0);
+      assert.deepEqual(Object.values(await kept(page)), [null]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a contact\'s picture in Outlook: changed but not taken away; in a personal account, neither', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    try {
+      const connect = (personal) =>
+        page.evaluate((personal) => {
+          localStorage.setItem('mock.google', JSON.stringify({ clientId: null, builtIn: true, links: [{ accountId: 3, kind: 'outlook', googleEmail: 'john@example.net', photos: personal ? 'none' : 'change', synced: 1, error: null, count: 1, groups: [] }] }));
+          localStorage.setItem('mock.cards', JSON.stringify([{ id: 1, name: 'Mary Major', emails: ['mary.major@example.com'], phones: [], company: '', notes: '', google: 3, groups: [] }]));
+        }, personal);
+      const show = async () => {
+        await page.reload();
+        await page.locator('.row:visible, .ct-row:visible').first().waitFor();
+        if (!(await page.locator('.ct-list').count())) await page.locator('.sidebar [aria-label="Address book"]').click();
+        await page.locator('.ct-row', { hasText: 'Mary Major' }).click();
+        await page.locator('.ct-photo').waitFor();
+        await editContact(page);
+      };
+      await connect(false);
+      await show();
+      const change = button(page, 'Change the picture');
+      assert.match(await change.getAttribute('title'), /remove it in Outlook/);
+      assert.equal(await change.getAttribute('aria-haspopup'), null, 'straight to choosing a file');
+      await page.locator('.ct-pic input[type="file"]').setInputFiles(await pictureFile(page, 40, 40, '#00f'));
+      await page.locator('.ct-photo[src^="data:image/jpeg"]').waitFor();
+      await button(page, 'Save').click();
+      await button(page, 'Edit').waitFor();
+      assert.match(await page.locator('.ct-photo').getAttribute('src'), /^data:image\/jpeg/);
+      assert.match((await kept(page))[1], /^data:image\/jpeg/);
+      await connect(true);
+      await show();
+      assert.equal(await page.locator('.ct-pic-edit').count(), 0);
+      assert.match(await page.locator('.ct-pic').getAttribute('title'), /Change it in Outlook/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a contact with no mail: the search finds none and the reader empties; a folder goes back to mail', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

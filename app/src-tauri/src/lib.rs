@@ -602,6 +602,12 @@ async fn contact_details(core: State<'_, Arc<Core>>, card_id: i64) -> Res<Option
     core.inner().clone().contact_details(card_id).await.map_err(err)
 }
 
+/// Choose a contact's picture (a JPEG as a data: URL; null: none).
+#[tauri::command]
+async fn set_card_photo(core: State<'_, Arc<Core>>, card_id: i64, data_url: Option<String>) -> Res<()> {
+    core.set_card_photo(card_id, data_url.as_deref()).map_err(err)
+}
+
 /// Sync one account's Google contacts (null: all); whether anything changed here.
 #[tauri::command]
 async fn google_sync(core: State<'_, Arc<Core>>, account_id: Option<i64>) -> Res<bool> {
@@ -2478,6 +2484,7 @@ pub fn run() {
             outlook_contacts_connect,
             google_sync,
             contact_details,
+            set_card_photo,
             set_account_logo,
             remote_senders,
             domain_rules,

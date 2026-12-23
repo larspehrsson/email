@@ -185,6 +185,8 @@ export const api = {
   googleSync: (accountId: number | null): Promise<boolean> => call('google_sync', { accountId }),
   /** A Google or Outlook contact's photo, title, addresses, birthday…; null for one kept only here. */
   contactDetails: (cardId: number): Promise<ContactDetails | null> => call('contact_details', { cardId }),
+  /** Choose a contact's picture (a JPEG as a data: URL; null: take it away). */
+  setCardPhoto: (cardId: number, dataUrl: string | null): Promise<void> => call('set_card_photo', { cardId, dataUrl }),
   setAccountLogo: (accountId: number, dataUrl: string | null): Promise<void> => call('set_account_logo', { accountId, dataUrl }),
   /** A sender's picture (data: URL) from their domain; null when there's none. */
   /** `scope`: whose pictures may be looked up (Settings › General › Sender pictures). */

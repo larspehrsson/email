@@ -355,6 +355,17 @@ CREATE TABLE IF NOT EXISTS contact_groups (
     name       TEXT NOT NULL,
     PRIMARY KEY (account_id, resource)
 );
+-- A contact's picture chosen here (a JPEG; empty: none, where there was one). Shown in place of
+-- the service's until that has another; `sent`: which version it became there (NULL: not sent
+-- yet, or a contact kept only here).
+CREATE TABLE IF NOT EXISTS card_own_photos (
+    card_id INTEGER PRIMARY KEY,
+    data    BLOB NOT NULL,
+    sent    TEXT
+);
+CREATE TRIGGER IF NOT EXISTS card_own_photos_del AFTER DELETE ON address_book BEGIN
+    DELETE FROM card_own_photos WHERE card_id = OLD.id;
+END;
 -- A card's first and last name. `name`: the whole name they're for; a build from before this
 -- table changes only that one, and then they're worked out again.
 CREATE TABLE IF NOT EXISTS card_names (
@@ -6532,10 +6543,13 @@ impl Store {
         )?;
         Ok(stmt
             .query_map([], |r| {
+                let kind = if r.get::<_, Option<bool>>(6)?.unwrap_or(false) { crate::gcontacts::LinkKind::Outlook } else { crate::gcontacts::LinkKind::Google };
+                let google_email: String = r.get(1)?;
                 Ok(crate::gcontacts::GoogleLink {
                     account_id: r.get(0)?,
-                    kind: if r.get::<_, Option<bool>>(6)?.unwrap_or(false) { crate::gcontacts::LinkKind::Outlook } else { crate::gcontacts::LinkKind::Google },
-                    google_email: r.get(1)?,
+                    kind,
+                    photos: crate::gcontacts::PhotoEdits::of(kind, &google_email),
+                    google_email,
                     sync_token: r.get(2)?,
                     synced: r.get(3)?,
                     error: r.get(4)?,
@@ -6638,18 +6652,51 @@ impl Store {
             .optional()?)
     }
 
-    /// The Google contacts (cards linked to Google) with this address, oldest first: whose
-    /// picture a sender gets.
-    pub fn google_cards_with_email(&self, addr: &str) -> Result<Vec<i64>> {
+    /// The contacts that may have a picture of their own (Google's, Outlook's, or one chosen
+    /// here) with this address, oldest first: whose picture a sender gets.
+    pub fn pictured_cards_with_email(&self, addr: &str) -> Result<Vec<i64>> {
         let db = self.rdb();
         let mut stmt = db.prepare_cached(
-            "SELECT b.id FROM address_book b JOIN card_links l ON l.card_id = b.id
-             WHERE l.raw IS NOT NULL
+            "SELECT b.id FROM address_book b LEFT JOIN card_links l ON l.card_id = b.id
+             WHERE (l.raw IS NOT NULL OR EXISTS (SELECT 1 FROM card_own_photos p WHERE p.card_id = b.id))
                AND EXISTS (SELECT 1 FROM json_each(b.emails) j WHERE lower(j.value) = lower(?1))
              ORDER BY b.id",
         )?;
         let ids = stmt.query_map([addr.trim()], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         Ok(ids)
+    }
+
+    /// The picture chosen here for a contact (empty: none), and the version it became when sent.
+    pub fn own_photo(&self, card_id: i64) -> Result<Option<(Vec<u8>, Option<String>)>> {
+        Ok(self
+            .rdb()
+            .query_row("SELECT data, sent FROM card_own_photos WHERE card_id=?1", [card_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?)
+    }
+
+    /// Choose a contact's picture (empty: none), to send at the next sync; None: forget the choice.
+    pub fn set_own_photo(&self, card_id: i64, jpeg: Option<&[u8]>) -> Result<()> {
+        match jpeg {
+            Some(data) => self.db().execute("INSERT OR REPLACE INTO card_own_photos (card_id, data, sent) VALUES (?1, ?2, NULL)", params![card_id, data])?,
+            None => self.db().execute("DELETE FROM card_own_photos WHERE card_id=?1", [card_id])?,
+        };
+        Ok(())
+    }
+
+    /// An account's contacts with a picture to send: (card, contact there, the picture).
+    pub fn photos_to_send(&self, account_id: i64) -> Result<Vec<(i64, String, Vec<u8>)>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached(
+            "SELECT p.card_id, l.resource, p.data FROM card_own_photos p JOIN card_links l ON l.card_id = p.card_id
+             WHERE l.account_id = ?1 AND l.resource IS NOT NULL AND p.sent IS NULL ORDER BY p.card_id",
+        )?;
+        Ok(stmt.query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// `jpeg` was sent, and is `version` there; unless another was chosen meanwhile.
+    pub fn photo_sent(&self, card_id: i64, jpeg: &[u8], version: &str) -> Result<()> {
+        self.db().execute("UPDATE card_own_photos SET sent=?3 WHERE card_id=?1 AND data=?2", params![card_id, jpeg, version])?;
+        Ok(())
     }
 
     /// A contact's picture as fetched: (the url it came from, its type, the image).

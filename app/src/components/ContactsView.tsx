@@ -9,13 +9,14 @@ import { chipsOf as chips, inSource, STARRED, where } from '../lib/contactSource
 import { hint } from '../lib/shortcuts';
 import { intlLocale, t } from '../locales';
 import { accounts, setMainView, setSearchQuery, setSearchScope } from '../state';
-import { senderPictures } from '../lib/senderIcons';
+import { forgetSenderIcons, senderPictures } from '../lib/senderIcons';
+import { contactPicture } from '../lib/pictures';
 import { addressMenu } from './AddressMenu';
 import { Avatar } from './Avatar';
-import { googleStatus, isOutlook, OUTLOOK_MAX, reloadGoogleStatus, syncGoogle, syncGoogleSoon } from '../lib/googleContacts';
+import { googleLink, googleStatus, isOutlook, OUTLOOK_MAX, reloadGoogleStatus, syncGoogle, syncGoogleSoon } from '../lib/googleContacts';
 import { confirmDialog } from './Actions';
 import { openContextMenu } from './ContextMenu';
-import { CloseIcon, PeopleIcon, PlusIcon, SlidersIcon } from './Icons';
+import { CloseIcon, ImageIcon, PeopleIcon, PlusIcon, SlidersIcon } from './Icons';
 import { focusSearch } from './SearchBar';
 
 // The address book, a view of its own: everyone kept, searchable, in the list pane
@@ -66,12 +67,18 @@ const shown = createRoot(() =>
 );
 
 const key = (c: Card | null) => JSON.stringify(c);
-const dirty = () => !!form() && key(form()) !== saved();
+/** A picture chosen in the form and not saved yet (null: taken away; undefined: as it was). */
+const [photoEdit, setPhotoEdit] = createSignal<string | null | undefined>(undefined);
+/** What can be done with the contact's picture: Outlook doesn't let other apps take one away,
+ *  nor (in a personal account) change it. */
+const photos = () => (form()?.google == null ? 'any' : (googleLink(form()!.google!)?.photos ?? 'any'));
+const newPhoto = () => (photos() === 'none' ? undefined : photoEdit());
+const dirty = () => !!form() && (key(form()) !== saved() || newPhoto() !== undefined);
 /** Something written and not saved: kept while another view is open. (Not a new contact with
  *  nothing in it yet.) */
 const unfinished = () => {
   const f = form();
-  return !!f && dirty() && (f.id !== 0 || [f.first, f.last, f.company, f.notes, ...f.emails, ...f.phones].some((x) => x.trim()));
+  return !!f && dirty() && (f.id !== 0 || !!newPhoto() || [f.first, f.last, f.company, f.notes, ...f.emails, ...f.phones].some((x) => x.trim()));
 };
 /** A card as the form holds it: a copy, with a line to type an address in. */
 const forForm = (c: Card): Card => ({ ...c, emails: c.emails.length ? [...c.emails] : [''], phones: [...c.phones] });
@@ -82,6 +89,7 @@ function choose(c: Card | null) {
     setSaved(key(copy));
     setMsg(null);
     setEditing(false);
+    setPhotoEdit(undefined);
   });
 }
 /** The contact shown was changed elsewhere (a sync, another window): show it as it is now. What's
@@ -138,14 +146,14 @@ async function pick(c: Card) {
 
 const set = (patch: Partial<Card>) => form() && setForm({ ...form()!, ...patch });
 
-// What Google or Outlook has beyond these fields (photo, title, addresses, birthday…), for a
-// contact of theirs: shown, and edited there. Fetched again when another contact is chosen, and
+// What Google or Outlook has beyond these fields (title, addresses, birthday…), for a contact of
+// theirs: shown, and edited there; and any contact's photo. Fetched again when another contact is chosen, and
 // when the cards change (a sync brought something in).
 // A resource keeps its last value while it has nothing to fetch (a new contact) or is
 // fetching another's: shown only when it's this contact's.
 const [fetched, { refetch: refetchDetails }] = createRoot(() =>
   createResource(
-    () => (form()?.google != null && form()!.id ? form()!.id : null),
+    () => form()?.id || null,
     async (id, { value }: { value: { id: number; d: ContactDetails | null } | undefined }) => {
       const now = { id, d: await api.contactDetails(id).catch(() => null) };
       // The same again: nothing on screen is redrawn.
@@ -155,8 +163,31 @@ const [fetched, { refetch: refetchDetails }] = createRoot(() =>
 );
 const details = () => {
   const f = fetched();
-  return f && form()?.google != null && f.id === form()?.id ? f.d : null;
+  return f && f.id === form()?.id ? f.d : null;
 };
+/** The picture just saved, until `details` has it. */
+const [photoKept, setPhotoKept] = createSignal<{ id: number; photo: string | null } | null>(null);
+/** The picture to show: the one just chosen, else the contact's. */
+const photo = () => {
+  const chosen = newPhoto();
+  if (chosen !== undefined) return chosen;
+  const kept = photoKept();
+  return kept && kept.id === form()?.id ? kept.photo : (details()?.photo ?? null);
+};
+/** Something to take away: the contact's picture where that's allowed, or the one just chosen. */
+const canRemovePhoto = () => !!photo() && (photos() === 'any' || !!newPhoto());
+const removePhoto = () => setPhotoEdit(photos() === 'any' && details()?.photo ? null : undefined);
+async function choosePhoto(file: File) {
+  const id = form()?.id;
+  try {
+    const src = await contactPicture(file);
+    if (form()?.id !== id || !editing()) return;
+    setMsg(null);
+    setPhotoEdit(src);
+  } catch {
+    setMsg(t('addressBook.photoUnreadable'));
+  }
+}
 /** Google's or Outlook's kind ("Mobile", "Work") for an address or number as typed here. */
 const kindOf = (list: Labeled[] | undefined, value: string) => {
   const v = value.trim().toLowerCase();
@@ -176,7 +207,10 @@ async function save() {
     // A new one made while looking at a group of the account it goes in: in that group.
     const s = where();
     const groups = f.id === 0 ? (s.kind === 'group' && f.google === s.id ? [s.group] : []) : f.groups;
-    const id = await api.saveCard({ ...f, emails: f.emails.filter((e) => e.trim()), phones: f.phones.filter((p) => p.trim()), groups });
+    const chosen = newPhoto();
+    // (Only the picture: the contact itself isn't sent again.)
+    const same = f.id !== 0 && key(f) === saved();
+    const id = same ? f.id : await api.saveCard({ ...f, emails: f.emails.filter((e) => e.trim()), phones: f.phones.filter((p) => p.trim()), groups });
     if (f.id === 0) {
       try {
         localStorage.setItem('contacts.saveIn', String(f.google ?? 0));
@@ -184,11 +218,26 @@ async function save() {
         /* only a convenience */
       }
     }
+    // The contact is saved even if its picture can't be: said, on its card.
+    let failed: string | null = null;
+    if (chosen !== undefined) {
+      try {
+        await api.setCardPhoto(id, chosen);
+        setPhotoKept({ id, photo: chosen });
+        forgetSenderIcons(f.emails);
+      } catch (e) {
+        failed = errorMessage(e);
+      }
+    }
     if (f.google != null) syncGoogleSoon(f.google);
-    await reloadCards();
+    if (!same) await reloadCards();
     choose(cards().find((c) => c.id === id) ?? null);
-    setMsg(t('addressBook.saved'));
+    setMsg(failed ?? t('addressBook.saved'));
     queueMicrotask(() => editButton?.focus());
+    if (chosen !== undefined && !failed) {
+      await refetchDetails();
+      setPhotoKept(null);
+    }
   } catch (e) {
     setMsg(errorMessage(e));
   }
@@ -279,7 +328,7 @@ export function ContactsSession() {
       const c = cards().find((x) => x.id === f.id);
       if (c) {
         follow(c);
-        if (c.google != null) void refetchDetails();
+        void refetchDetails();
       } else if (!dirty()) choose(sorted()[0] ?? null);
     }, { defer: true }),
   );
@@ -289,6 +338,65 @@ export function ContactsSession() {
 
 /** A contact's circle: with no address, a color from the name (not the same for all of them). */
 const face = (c: Card) => ({ name: c.name || c.company || null, addr: c.emails[0] || c.name || c.company, noPicture: !c.emails[0] });
+
+/** The contact's picture, or their circle; in the form, a button to change it. */
+function Picture() {
+  let file!: HTMLInputElement;
+  // As saved: what's typed doesn't change the circle.
+  const kept = () => cards().find((c) => c.id === form()?.id);
+  const picture = (
+    <Show
+      when={photo()}
+      fallback={
+        <Show when={kept()} keyed fallback={<span class="ct-no-face"><PeopleIcon size={30} /></span>}>
+          {(c) => <Avatar {...face(c)} noPicture={face(c).noPicture || newPhoto() === null} vouched size={72} class="ct-face" />}
+        </Show>
+      }
+    >
+      {(src) => <img class="ct-photo" src={src()} alt="" />}
+    </Show>
+  );
+  const open = (e: MouseEvent & { currentTarget: HTMLElement }) => {
+    if (!canRemovePhoto()) return file.click();
+    const r = e.currentTarget.getBoundingClientRect();
+    e.stopPropagation();
+    openContextMenu(new MouseEvent('click', { clientX: r.left, clientY: r.bottom + 4 }), [
+      { label: t('addressBook.choosePhoto'), run: () => file.click() },
+      { label: t('addressBook.removePhoto'), run: removePhoto },
+    ]);
+  };
+  const label = () => t(photo() ? 'addressBook.changePhoto' : 'addressBook.addPhoto');
+  return (
+    <div class="ct-pic" title={editing() && photos() === 'none' ? t('addressBook.photoInOutlook') : undefined}>
+      {picture}
+      <Show when={editing() && photos() !== 'none'}>
+        <button
+          class="ct-pic-edit"
+          aria-label={label()}
+          aria-haspopup={canRemovePhoto() ? 'menu' : undefined}
+          title={photos() === 'change' && photo() ? t('addressBook.photoRemoveInOutlook') : label()}
+          onClick={open}
+        >
+          <span class="ct-pic-badge">
+            <ImageIcon size={14} />
+          </span>
+        </button>
+        <input
+          ref={file}
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          hidden
+          aria-label={label()}
+          onChange={(e) => {
+            const f = e.currentTarget.files?.[0];
+            e.currentTarget.value = '';
+            if (f) void choosePhoto(f);
+          }}
+        />
+      </Show>
+    </div>
+  );
+}
 
 /** The list's View options: how names are written, and so sorted. */
 function NameOrderButton() {
@@ -470,8 +578,6 @@ function EditThere() {
 /** The contact chosen: its card, or (Edit, a new one) the form in its place. The picture and
  *  the name's line are the same in both, so they stay where they are. */
 export function ContactCard() {
-  // As saved: what's typed doesn't change the circle.
-  const kept = () => cards().find((c) => c.id === form()?.id);
   const title = (f: Card) => f.name || f.company || f.emails[0] || '';
   return (
     <div class="ct-detail">
@@ -479,16 +585,7 @@ export function ContactCard() {
         {(f) => (
           <div class="ct-form">
             <div class="ct-head">
-              <Show
-                when={details()?.photo}
-                fallback={
-                  <Show when={kept()} keyed fallback={<span class="ct-no-face"><PeopleIcon size={30} /></span>}>
-                    {(c) => <Avatar {...face(c)} vouched size={72} class="ct-face" />}
-                  </Show>
-                }
-              >
-                {(src) => <img class="ct-photo" src={src()} alt="" />}
-              </Show>
+              <Picture />
               <div class="ct-head-text">
                 <Show when={editing()} fallback={<h2 class="ct-big ct-full-name">{title(f())}</h2>}>
                   <div class="ct-names">

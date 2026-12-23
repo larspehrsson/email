@@ -36,6 +36,14 @@ export function setSenderPictures(on: boolean): void {
 }
 
 const byAddr = new Map<string, Accessor<string | null>>();
+const [asked, askAgain] = createSignal(0);
+
+/** A contact's picture changed: ask for these addresses' again. */
+export function forgetSenderIcons(addrs: string[]): void {
+  const gone = addrs.map((a) => `|${a.trim().toLowerCase()}`);
+  for (const key of [...byAddr.keys()]) if (gone.some((g) => key.endsWith(g))) byAddr.delete(key);
+  askAgain((n) => n + 1);
+}
 
 /** The picture for an address (a data: URL), once known; null meanwhile or when there's none.
  *  `vouched`: the message's From domain is vouched for, or it's no message (a contact); else
@@ -43,6 +51,7 @@ const byAddr = new Map<string, Accessor<string | null>>();
  *  and read here). */
 export function senderIcon(addr: string, vouched: boolean): string | null {
   const level = pictureLevel();
+  asked();
   const a = addr.trim().toLowerCase().replace(/^<|>$/g, '');
   if (level === 'off' || !a.includes('@')) return null;
   const key = `${level}|${vouched ? 'v' : '-'}|${a}`;

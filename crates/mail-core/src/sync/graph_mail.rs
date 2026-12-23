@@ -330,7 +330,7 @@ impl GraphSession {
                 return Err(GraphRejected("Microsoft Graph takes drafts of up to 3 MB, so this one stays on this computer".into()).into());
             }
             let body = base64::engine::general_purpose::STANDARD.encode(raw);
-            let answer = self.graph.request("POST", &format!("{ROOT}/{}/messages", enc(folder)), Some(("text/plain", &body)), &self.activity).await?;
+            let answer = self.graph.request("POST", &format!("{ROOT}/{}/messages", enc(folder)), Some(("text/plain", body.as_bytes())), &self.activity).await?;
             let v: Value = serde_json::from_slice(&answer).unwrap_or_default();
             given = v["internetMessageId"].as_str().map(|m| m.trim_matches(['<', '>']).to_string()).filter(|m| !m.is_empty() && m != id);
         }
@@ -407,7 +407,7 @@ impl GraphSession {
                     return Err(GraphRejected("Microsoft Graph can only add a message to Drafts".into()).into());
                 }
                 self.graph
-                    .request("POST", &format!("{ROOT}/{}/messages", enc(folder)), Some(("text/plain", raw)), &self.activity)
+                    .request("POST", &format!("{ROOT}/{}/messages", enc(folder)), Some(("text/plain", raw.as_bytes())), &self.activity)
                     .await?;
             }
             // Sent to Graph by the outbox itself (`run_graph_op`).

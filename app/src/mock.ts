@@ -6,6 +6,7 @@
 
 import { joinName, splitName } from './lib/contactNames';
 import type {
+  ContactDetails,
   Addr,
   SenderCheck,
   Identity,
@@ -797,6 +798,47 @@ export function createMockBackend(): Backend {
       return { clientId: null, builtIn: false, links: [] };
     }
   };
+  /** Pictures chosen here for contacts (null: taken away), by card. */
+  const cardPhotos = (): Record<number, string | null> => JSON.parse(localStorage.getItem('mock.cardPhotos') ?? '{}');
+  const noDetails: ContactDetails = { photo: null, title: '', department: '', nicknames: [], emails: [], phones: [], addresses: [], birthday: null, events: [], websites: [], relations: [], chat: [], link: null };
+  /** What Google or Outlook has for a contact. */
+  async function googleDetails(cardId: number): Promise<ContactDetails | null> {
+    await sleep(10);
+    const c = cardsLoad().find((x) => x.id === cardId);
+    if (!c || c.google == null) return null;
+    if (googleLoad().links.some((l) => l.accountId === c.google && l.kind === 'outlook')) {
+      const link = 'https://outlook.office.com/people/';
+      if (c.name !== 'Mary Major') return { ...noDetails, title: localStorage.getItem('mock.contactTitle') ?? '', link };
+      return {
+        ...noDetails,
+        photo: contactPhoto(c),
+        title: 'Purchasing',
+        department: 'Operations',
+        phones: [{ value: '+1 503 555 0171', label: 'Mobile' }],
+        addresses: [{ value: '4 Sample Rd\nPortland, ME 04101\nUSA', label: 'Business' }],
+        birthday: { year: 1980, month: 3, day: 9 },
+        link,
+      };
+    }
+    if (c.name !== 'Olivia Hart') return { ...noDetails, link: `https://contacts.google.com/person/c${cardId}` };
+    // A made-up photo, and the rest of what Google might have.
+    return {
+      ...noDetails,
+      photo: contactPhoto(c),
+      title: 'Head of Design',
+      department: 'Studio',
+      nicknames: ['Liv'],
+      emails: c.emails.map((value) => ({ value, label: 'Work' })),
+      phones: [{ value: '+1 503 555 0142', label: 'Mobile' }],
+      addresses: [{ value: '12 Harbor St\nPortland, ME 04101\nUSA', label: 'Work' }],
+      birthday: { year: null, month: 5, day: 14 },
+      events: [[{ year: 2019, month: 9, day: 7 }, 'Anniversary']],
+      websites: [{ value: 'https://fabrikam.example/olivia', label: 'Work' }],
+      relations: [{ value: 'Sam Hart', label: 'Spouse' }],
+      chat: [{ value: 'olivia.hart', label: 'Skype' }],
+      link: `https://contacts.google.com/person/c${cardId}`,
+    };
+  }
   /** The made-up photo Google has of one contact (Olivia Hart), and Outlook of another: a coloured circle. */
   const contactPhoto = (c: Card): string | null =>
     c.google != null && (c.name === 'Olivia Hart' || c.name === 'Mary Major')
@@ -2760,7 +2802,8 @@ export function createMockBackend(): Backend {
       // A Google contact's own photo comes first.
       const a = addr.trim().toLowerCase();
       for (const c of cardsLoad()) {
-        const photo = c.emails.some((e) => e.toLowerCase() === a) ? contactPhoto(c) : null;
+        const own = cardPhotos()[c.id];
+        const photo = c.emails.some((e) => e.toLowerCase() === a) ? (own === undefined ? contactPhoto(c) : own) : null;
         if (photo) return photo;
       }
       // Contacts' photos only: no logos. (The demo has no "written to" bookkeeping: its
@@ -3212,7 +3255,7 @@ export function createMockBackend(): Backend {
       ];
       const added = people.map(([name, emails, company, groups]) => ({ id: next++, name, emails, phones: [], company, notes: '', google: accountId, groups }));
       localStorage.setItem('mock.cards', JSON.stringify([...all, ...added]));
-      st.links = [...st.links.filter((l) => l.accountId !== accountId), { accountId, kind: 'outlook', googleEmail: acc.email, synced: Math.floor(Date.now() / 1000), error: null, count: added.length, groups }];
+      st.links = [...st.links.filter((l) => l.accountId !== accountId), { accountId, kind: 'outlook', googleEmail: acc.email, photos: localStorage.getItem('mock.personalOutlook') ? 'none' : 'change', synced: Math.floor(Date.now() / 1000), error: null, count: added.length, groups }];
       localStorage.setItem('mock.google', JSON.stringify(st));
     },
     async google_disconnect({ accountId }) {
@@ -3223,42 +3266,15 @@ export function createMockBackend(): Backend {
       localStorage.setItem('mock.cards', JSON.stringify(cardsLoad().filter((c) => c.google !== accountId)));
     },
     async contact_details({ cardId }) {
-      await sleep(10);
-      const c = cardsLoad().find((x) => x.id === cardId);
-      if (!c || c.google == null) return null;
-      const none = { photo: null, title: '', department: '', nicknames: [], emails: [], phones: [], addresses: [], birthday: null, events: [], websites: [], relations: [], chat: [], link: null };
-      if (googleLoad().links.some((l) => l.accountId === c.google && l.kind === 'outlook')) {
-        const link = 'https://outlook.office.com/people/';
-        if (c.name !== 'Mary Major') return { ...none, title: localStorage.getItem('mock.contactTitle') ?? '', link };
-        return {
-          ...none,
-          photo: contactPhoto(c),
-          title: 'Purchasing',
-          department: 'Operations',
-          phones: [{ value: '+1 503 555 0171', label: 'Mobile' }],
-          addresses: [{ value: '4 Sample Rd\nPortland, ME 04101\nUSA', label: 'Business' }],
-          birthday: { year: 1980, month: 3, day: 9 },
-          link,
-        };
-      }
-      if (c.name !== 'Olivia Hart') return { ...none, link: `https://contacts.google.com/person/c${cardId}` };
-      // A made-up photo, and the rest of what Google might have.
-      return {
-        ...none,
-        photo: contactPhoto(c),
-        title: 'Head of Design',
-        department: 'Studio',
-        nicknames: ['Liv'],
-        emails: c.emails.map((value) => ({ value, label: 'Work' })),
-        phones: [{ value: '+1 503 555 0142', label: 'Mobile' }],
-        addresses: [{ value: '12 Harbor St\nPortland, ME 04101\nUSA', label: 'Work' }],
-        birthday: { year: null, month: 5, day: 14 },
-        events: [[{ year: 2019, month: 9, day: 7 }, 'Anniversary']],
-        websites: [{ value: 'https://fabrikam.example/olivia', label: 'Work' }],
-        relations: [{ value: 'Sam Hart', label: 'Spouse' }],
-        chat: [{ value: 'olivia.hart', label: 'Skype' }],
-        link: `https://contacts.google.com/person/c${cardId}`,
-      };
+      const own = cardPhotos()[cardId];
+      const d = await googleDetails(cardId);
+      return own === undefined ? d : { ...(d ?? noDetails), photo: own };
+    },
+    async set_card_photo({ cardId, dataUrl }) {
+      await sleep(3);
+      const all = cardPhotos();
+      all[cardId] = dataUrl;
+      localStorage.setItem('mock.cardPhotos', JSON.stringify(all));
     },
     async google_sync() {
       await sleep(20);
