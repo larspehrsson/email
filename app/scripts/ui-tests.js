@@ -7450,6 +7450,62 @@ describe('outlook contacts', () => {
     }
   });
 
+  test('contacts synced from the address book: the refresh button, an account\'s menu, and a mark with the reason when it fails', async () => {
+    const { page, errors, close } = await start();
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      const field = await services(page);
+      await field.getByRole('button', { name: 'Connect…' }).click();
+      await field.locator('.gc-linked').waitFor();
+      await page.locator('.st-acct .st-tab', { hasText: 'Identity' }).click();
+      await page.keyboard.press('Escape');
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      const source = (name) => page.locator('.sidebar .ct-source', { hasText: name });
+      await source('Customers').waitFor();
+      const there = (category) => page.evaluate((category) => localStorage.setItem('mock.categoryThere', JSON.stringify({ name: 'Jim Doe', category })), category);
+      const menu = async (item) => {
+        await source('john@example.net').click({ button: 'right' });
+        await page.locator('.ctx-menu').getByText(item).click();
+      };
+      await there('Favorites');
+      await page.getByRole('button', { name: 'Check for new mail and contacts' }).click();
+      await source('Favorites').waitFor({ timeout: 4000 });
+      await there('Friends');
+      await menu('Sync now');
+      await source('Friends').waitFor({ timeout: 4000 });
+      await page.locator('.toast', { hasText: 'john@example.net: contacts are up to date.' }).waitFor();
+      // A sync that fails: said, and marked on the account until one works; the name stays put.
+      const name = source('john@example.net').locator('.ct-source-name');
+      const box = await name.boundingBox();
+      await page.evaluate(() => localStorage.setItem('mock.contactsError', JSON.stringify({ accountId: 3, error: 'Outlook needs you to connect again.' })));
+      await menu('Sync now');
+      const why = 'Contacts didn’t sync: Outlook needs you to connect again.';
+      const mark = source('john@example.net').locator('.acct-flag-warn');
+      await mark.waitFor();
+      assert.equal(await mark.getAttribute('title'), why);
+      assert.deepEqual(await name.boundingBox(), box);
+      await page.locator('.toast.error, .toast', { hasText: 'contacts didn’t sync' }).waitFor();
+      // Its settings: where to connect again.
+      await menu('Contacts settings…');
+      await page.locator('.st-acct .st-tab.on', { hasText: 'Services' }).waitFor();
+      await page.locator('.st-acct .gc').getByRole('button', { name: 'Connect again…' }).waitFor();
+      await page.keyboard.press('Escape');
+      // (F5 does nothing while the button's check is still going.)
+      await page.waitForFunction(() => document.querySelector('.sf-check:not(.spinning)'));
+      // On the rail: on the account's marker, and in its tooltip.
+      await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
+      const rail = page.locator('.ct-source-rail.heading').first();
+      await rail.locator('.ct-rail-warn').waitFor();
+      assert.ok((await rail.getAttribute('title')).endsWith(why));
+      await page.evaluate(() => localStorage.removeItem('mock.contactsError'));
+      await page.keyboard.press('F5');
+      await rail.locator('.ct-rail-warn').waitFor({ state: 'detached', timeout: 4000 });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('refused (an organization that needs an administrator): says so on the account, and nothing is linked', async () => {
     const { page, errors, close } = await start();
     try {

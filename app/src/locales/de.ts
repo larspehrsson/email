@@ -333,6 +333,7 @@ export const de = {
     updateReady: 'Email {version} ist heruntergeladen: zum Verwenden neu starten',
     restart: 'Zum Aktualisieren neu starten',
     checkMail: 'Nach neuen E-Mails sehen',
+    checkMailContacts: 'Nach neuen E-Mails und Kontakten sehen',
   },
   list: {
     yesterday: 'Gestern',
@@ -1641,6 +1642,11 @@ export const de = {
     deleteConfirm: '{name} aus dem Adressbuch löschen?',
     deleteGoogle: '{name} löschen? Der Kontakt wird auch aus Google Kontakte ({account}) gelöscht.',
     deleteOutlook: '{name} löschen? Der Kontakt wird auch aus Outlook ({account}) gelöscht.',
+    syncNow: 'Jetzt synchronisieren',
+    contactsSettings: 'Kontakteinstellungen…',
+    synced: '{name}: Kontakte sind auf dem neuesten Stand.',
+    syncFailed: '{name}: Kontakte wurden nicht synchronisiert. {error}',
+    notSynced: 'Kontakte wurden nicht synchronisiert: {error}',
     sources: {
       label: 'Kontaktgruppen',
       all: 'Alle Kontakte',

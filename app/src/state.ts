@@ -5,6 +5,7 @@ import { accountMarks, type AccountMark } from './lib/accountMarks';
 import { loadPref, savePref } from './lib/format';
 import { localSetting, onChanged, onUnlessOff, tellChanged } from './lib/settings';
 import { isComposeWindow } from './lib/windows';
+import { syncGoogle } from './lib/googleContacts';
 import { showToast } from './components/Toast';
 import { t } from './locales';
 
@@ -816,7 +817,9 @@ export function checkNow(): void {
   if (checking()) return;
   setChecking(true);
   const shown = new Promise((r) => setTimeout(r, 800));
-  void Promise.all([api.checkNow().catch((e) => console.warn('check_now failed', e)), shown]).then(() => setChecking(false));
+  // The linked accounts' contacts too; waited for only where they're what's looked at.
+  const contacts = syncGoogle();
+  void Promise.all([api.checkNow().catch((e) => console.warn('check_now failed', e)), shown, untrack(mainView) === 'contacts' ? contacts : null]).then(() => setChecking(false));
 }
 
 // ------------------------------------------------------------- per-folder remembered selection

@@ -333,6 +333,7 @@ export const da = {
     updateReady: 'Email {version} er hentet: genstart for at bruge den',
     restart: 'Genstart for at opdatere',
     checkMail: 'Tjek for ny mail',
+    checkMailContacts: 'Tjek for ny mail og nye kontakter',
   },
   list: {
     yesterday: 'I går',
@@ -1649,6 +1650,11 @@ export const da = {
     deleteConfirm: 'Slet {name} fra adressebogen?',
     deleteGoogle: 'Slet {name}? Kontakten slettes også fra Google Kontakter ({account}).',
     deleteOutlook: 'Slet {name}? Kontakten slettes også fra Outlook ({account}).',
+    syncNow: 'Synkroniser nu',
+    contactsSettings: 'Indstillinger for kontakter…',
+    synced: '{name}: kontakterne er opdateret.',
+    syncFailed: '{name}: kontakterne blev ikke synkroniseret. {error}',
+    notSynced: 'Kontakterne blev ikke synkroniseret: {error}',
     sources: {
       label: 'Kontaktgrupper',
       all: 'Alle kontakter',

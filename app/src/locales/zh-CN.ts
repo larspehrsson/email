@@ -330,6 +330,7 @@ export const zhCN = {
     updateReady: 'Email {version} 已下载：重新启动即可使用',
     restart: '重新启动以更新',
     checkMail: '检查新邮件',
+    checkMailContacts: '检查新邮件和联系人',
   },
   list: {
     yesterday: '昨天',
@@ -1616,6 +1617,11 @@ export const zhCN = {
     deleteConfirm: '从通讯录中删除 {name}？',
     deleteGoogle: '删除 {name}？也会从 Google 通讯录（{account}）中删除。',
     deleteOutlook: '删除 {name}？也会从 Outlook（{account}）中删除。',
+    syncNow: '立即同步',
+    contactsSettings: '联系人设置…',
+    synced: '{name}：联系人已是最新。',
+    syncFailed: '{name}：联系人未能同步。{error}',
+    notSynced: '联系人未能同步：{error}',
     sources: {
       label: '联系人分组',
       all: '所有联系人',

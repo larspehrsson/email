@@ -66,7 +66,7 @@ if (platform !== 'macos') {
   });
 }
 
-/** Where Settings opens: a section (null: where it was) and the account whose page is shown. */
+/** Where Settings opens: a section (null: where it was; `services`: the account's Services tab) and the account whose page is shown. */
 export interface SettingsAt {
   at: string | null;
   accountId: number | null;

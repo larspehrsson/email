@@ -7823,6 +7823,10 @@ body.dragging-message * {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* a contacts sync that failed: at the account's marker, on the rail */
+.ct-rail-warn {
+  color: var(--flag);
+}
 .ct-source-count {
   flex: none;
   font-size: 11.5px;

@@ -3284,7 +3284,11 @@ export function createMockBackend(): Backend {
         sent = true;
       }
       if (sent) localStorage.setItem('mock.cards', JSON.stringify(all));
+      // For the tests: why an account's contacts can't sync.
+      const wrong = JSON.parse(localStorage.getItem('mock.contactsError') ?? 'null') as { accountId: number; error: string } | null;
       for (const l of st.links) {
+        l.error = wrong?.accountId === l.accountId ? wrong.error : null;
+        if (l.error) continue;
         l.synced = Math.floor(Date.now() / 1000);
         l.count = cardsLoad().filter((c) => c.google === l.accountId).length;
       }

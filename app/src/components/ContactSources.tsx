@@ -3,8 +3,19 @@ import { t } from '../locales';
 import type { GoogleLink } from '../api';
 import { accountName, accounts, accountTitle } from '../state';
 import { AccountDot } from './FolderSwitcher';
+import { openContextMenu } from './ContextMenu';
+import { openAccountServices } from './Settings';
+import { showToast } from './Toast';
+import { googleLink, syncGoogle } from '../lib/googleContacts';
 import { contactLinks, MY_CONTACTS, setSource, sourceCount, sourceKey, STARRED, where, type Source } from '../lib/contactSources';
-import { ContactsIcon, FolderIcon, PeopleIcon, StarIcon, TagIcon } from './Icons';
+import { AlertIcon, ContactsIcon, FolderIcon, PeopleIcon, StarIcon, TagIcon } from './Icons';
+
+/** An account's contacts, synced now (its menu); says so, or why not. */
+async function syncNow(l: GoogleLink, name: string) {
+  await syncGoogle(l.accountId);
+  const error = googleLink(l.accountId)?.error;
+  showToast(error ? { kind: 'error', text: t('addressBook.syncFailed', { name, error }) } : { kind: 'ok', text: t('addressBook.synced', { name }), ms: 3000 });
+}
 
 /** Whose contacts the address book lists: all, each linked account (its marker and name as in
  *  Mail) and its groups, this computer's. In the sidebar while the address book is open, as the
@@ -13,10 +24,23 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
   const account = (l: GoogleLink) => accounts()?.find((a) => a.id === l.accountId);
   // Google's may be another address than the account's: then that one says whose they are.
   const same = (l: GoogleLink) => account(l)?.email.toLowerCase() === l.googleEmail.toLowerCase();
-  function Row(p: { label: string; title?: string; icon: JSX.Element; s: Source; heading?: boolean; nested?: boolean }) {
+  function Row(p: { label: string; title?: string; icon: JSX.Element; s: Source; heading?: boolean; nested?: boolean; link?: GoogleLink }) {
     const on = () => sourceKey(where()) === sourceKey(p.s);
+    const error = () => p.link?.error;
+    const menu = (e: MouseEvent) => {
+      const l = p.link;
+      if (!l) return;
+      openContextMenu(
+        e,
+        [
+          { label: t('addressBook.syncNow'), run: () => void syncNow(l, p.label) },
+          { label: t('addressBook.contactsSettings'), separatorBefore: true, run: () => openAccountServices(l.accountId) },
+        ],
+        e.currentTarget as Element,
+      );
+    };
     if (props.rail) {
-      const tip = () => `${p.title ?? p.label} · ${t('rail.total', { count: sourceCount(p.s) })}`;
+      const tip = () => `${p.title ?? p.label} · ${t('rail.total', { count: sourceCount(p.s) })}${error() ? `\n${t('addressBook.notSynced', { error: error()! })}` : ''}`;
       return (
         <button
           class="rail-btn ct-source-rail"
@@ -25,8 +49,14 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
           title={tip()}
           aria-label={tip()}
           onClick={() => setSource(p.s)}
+          onContextMenu={menu}
         >
           {p.icon}
+          <Show when={error()}>
+            <span class="rail-muted ct-rail-warn">
+              <AlertIcon size={9} />
+            </span>
+          </Show>
         </button>
       );
     }
@@ -37,9 +67,22 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
         aria-current={on() ? 'true' : undefined}
         title={p.title ?? p.label}
         onClick={() => setSource(p.s)}
+        onContextMenu={menu}
       >
         <span class="ct-source-icon">{p.icon}</span>
         <span class="ct-source-name">{p.label}</span>
+        {/* Always-reserved slot, as in Mail: the name isn't cut shorter when a problem appears. */}
+        <Show when={p.link}>
+          <span class="acct-flag">
+            <Show when={error()}>
+              {(why) => (
+                <span class="acct-flag-warn" role="img" title={t('addressBook.notSynced', { error: why() })} aria-label={t('addressBook.notSynced', { error: why() })}>
+                  <AlertIcon size={12} />
+                </span>
+              )}
+            </Show>
+          </span>
+        </Show>
         <span class="ct-source-count">{sourceCount(p.s)}</span>
       </button>
     );
@@ -56,6 +99,7 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
               icon={<Show when={account(l)}>{(a) => <AccountDot account={a()} size={props.rail ? 20 : 16} />}</Show>}
               s={{ kind: 'account', id: l.accountId }}
               heading
+              link={l}
             />
             <For each={l.groups ?? []}>
               {(g) => (

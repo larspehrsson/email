@@ -262,6 +262,7 @@ export function SyncFooter(props: { compact?: boolean }) {
   const [open, setOpen] = createSignal(false);
   const [fixFor, setFixFor] = createSignal<Account | null>(null);
   onCleanup(watchPending());
+  const checkLabel = () => (sourcesToChoose() ? t('sync.checkMailContacts') : t('sync.checkMail'));
   const waiting = () => Object.values(pending()).reduce((n, c) => n + c, 0);
   let rowEl!: HTMLButtonElement;
   let popEl: HTMLDivElement | undefined;
@@ -427,8 +428,8 @@ export function SyncFooter(props: { compact?: boolean }) {
         <button
           class="sf-check"
           classList={{ spinning: checking() }}
-          title={hint('check-mail') ? `${t('sync.checkMail')} (${hint('check-mail')})` : t('sync.checkMail')}
-          aria-label={t('sync.checkMail')}
+          title={hint('check-mail') ? `${checkLabel()} (${hint('check-mail')})` : checkLabel()}
+          aria-label={checkLabel()}
           disabled={checking()}
           onClick={checkNow}
         >

@@ -87,6 +87,19 @@ export function showAccountPage(accountId: number): void {
   setAccountTab('identity');
 }
 
+/** `SettingsAt.at` for an account's Services tab. */
+const SERVICES = 'services';
+/** Settings › Accounts › an account's page, at its Services tab (where its contacts are connected). */
+export function openAccountServices(accountId: number): void {
+  if (inWindow && !isSettingsWindow) {
+    void openSettingsWindow({ at: SERVICES, accountId }).catch((e) => console.warn('open_settings', e));
+    return;
+  }
+  openSettings('accounts');
+  setAccountPage(accountId);
+  setAccountTab(SERVICES);
+}
+
 /** Settings in a window of its own (the desktop app, on this branch: the proof of concept);
  *  the browser preview, which the tests drive, keeps the dialog. */
 const inWindow = isTauri;
@@ -1796,6 +1809,10 @@ if (!isSettingsWindow) {
 function showAt(to: SettingsAt) {
   if (to.at && SECTIONS.some((x) => x.id === to.at)) setSection(to.at as SettingsSection);
   setAccountPage(to.accountId);
+  if (to.at === SERVICES) {
+    setSection('accounts');
+    setAccountTab(SERVICES);
+  }
 }
 
 /** The whole page of Settings' window. */

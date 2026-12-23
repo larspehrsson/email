@@ -375,6 +375,8 @@ export const en = {
     updateReady: 'Email {version} is downloaded: restart to use it',
     restart: 'Restart to update',
     checkMail: 'Check for new mail',
+    /** With Google or Outlook contacts connected. */
+    checkMailContacts: 'Check for new mail and contacts',
   },
   /** The message list. */
   list: {
@@ -2045,6 +2047,13 @@ export const en = {
     /** {account} is the account it's in. */
     deleteGoogle: "Delete {name}? They're deleted from Google Contacts ({account}) too.",
     deleteOutlook: "Delete {name}? They're deleted from Outlook ({account}) too.",
+    /** An account's menu there; {name} is the account, {error} says why. */
+    syncNow: 'Sync now',
+    contactsSettings: 'Contacts settings…',
+    synced: '{name}: contacts are up to date.',
+    syncFailed: '{name}: contacts didn’t sync. {error}',
+    /** The warning mark's tooltip. */
+    notSynced: 'Contacts didn’t sync: {error}',
     /** Whose contacts: in the sidebar, or a column of the address book. */
     sources: {
       label: 'Contact groups',
