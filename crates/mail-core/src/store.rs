@@ -377,6 +377,16 @@ CREATE TABLE IF NOT EXISTS card_names (
 CREATE TRIGGER IF NOT EXISTS card_names_del AFTER DELETE ON address_book BEGIN
     DELETE FROM card_names WHERE card_id = OLD.id;
 END;
+-- What a card's addresses and numbers are ("work", "mobile"): [[value, label], …] of each, those
+-- with one. No row for a card last saved before this table: its Google or Outlook contact says.
+CREATE TABLE IF NOT EXISTS card_labels (
+    card_id INTEGER PRIMARY KEY,
+    emails  TEXT NOT NULL,
+    phones  TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS card_labels_del AFTER DELETE ON address_book BEGIN
+    DELETE FROM card_labels WHERE card_id = OLD.id;
+END;
 -- Google contacts deleted here, still to delete there.
 CREATE TABLE IF NOT EXISTS card_tombstones (
     account_id INTEGER NOT NULL,
@@ -1468,7 +1478,12 @@ fn write_card(db: &Connection, card: crate::addressbook::Card) -> Result<i64> {
     if c.first.is_empty() && c.last.is_empty() {
         (c.first, c.last) = crate::addressbook::split_name(&c.name);
     }
+    let labels = |values: &[String], labels: &[String]| {
+        serde_json::to_string(&values.iter().zip(labels).filter(|(_, l)| !l.is_empty()).collect::<Vec<_>>())
+    };
+    let (email_labels, phone_labels) = (labels(&c.emails, &c.email_labels)?, labels(&c.phones, &c.phone_labels)?);
     let names = |id: i64| {
+        db.execute("INSERT OR REPLACE INTO card_labels (card_id, emails, phones) VALUES (?1,?2,?3)", params![id, email_labels, phone_labels])?;
         db.execute("INSERT OR REPLACE INTO card_names (card_id, name, first, last) VALUES (?1,?2,?3,?4)", params![id, c.name, c.first, c.last])
     };
     let (emails, phones) = (serde_json::to_string(&c.emails)?, serde_json::to_string(&c.phones)?);
@@ -6463,9 +6478,11 @@ impl Store {
                     l.resource IS NOT NULL AND l.dirty = 0,
                     coalesce(json_extract(l.raw, '$.names[0].givenName'), json_extract(l.raw, '$.givenName'), ''),
                     coalesce(json_extract(l.raw, '$.names[0].middleName'), json_extract(l.raw, '$.middleName'), ''),
-                    coalesce(json_extract(l.raw, '$.names[0].familyName'), json_extract(l.raw, '$.surname'), '')
+                    coalesce(json_extract(l.raw, '$.names[0].familyName'), json_extract(l.raw, '$.surname'), ''),
+                    t.emails, t.phones, CASE WHEN t.card_id IS NULL THEN l.raw END
              FROM address_book b LEFT JOIN card_links l ON l.card_id = b.id
                   LEFT JOIN card_names n ON n.card_id = b.id AND n.name = b.name
+                  LEFT JOIN card_labels t ON t.card_id = b.id
              WHERE ?1 IS NULL OR b.id = ?1",
         )?;
         let cards: Vec<crate::addressbook::Card> = stmt
@@ -6479,13 +6496,26 @@ impl Store {
                     }
                     _ => crate::addressbook::split_name(&name),
                 };
+                let (emails, phones): (Vec<String>, Vec<String>) =
+                    (serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(), serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default());
+                let known = |i| Ok::<_, rusqlite::Error>(r.get::<_, Option<String>>(i)?.and_then(|j| serde_json::from_str::<Vec<(String, String)>>(&j).ok()).unwrap_or_default());
+                let (email_labels, phone_labels) = match r.get::<_, Option<String>>(16)?.and_then(|raw| serde_json::from_str(&raw).ok()) {
+                    Some(raw) => crate::gcontacts::labels_there(&raw),
+                    None => (known(14)?, known(15)?),
+                };
+                // (Two the same: each its own.)
+                let of = |values: &[String], mut labels: Vec<(String, String)>| -> Vec<String> {
+                    values.iter().map(|v| labels.iter().position(|l| l.0.eq_ignore_ascii_case(v)).map(|i| labels.remove(i).1).unwrap_or_default()).collect()
+                };
                 Ok(crate::addressbook::Card {
                     id: r.get(0)?,
+                    email_labels: of(&emails, email_labels),
+                    phone_labels: of(&phones, phone_labels),
                     name,
                     first,
                     last,
-                    emails: serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(),
-                    phones: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(),
+                    emails,
+                    phones,
                     company: r.get(4)?,
                     notes: r.get(5)?,
                     google: r.get(6)?,
@@ -6499,7 +6529,11 @@ impl Store {
     /// Save a card (new when its id is 0); returns its id.
     pub fn save_card(&self, card: crate::addressbook::Card) -> Result<i64> {
         let was = if card.id == 0 { None } else { self.card(card.id)? };
-        write_card(&self.db(), card.with_name(was.as_ref()))
+        let mut card = card.with_name(was.as_ref());
+        if let Some(was) = &was {
+            card = card.with_labels(was);
+        }
+        write_card(&self.db(), card)
     }
     pub fn delete_card(&self, id: i64) -> Result<()> {
         let db = self.db();
@@ -6507,6 +6541,11 @@ impl Store {
         db.execute("DELETE FROM card_links WHERE card_id=?1", [id])?;
         db.execute("DELETE FROM card_photos WHERE card_id=?1", [id])?;
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn forget_labels(&self, card_id: i64) {
+        self.db().execute("DELETE FROM card_labels WHERE card_id=?1", [card_id]).unwrap();
     }
 
     /// Every address in the address book.

@@ -8587,6 +8587,11 @@ body.dragging-message * {
   flex: 1;
   min-width: 0;
 }
+/* (As wide whatever it says.) */
+.sel.ct-label {
+  flex: none;
+  width: 118px;
+}
 .ct-kind {
   flex: none;
   min-width: 52px;

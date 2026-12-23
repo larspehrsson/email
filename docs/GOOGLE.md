@@ -70,12 +70,12 @@ the account › Google Contacts › **Connect…**).
   small **G**. Contacts already in the address book stay as they were, on this computer.
 - After that it syncs when the address book opens, shortly after you change one of its
   contacts, and every 15 minutes.
-- Editing a contact here changes it in Google. Only the name, photo, addresses, phone numbers,
-  company and notes are changed; everything else (job titles, birthdays, postal addresses) stays
+- Editing a contact here changes it in Google. Only the name, photo, addresses and phone numbers
+  with their labels ("Work", "Mobile", or your own), company and notes are changed; everything else (job titles, birthdays, postal addresses) stays
   as it is. If it was changed in Google meanwhile, the other fields keep Google's
   version and yours go on top.
 - A contact shows what else Google has for it: its photo, job title and department, nickname,
-  the kind of each address and number ("Mobile", "Work"), postal addresses, birthday and other
+  postal addresses, birthday and other
   dates, websites, family and chat accounts. Apart from the photo, these are shown only; **Edit more in Google
   Contacts** opens the contact there to change them. The photo is fetched from Google the first
   time the contact is opened or their mail is listed, then kept on this computer.

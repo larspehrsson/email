@@ -74,8 +74,6 @@ pub struct Details {
     pub department: String,
     pub nicknames: Vec<String>,
     /// With their kinds; the addresses themselves are edited in the address book.
-    pub emails: Vec<Labeled>,
-    pub phones: Vec<Labeled>,
     /// Postal addresses, as Google formats them (lines).
     pub addresses: Vec<Labeled>,
     pub birthday: Option<Day>,
@@ -119,8 +117,6 @@ pub fn details(p: &Value) -> Details {
         title: text(org, "title"),
         department: text(org, "department"),
         nicknames: labeled(p, "nicknames", "value", &[]).into_iter().map(|l| l.value).collect(),
-        emails: labeled(p, "emailAddresses", "value", &["formattedType", "type"]),
-        phones: labeled(p, "phoneNumbers", "value", &["formattedType", "type"]),
         addresses: labeled(p, "addresses", "formattedValue", &["formattedType", "type"]),
         birthday: p.get("birthdays").and_then(Value::as_array).and_then(|a| a.iter().find_map(|b| b.get("date").and_then(day))),
         events: p
@@ -407,6 +403,7 @@ fn values(p: &Value, field: &str) -> Vec<String> {
 
 /// A Google person as a card (of account `account_id`).
 pub fn card_from_person(p: &Value, account_id: i64) -> Card {
+    let (email_labels, phone_labels) = labels_there(p);
     let n = first(p, "names");
     let name = person_name(p);
     let (first_name, last) = name_parts(&name, [text(n, "givenName"), text(n, "middleName")], text(n, "familyName"));
@@ -417,6 +414,8 @@ pub fn card_from_person(p: &Value, account_id: i64) -> Card {
         last,
         emails: values(p, "emailAddresses"),
         phones: values(p, "phoneNumbers"),
+        email_labels: email_labels.into_iter().map(|l| l.1).collect(),
+        phone_labels: phone_labels.into_iter().map(|l| l.1).collect(),
         company: text(first(p, "organizations"), "name"),
         notes: first(p, "biographies").and_then(|b| b.get("value")).and_then(Value::as_str).unwrap_or("").trim().to_string(),
         google: Some(account_id),
@@ -436,22 +435,40 @@ fn keep(v: &Value, keys: &[&str]) -> Value {
     Value::Object(out)
 }
 
-/// Entries for `wanted` values, each the one there was for it (same value, any case: its type
-/// kept) or a new one.
-fn entries(raw: &Value, field: &str, wanted: &[String], keys: &[&str]) -> Value {
+/// (value, label) of each address, and of each number, as Google or Outlook has them.
+pub fn labels_there(raw: &Value) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    if raw.get("resourceName").is_none() && raw.get("phoneNumbers").is_none() && raw.pointer("/emailAddresses/0/value").is_none() {
+        return crate::ocontacts::labels_there(raw);
+    }
+    let of = |field| labeled(raw, field, "value", &["type", "formattedType"]).into_iter().map(|l| (l.value, l.label)).collect();
+    (of("emailAddresses"), of("phoneNumbers"))
+}
+
+/// Entries for `wanted` values, each the one there was for it (same value, any case) or a new
+/// one, with the label it has here (none said: the one it had).
+fn entries(raw: &Value, field: &str, wanted: &[String], labels: &[String], keys: &[&str]) -> Value {
     let old: Vec<Value> = raw.get(field).and_then(Value::as_array).cloned().unwrap_or_default();
     Value::Array(
         wanted
             .iter()
-            .map(|w| {
-                old.iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let mut entry = old.iter()
                     .find(|e| e.get("value").and_then(Value::as_str).is_some_and(|v| v.trim().eq_ignore_ascii_case(w)))
                     .map(|e| {
                         let mut k = keep(e, keys);
                         k["value"] = json!(w);
                         k
                     })
-                    .unwrap_or_else(|| json!({ "value": w }))
+                    .unwrap_or_else(|| json!({ "value": w }));
+                match labels.get(i).map(String::as_str) {
+                    None => {}
+                    Some("") => {
+                        entry.as_object_mut().map(|e| e.remove("type"));
+                    }
+                    Some(l) => entry["type"] = json!(l),
+                }
+                entry
             })
             .collect(),
     )
@@ -506,8 +523,8 @@ pub fn person_from_card(raw: &Value, card: &Card) -> Value {
     let bios = if card.notes.is_empty() { json!([]) } else { json!([{ "value": card.notes, "contentType": "TEXT_PLAIN" }]) };
     let mut p = json!({
         "names": names,
-        "emailAddresses": entries(raw, "emailAddresses", &card.emails, &["type"]),
-        "phoneNumbers": entries(raw, "phoneNumbers", &card.phones, &["type"]),
+        "emailAddresses": entries(raw, "emailAddresses", &card.emails, &card.email_labels, &["type"]),
+        "phoneNumbers": entries(raw, "phoneNumbers", &card.phones, &card.phone_labels, &["type"]),
         "organizations": orgs,
         "biographies": bios,
     });
@@ -775,7 +792,7 @@ pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i6
 }
 
 fn same(a: &Card, b: &Card) -> bool {
-    a.name == b.name && a.first == b.first && a.last == b.last && a.emails == b.emails && a.phones == b.phones && a.company == b.company && a.notes == b.notes
+    a.name == b.name && a.first == b.first && a.last == b.last && a.emails == b.emails && a.phones == b.phones && a.email_labels == b.email_labels && a.phone_labels == b.phone_labels && a.company == b.company && a.notes == b.notes
 }
 
 // ------------------------------------------------------------- Google, over HTTPS
@@ -1206,8 +1223,9 @@ mod tests {
         let d = details(&p);
         assert_eq!((d.title.as_str(), d.department.as_str()), ("Engineer", "R&D"));
         assert_eq!(d.nicknames, ["Lasse"]);
-        assert_eq!(d.emails, [Labeled { value: "a@x.com".into(), label: "Work".into() }, Labeled { value: "b@x.com".into(), label: "".into() }]);
-        assert_eq!(d.phones[0].label, "Mobile");
+        let c = card_from_person(&p, 1);
+        assert_eq!(c.email_labels, ["work", ""]);
+        assert_eq!(c.phone_labels, ["Mobile"]);
         assert_eq!(d.addresses[0].value, "1 Main St\nMelbourne VIC 3000");
         assert_eq!(d.birthday, Some(Day { year: None, month: 5, day: 14 }));
         assert_eq!(d.events, [(Day { year: Some(2001), month: 6, day: 2 }, "Anniversary".to_string())]);
@@ -1343,6 +1361,44 @@ mod tests {
         g.edit(&ann, |p| p["names"][0]["familyName"] = json!("Poe"));
         assert_eq!(block(sync(&store, acct, &g, 5)).unwrap().changed, 1);
         assert_eq!(card().last, "Poe");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn labels_chosen_here() {
+        let (dir, store, acct) = setup("labels");
+        let g = Fake::new(10);
+        let ann = g.add("Ann", "ann@x.com", "work");
+        g.edit(&ann, |p| p["phoneNumbers"] = json!([{ "value": "555-0100", "type": "mobile" }, { "value": "555-0101", "type": "Boat" }]));
+        block(sync(&store, acct, &g, 1)).unwrap();
+        let card = || store.cards().unwrap().remove(0);
+        assert_eq!((card().email_labels, card().phone_labels), (vec!["work".to_string()], vec!["mobile".to_string(), "Boat".into()]));
+        // A card synced before labels were kept: from the contact as last seen.
+        store.forget_labels(card().id);
+        assert_eq!(card().phone_labels, ["mobile", "Boat"]);
+        // A number corrected keeps its label; another gets a new one; one is taken off.
+        let c = card();
+        store
+            .save_card(Card {
+                phones: vec!["555-0199".into(), "555-0101".into(), "555-0102".into()],
+                phone_labels: vec!["mobile".into(), "workFax".into(), "home".into()],
+                email_labels: vec!["".into()],
+                ..c.clone()
+            })
+            .unwrap();
+        store.mark_card_edited(c.id).unwrap();
+        block(sync(&store, acct, &g, 2)).unwrap();
+        let there = g.people.borrow()[&ann].clone();
+        assert_eq!(
+            there["phoneNumbers"],
+            json!([{ "value": "555-0199", "type": "mobile" }, { "value": "555-0101", "type": "workFax" }, { "value": "555-0102", "type": "home" }])
+        );
+        assert!(there["emailAddresses"][0].get("type").is_none());
+        assert_eq!(card().phone_labels, ["mobile", "workFax", "home"]);
+        // Changed there: here too.
+        g.edit(&ann, |p| p["phoneNumbers"][2]["type"] = json!("work"));
+        assert_eq!(block(sync(&store, acct, &g, 3)).unwrap().changed, 1);
+        assert_eq!(card().phone_labels[2], "work");
         let _ = std::fs::remove_dir_all(dir);
     }
 

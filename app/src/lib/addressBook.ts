@@ -34,4 +34,4 @@ export function cardFor(addr: string): Card | undefined {
   return cards().find((c) => c.emails.some((e) => e.toLowerCase() === a));
 }
 
-export const emptyCard = (): Card => ({ id: 0, name: '', first: '', last: '', emails: [''], phones: [], company: '', notes: '', google: null });
+export const emptyCard = (): Card => ({ id: 0, name: '', first: '', last: '', emails: [''], phones: [], emailLabels: [''], phoneLabels: [], company: '', notes: '', google: null });

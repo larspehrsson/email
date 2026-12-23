@@ -9971,6 +9971,55 @@ describe('address book', () => {
   const kept = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('mock.cardPhotos') ?? '{}'));
   const button = (page, name) => page.locator('.ct-detail').getByRole('button', { name, exact: true });
 
+  test('what an address and a number are: chosen, kept when the number is corrected, and as Outlook has room', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    try {
+      await page.evaluate(() => {
+        const link = (accountId, kind, googleEmail) => ({ accountId, kind, googleEmail, synced: 1, error: null, count: 1, groups: [] });
+        localStorage.setItem('mock.google', JSON.stringify({ clientId: null, builtIn: true, links: [link(1, 'google', 'john.doe@example.com'), link(3, 'outlook', 'john@example.net')] }));
+        const card = (id, name, google, phones, phoneLabels) => ({ id, name, emails: [`${id}@example.com`], emailLabels: [''], phones, phoneLabels, company: '', notes: '', google, groups: [] });
+        localStorage.setItem('mock.cards', JSON.stringify([card(1, 'Jane Doe', 1, ['555-0100', '555-0101'], ['mobile', 'Boat']), card(2, 'Mary Major', 3, ['555-0102'], ['mobile'])]));
+      });
+      await page.reload();
+      await page.locator('.row:visible').first().waitFor();
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      const pick = async (box, option) => {
+        await page.locator(`.ct-label[aria-label^="${box}"]`).click();
+        await page.locator('.sel-menu').getByText(option, { exact: true }).click();
+      };
+      const kinds = () => page.locator('.ct-fact').allTextContents();
+      await page.locator('.ct-row', { hasText: 'Jane Doe' }).click();
+      await page.waitForFunction(() => document.querySelectorAll('.ct-fact').length === 3);
+      assert.deepEqual(await kinds(), ['1@example.com', '555-0100Mobile', '555-0101Boat']);
+      await editContact(page);
+      await pick('Label for email 1', 'Work');
+      await page.locator('input[aria-label="Phone 1"]').fill('555-0199');
+      await button(page, '+ Add a phone number').click();
+      await page.locator('input[aria-label="Phone 3"]').fill('555-0103');
+      await pick('Label for phone 3', 'Home');
+      // One in the middle removed: the others keep theirs.
+      await button(page, 'Remove phone 2').click();
+      await button(page, 'Save').click();
+      await button(page, 'Edit').waitFor();
+      assert.deepEqual(await kinds(), ['1@example.comWork', '555-0199Mobile', '555-0103Home']);
+      // Outlook: numbers only, of three kinds; a second mobile isn't one it has room for.
+      await page.locator('.ct-row', { hasText: 'Mary Major' }).click();
+      await editContact(page);
+      assert.equal(await page.locator('.ct-label').count(), 1);
+      await button(page, '+ Add a phone number').click();
+      await page.locator('input[aria-label="Phone 2"]').fill('555-0104');
+      await hasText(page.locator('.ct-label').nth(1), 'Work', 'the next with room');
+      await page.locator('.ct-label').nth(1).click();
+      assert.deepEqual(await page.locator('.sel-menu .sel-item').allTextContents().then((l) => l.map((x) => x.trim())), ['Mobile', 'Work', 'Home']);
+      await page.locator('.sel-menu').getByText('Mobile', { exact: true }).click();
+      await button(page, 'Save').click();
+      await page.locator('.ct-msg', { hasText: 'one mobile number' }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a contact\'s picture: chosen, canceled, changed and taken away', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

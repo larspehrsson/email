@@ -1,8 +1,9 @@
 import { Select } from './Select';
 import { batch, createEffect, createMemo, createResource, createRoot, createSignal, For, Index, on, onMount, Show } from 'solid-js';
-import { api, errorMessage, type Card, type ContactDay, type ContactDetails, type Labeled } from '../api';
+import { api, errorMessage, type Card, type ContactDay, type ContactDetails } from '../api';
 import { cards, emptyCard, loadCards, reloadCards } from '../lib/addressBook';
 import { inNameOrder, joinName, listedAs, splitName, type NameOrder } from '../lib/contactNames';
+import { labelName, labelsFor } from '../lib/contactLabels';
 import { localSetting } from '../lib/settings';
 import { newMessageTo } from '../lib/compose';
 import { chipsOf as chips, inSource, STARRED, where } from '../lib/contactSources';
@@ -81,7 +82,7 @@ const unfinished = () => {
   return !!f && dirty() && (f.id !== 0 || !!newPhoto() || [f.first, f.last, f.company, f.notes, ...f.emails, ...f.phones].some((x) => x.trim()));
 };
 /** A card as the form holds it: a copy, with a line to type an address in. */
-const forForm = (c: Card): Card => ({ ...c, emails: c.emails.length ? [...c.emails] : [''], phones: [...c.phones] });
+const forForm = (c: Card): Card => ({ ...c, emails: c.emails.length ? [...c.emails] : [''], emailLabels: c.emails.length ? [...c.emailLabels] : [''], phones: [...c.phones], phoneLabels: [...c.phoneLabels] });
 function choose(c: Card | null) {
   const copy = c ? forForm(c) : null;
   batch(() => {
@@ -99,7 +100,10 @@ function follow(c: Card) {
   const now = forForm(c);
   if (!f || key(now) === saved()) return;
   const before = JSON.parse(saved()) as Card;
-  const typed = (Object.keys(f) as (keyof Card)[]).filter((k) => JSON.stringify(f[k]) !== JSON.stringify(before[k]));
+  const changed = (k: keyof Card) => JSON.stringify(f[k]) !== JSON.stringify(before[k]);
+  // (Addresses and numbers go with their labels.)
+  const together: (keyof Card)[][] = [['emails', 'emailLabels'], ['phones', 'phoneLabels']];
+  const typed = (Object.keys(f) as (keyof Card)[]).filter((k) => (together.find((g) => g.includes(k)) ?? [k]).some(changed));
   batch(() => {
     setForm({ ...now, ...Object.fromEntries(typed.map((k) => [k, f[k]])) });
     setSaved(key(now));
@@ -188,11 +192,15 @@ async function choosePhoto(file: File) {
     setMsg(t('addressBook.photoUnreadable'));
   }
 }
-/** Google's or Outlook's kind ("Mobile", "Work") for an address or number as typed here. */
-const kindOf = (list: Labeled[] | undefined, value: string) => {
-  const v = value.trim().toLowerCase();
-  const plain = (s: string) => s.replace(/[^\d+]/g, '');
-  return list?.find((l) => l.value.toLowerCase() === v || (plain(v).length > 4 && plain(l.value) === plain(v)))?.label ?? '';
+/** The label for a number being added: a mobile's, or in Outlook the first with room. */
+const nextPhoneLabel = () => {
+  const has = (l: string) => form()!.phoneLabels.filter((x) => x === l).length;
+  return !isOutlook(form()?.google) || !has('mobile') ? 'mobile' : has('work') < 2 ? 'work' : 'home';
+};
+/** Those with something in them, and their labels. */
+const filled = (values: string[], labels: string[]) => {
+  const at = values.map((_, i) => i).filter((i) => values[i]!.trim());
+  return [at.map((i) => values[i]!), at.map((i) => labels[i] ?? '')] as const;
 };
 const role = () => [details()?.title, details()?.department].filter(Boolean).join(' · ');
 const googleExtras = () => {
@@ -207,10 +215,12 @@ async function save() {
     // A new one made while looking at a group of the account it goes in: in that group.
     const s = where();
     const groups = f.id === 0 ? (s.kind === 'group' && f.google === s.id ? [s.group] : []) : f.groups;
+    const [emails, emailLabels] = filled(f.emails, f.emailLabels);
+    const [phones, phoneLabels] = filled(f.phones, f.phoneLabels);
     const chosen = newPhoto();
     // (Only the picture: the contact itself isn't sent again.)
     const same = f.id !== 0 && key(f) === saved();
-    const id = same ? f.id : await api.saveCard({ ...f, emails: f.emails.filter((e) => e.trim()), phones: f.phones.filter((p) => p.trim()), groups });
+    const id = same ? f.id : await api.saveCard({ ...f, emails, emailLabels, phones, phoneLabels, groups });
     if (f.id === 0) {
       try {
         localStorage.setItem('contacts.saveIn', String(f.google ?? 0));
@@ -643,7 +653,7 @@ export function ContactCard() {
 /** The card: what there is, to read, copy and write to. */
 function Reading(props: { card: Card }) {
   const why = () => (addresses().length ? undefined : t('addressBook.noAddress'));
-  const phones = () => props.card.phones.filter((p) => p.trim());
+  const phones = () => props.card.phones;
   return (
     <>
       <div class="ct-actions ct-card-actions">
@@ -665,7 +675,7 @@ function Reading(props: { card: Card }) {
             <span>{t('addressBook.email')}</span>
             <div class="ct-ro-value">
               <For each={addresses()}>
-                {(addr) => {
+                {(addr, i) => {
                   const who = () => ({ name: props.card.name || null, addr });
                   return (
                     <div class="ct-fact">
@@ -681,7 +691,7 @@ function Reading(props: { card: Card }) {
                       >
                         {addr}
                       </a>
-                      <Show when={kindOf(details()?.emails, addr)}>{(k) => <span class="ct-kind ct-kind-after">{k()}</span>}</Show>
+                      <Show when={labelName(props.card.emailLabels[i()])}>{(k) => <span class="ct-kind ct-kind-after">{k()}</span>}</Show>
                     </div>
                   );
                 }}
@@ -694,10 +704,10 @@ function Reading(props: { card: Card }) {
             <span>{t('addressBook.phone')}</span>
             <div class="ct-ro-value">
               <For each={phones()}>
-                {(p) => (
+                {(p, i) => (
                   <div class="ct-fact">
                     {p}
-                    <Show when={kindOf(details()?.phones, p)}>{(k) => <span class="ct-kind ct-kind-after">{k()}</span>}</Show>
+                    <Show when={labelName(props.card.phoneLabels[i()])}>{(k) => <span class="ct-kind ct-kind-after">{k()}</span>}</Show>
                   </div>
                 )}
               </For>
@@ -717,6 +727,19 @@ function Reading(props: { card: Card }) {
         <EditThere />
       </div>
     </>
+  );
+}
+
+/** What an address or number is: "Work", "Mobile"… */
+function LabelPick(props: { what: 'email' | 'phone'; n: number; value: string; onChange: (label: string) => void }) {
+  return (
+    <Select
+      class="ct-label"
+      label={t(props.what === 'email' ? 'addressBook.emailLabel' : 'addressBook.phoneLabel', { n: props.n })}
+      value={props.value}
+      options={labelsFor(props.what, isOutlook(form()?.google), props.value).map((value) => ({ value, label: labelName(value) || t('addressBook.labels.none'), muted: !value }))}
+      onChange={props.onChange}
+    />
   );
 }
 
@@ -760,9 +783,11 @@ function EditForm(props: { card: Card }) {
                   value={e()}
                   onInput={(ev) => set({ emails: f().emails.map((x, j) => (j === i ? ev.currentTarget.value : x)) })}
                 />
-                <Show when={kindOf(details()?.emails, e())}>{(k) => <span class="ct-kind">{k()}</span>}</Show>
+                <Show when={!isOutlook(f().google)}>
+                  <LabelPick what="email" n={i + 1} value={f().emailLabels[i] ?? ''} onChange={(l) => set({ emailLabels: f().emails.map((_, j) => (j === i ? l : (f().emailLabels[j] ?? ''))) })} />
+                </Show>
                 <Show when={f().emails.length > 1}>
-                  <button class="icon-btn" aria-label={t('addressBook.removeEmail', { n: i + 1 })} onClick={() => set({ emails: f().emails.filter((_, j) => j !== i) })}>
+                  <button class="icon-btn" aria-label={t('addressBook.removeEmail', { n: i + 1 })} onClick={() => set({ emails: f().emails.filter((_, j) => j !== i), emailLabels: f().emailLabels.filter((_, j) => j !== i) })}>
                     <CloseIcon size={11} />
                   </button>
                 </Show>
@@ -770,7 +795,7 @@ function EditForm(props: { card: Card }) {
             )}
           </Index>
           <Show when={roomFor('emails')} fallback={<span class="ct-add ct-full">{t('addressBook.outlookEmails', { count: OUTLOOK_MAX.emails })}</span>}>
-            <button class="link-btn ct-add" onClick={() => set({ emails: [...f().emails, ''] })}>
+            <button class="link-btn ct-add" onClick={() => set({ emails: [...f().emails, ''], emailLabels: [...f().emailLabels, ''] })}>
               {t('addressBook.addAddress')}
             </button>
           </Show>
@@ -789,15 +814,15 @@ function EditForm(props: { card: Card }) {
                   value={p()}
                   onInput={(ev) => set({ phones: f().phones.map((x, j) => (j === i ? ev.currentTarget.value : x)) })}
                 />
-                <Show when={kindOf(details()?.phones, p())}>{(k) => <span class="ct-kind">{k()}</span>}</Show>
-                <button class="icon-btn" aria-label={t('addressBook.removePhone', { n: i + 1 })} onClick={() => set({ phones: f().phones.filter((_, j) => j !== i) })}>
+                <LabelPick what="phone" n={i + 1} value={f().phoneLabels[i] ?? ''} onChange={(l) => set({ phoneLabels: f().phones.map((_, j) => (j === i ? l : (f().phoneLabels[j] ?? ''))) })} />
+                <button class="icon-btn" aria-label={t('addressBook.removePhone', { n: i + 1 })} onClick={() => set({ phones: f().phones.filter((_, j) => j !== i), phoneLabels: f().phoneLabels.filter((_, j) => j !== i) })}>
                   <CloseIcon size={11} />
                 </button>
               </div>
             )}
           </Index>
           <Show when={roomFor('phones')} fallback={<span class="ct-add ct-full">{t('addressBook.outlookPhones', { count: OUTLOOK_MAX.phones })}</span>}>
-            <button class="link-btn ct-add" onClick={() => set({ phones: [...f().phones, ''] })}>
+            <button class="link-btn ct-add" onClick={() => set({ phones: [...f().phones, ''], phoneLabels: [...f().phoneLabels, nextPhoneLabel()] })}>
               {t('addressBook.addPhone')}
             </button>
           </Show>

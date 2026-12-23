@@ -35,10 +35,15 @@ pub fn too_many(card: &Card) -> Option<&'static str> {
         Some("Outlook has room for three email addresses in a contact. Remove one, or save it on this computer instead.")
     } else if card.phones.len() > MAX_PHONES {
         Some("Outlook has room for five phone numbers in a contact. Remove one, or save it on this computer instead.")
+    } else if ROOM.iter().any(|(k, most)| card.phone_labels.iter().filter(|l| Kind::of(l) == Some(*k)).count() > *most) {
+        Some("Outlook has room for one mobile number, two work numbers and two home numbers in a contact. Give one of them another label.")
     } else {
         None
     }
 }
+
+/// How many numbers of each kind.
+const ROOM: [(Kind, usize); 3] = [(Kind::Mobile, 1), (Kind::Work, 2), (Kind::Home, 2)];
 
 // ------------------------------------------------------------- mapping
 
@@ -74,6 +79,24 @@ enum Kind {
     Home,
 }
 
+impl Kind {
+    fn label(self) -> &'static str {
+        match self {
+            Kind::Mobile => "mobile",
+            Kind::Work => "work",
+            Kind::Home => "home",
+        }
+    }
+    fn of(label: &str) -> Option<Kind> {
+        ROOM.map(|r| r.0).into_iter().find(|k| k.label() == label)
+    }
+}
+
+/// As `gcontacts::labels_there`: Outlook's addresses have none.
+pub fn labels_there(c: &Value) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    (Vec::new(), phones(c).into_iter().map(|(k, p)| (p, k.label().to_string())).collect())
+}
+
 fn phones(c: &Value) -> Vec<(Kind, String)> {
     let mobile = Some(text(c, "mobilePhone")).filter(|m| !m.is_empty()).map(|m| (Kind::Mobile, m));
     mobile
@@ -93,6 +116,8 @@ pub fn card_from_contact(c: &Value, account_id: i64) -> Card {
         last,
         emails: emails(c),
         phones: phones(c).into_iter().map(|(_, p)| p).collect(),
+        email_labels: vec![String::new(); emails(c).len()],
+        phone_labels: phones(c).into_iter().map(|(k, _)| k.label().into()).collect(),
         company: text(c, "companyName"),
         notes: text(c, "personalNotes"),
         google: Some(account_id),
@@ -101,9 +126,9 @@ pub fn card_from_contact(c: &Value, account_id: i64) -> Card {
     .cleaned()
 }
 
-/// The kind each number gets: its own, else that of a number it takes the place of, else the
-/// first with room.
-fn placed(old: &[(Kind, String)], wanted: &[String]) -> Vec<(Kind, String)> {
+/// The kind each number gets: the one it's labeled here, else its own, else that of a number it
+/// takes the place of, else the first with room.
+fn placed(old: &[(Kind, String)], wanted: &[String], labels: &[String]) -> Vec<(Kind, String)> {
     let mut free: Vec<Option<&(Kind, String)>> = old.iter().map(Some).collect();
     let mut out: Vec<(Option<Kind>, &String)> = wanted
         .iter()
@@ -112,9 +137,15 @@ fn placed(old: &[(Kind, String)], wanted: &[String]) -> Vec<(Kind, String)> {
             (had.map(|o| o.0), w)
         })
         .collect();
-    let mut left = free.into_iter().flatten();
-    for o in out.iter_mut().filter(|o| o.0.is_none()) {
-        o.0 = left.next().map(|l| l.0);
+    let mut left = free.into_iter().flatten().map(|l| l.0).collect::<Vec<_>>().into_iter();
+    if labels.is_empty() {
+        for o in out.iter_mut().filter(|o| o.0.is_none()) {
+            o.0 = left.next();
+        }
+    } else {
+        for (i, o) in out.iter_mut().enumerate() {
+            o.0 = labels.get(i).and_then(|l| Kind::of(l));
+        }
     }
     for i in 0..out.len() {
         if out[i].0.is_none() {
@@ -163,8 +194,8 @@ pub fn contact_from_card(raw: &Value, card: &Card) -> Value {
         let own = old.iter().filter(|e| !is_address(e)).cloned();
         out.insert("emailAddresses".into(), Value::Array(list.chain(own).take(MAX_EMAILS).collect()));
     }
-    if card.phones != was.phones {
-        let list = placed(&phones(raw), &card.phones);
+    if card.phones != was.phones || (!card.phone_labels.is_empty() && card.phone_labels != was.phone_labels) {
+        let list = placed(&phones(raw), &card.phones, &card.phone_labels);
         let of = |k: Kind| list.iter().filter(|p| p.0 == k).map(|p| p.1.clone()).collect::<Vec<_>>();
         let mobile = of(Kind::Mobile).into_iter().next().unwrap_or_default();
         if mobile != text(raw, "mobilePhone") {
@@ -209,18 +240,11 @@ fn day(s: &str) -> Option<Day> {
 /// of Outlook.com's, not an organization's (whose contacts are at another address).
 pub fn details(c: &Value, personal: bool) -> Details {
     let one = |key: &str, label: &str| Some(text(c, key)).filter(|v| !v.is_empty()).map(|value| Labeled { value, label: label.into() });
-    let kind = |k: Kind| match k {
-        Kind::Mobile => "Mobile",
-        Kind::Work => "Work",
-        Kind::Home => "Home",
-    };
     Details {
         photo: None,
         title: text(c, "jobTitle"),
         department: text(c, "department"),
         nicknames: one("nickName", "").into_iter().map(|l| l.value).collect(),
-        emails: Vec::new(),
-        phones: phones(c).into_iter().map(|(k, value)| Labeled { value, label: kind(k).into() }).collect(),
         addresses: [("businessAddress", "Work"), ("homeAddress", "Home"), ("otherAddress", "")]
             .into_iter()
             .map(|(key, label)| Labeled { value: address(&c[key]), label: label.into() })
@@ -795,8 +819,24 @@ mod tests {
         assert!(too_many(&c).unwrap().contains("three email addresses"));
         let c = Card { phones: (0..6).map(|i| format!("555-010{i}")).collect(), ..Default::default() };
         assert!(too_many(&c).unwrap().contains("five phone numbers"));
-        let five = placed(&[], &c.phones[..5]);
+        let five = placed(&[], &c.phones[..5], &[]);
         assert_eq!(five.iter().map(|p| p.0).collect::<Vec<_>>(), [Kind::Mobile, Kind::Work, Kind::Work, Kind::Home, Kind::Home]);
+    }
+
+    #[test]
+    fn labels_chosen_here() {
+        let s = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let mut c = card_from_contact(&jane(), 1);
+        // Swapped, and one with a label Outlook doesn't have: where there's room.
+        c.phone_labels = s(&["work", "mobile"]);
+        let sent = contact_from_card(&jane(), &c);
+        assert_eq!((&sent["mobilePhone"], &sent["businessPhones"]), (&json!("555-0101"), &json!(["555-0100"])));
+        c.phones.push("555-0102".into());
+        c.phone_labels = s(&["mobile", "work", "main"]);
+        assert_eq!(contact_from_card(&jane(), &c)["businessPhones"], json!(["555-0101", "555-0102"]));
+        assert_eq!(too_many(&c), None);
+        c.phone_labels = s(&["mobile", "work", "mobile"]);
+        assert!(too_many(&c).unwrap().contains("one mobile number"));
     }
 
     #[test]
@@ -805,7 +845,7 @@ mod tests {
         assert_eq!(d.title, "Designer");
         assert_eq!(d.birthday, Some(Day { year: None, month: 5, day: 14 }));
         assert_eq!(d.addresses, [Labeled { value: "1 Main St\nPortland, ME 04101\nUSA".into(), label: "Home".into() }]);
-        assert_eq!(d.phones[1], Labeled { value: "555-0101".into(), label: "Work".into() });
+        assert_eq!(card_from_contact(&jane(), 1).phone_labels, ["mobile", "work"]);
         assert_eq!(address(&json!({ "city": "Berlin", "postalCode": "10115" })), "10115 Berlin");
         // Exchange's own address for a colleague isn't one to write to, and stays there.
         let own = json!({ "displayName": "Bob", "emailAddresses": [{ "name": "Bob", "address": "/o=Example/cn=bob" }] });

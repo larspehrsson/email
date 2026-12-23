@@ -800,7 +800,7 @@ export function createMockBackend(): Backend {
   };
   /** Pictures chosen here for contacts (null: taken away), by card. */
   const cardPhotos = (): Record<number, string | null> => JSON.parse(localStorage.getItem('mock.cardPhotos') ?? '{}');
-  const noDetails: ContactDetails = { photo: null, title: '', department: '', nicknames: [], emails: [], phones: [], addresses: [], birthday: null, events: [], websites: [], relations: [], chat: [], link: null };
+  const noDetails: ContactDetails = { photo: null, title: '', department: '', nicknames: [], addresses: [], birthday: null, events: [], websites: [], relations: [], chat: [], link: null };
   /** What Google or Outlook has for a contact. */
   async function googleDetails(cardId: number): Promise<ContactDetails | null> {
     await sleep(10);
@@ -814,7 +814,6 @@ export function createMockBackend(): Backend {
         photo: contactPhoto(c),
         title: 'Purchasing',
         department: 'Operations',
-        phones: [{ value: '+1 503 555 0171', label: 'Mobile' }],
         addresses: [{ value: '4 Sample Rd\nPortland, ME 04101\nUSA', label: 'Business' }],
         birthday: { year: 1980, month: 3, day: 9 },
         link,
@@ -828,8 +827,6 @@ export function createMockBackend(): Backend {
       title: 'Head of Design',
       department: 'Studio',
       nicknames: ['Liv'],
-      emails: c.emails.map((value) => ({ value, label: 'Work' })),
-      phones: [{ value: '+1 503 555 0142', label: 'Mobile' }],
       addresses: [{ value: '12 Harbor St\nPortland, ME 04101\nUSA', label: 'Work' }],
       birthday: { year: null, month: 5, day: 14 },
       events: [[{ year: 2019, month: 9, day: 7 }, 'Anniversary']],
@@ -3772,7 +3769,10 @@ export function createMockBackend(): Backend {
         // (One the tests put there may have only a whole name.)
         .map((c) => {
           const [first, last] = splitName(c.name);
-          return { ...c, first: c.first ?? first, last: c.last ?? last };
+          // (Labels as Google and Outlook have them.)
+          const emailLabels = c.emails.map((_, i) => c.emailLabels?.[i] ?? (c.google != null && c.name === 'Olivia Hart' ? 'work' : ''));
+          const phoneLabels = c.phones.map((_, i) => c.phoneLabels?.[i] ?? (c.google != null ? 'mobile' : ''));
+          return { ...c, first: c.first ?? first, last: c.last ?? last, emailLabels, phoneLabels };
         })
         .sort((a, b) => (a.name || a.company || a.emails[0] || '').localeCompare(b.name || b.company || b.emails[0] || ''));
     },
@@ -3793,6 +3793,8 @@ export function createMockBackend(): Backend {
       if (!named || first !== c.first || last !== c.last) c.name = joinName(c.first, c.last);
       if (!c.name && !c.company && !c.emails.length) throw 'Give the contact a name, a company or an address.';
       if (c.emails.length > 3 && googleLoad().links.some((l) => l.accountId === c.google && l.kind === 'outlook')) throw 'Outlook has room for three email addresses in a contact. Remove one, or save it on this computer instead.';
+      if (googleLoad().links.some((l) => l.accountId === c.google && l.kind === 'outlook') && c.phoneLabels.filter((l) => l === 'mobile').length > 1)
+        throw 'Outlook has room for one mobile number, two work numbers and two home numbers in a contact. Give one of them another label.';
       const all = cardsLoad();
       if (c.id === 0) {
         c.id = Math.max(0, ...all.map((x) => x.id)) + 1;

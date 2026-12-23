@@ -20,6 +20,12 @@ pub struct Card {
     pub last: String,
     pub emails: Vec<String>,
     pub phones: Vec<String>,
+    /// What each address and number is, at the same place in its list: Google's names for them
+    /// ("work", "homeFax", or the user's own), "" for none. Empty: not said (what's known stays).
+    #[serde(default)]
+    pub email_labels: Vec<String>,
+    #[serde(default)]
+    pub phone_labels: Vec<String>,
     pub company: String,
     pub notes: String,
     /// A Google contact of this account (Google Contacts linked in Settings); None: kept only
@@ -41,13 +47,28 @@ impl Card {
         self.company = self.company.trim().to_string();
         self.notes = self.notes.trim().to_string();
         let mut seen = std::collections::HashSet::new();
-        self.emails = self
-            .emails
-            .iter()
-            .map(|e| e.trim().trim_start_matches("mailto:").to_string())
-            .filter(|e| !e.is_empty() && seen.insert(e.to_ascii_lowercase()))
-            .collect();
-        self.phones = self.phones.iter().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+        for e in &mut self.emails {
+            *e = e.trim().trim_start_matches("mailto:").to_string();
+        }
+        for p in &mut self.phones {
+            *p = p.trim().to_string();
+        }
+        (self.emails, self.email_labels) = kept(self.emails, self.email_labels, |e| seen.insert(e.to_ascii_lowercase()));
+        (self.phones, self.phone_labels) = kept(self.phones, self.phone_labels, |_| true);
+        self
+    }
+
+    /// Where its labels aren't said: those `was` has for the same addresses and numbers.
+    pub fn with_labels(mut self, was: &Card) -> Card {
+        let from = |values: &[String], old: &[String], labels: &[String]| -> Vec<String> {
+            values.iter().map(|v| old.iter().position(|o| o.eq_ignore_ascii_case(v)).and_then(|i| labels.get(i)).cloned().unwrap_or_default()).collect()
+        };
+        if self.email_labels.is_empty() {
+            self.email_labels = from(&self.emails, &was.emails, &was.email_labels);
+        }
+        if self.phone_labels.is_empty() {
+            self.phone_labels = from(&self.phones, &was.phones, &was.phone_labels);
+        }
         self
     }
 
@@ -81,6 +102,15 @@ impl Card {
             .or_else(|| self.emails.first().map(String::as_str))
             .unwrap_or("")
     }
+}
+
+/// The values that aren't empty and pass `keep`, each with its label (none said: none).
+fn kept(values: Vec<String>, labels: Vec<String>, mut keep: impl FnMut(&str) -> bool) -> (Vec<String>, Vec<String>) {
+    let said = !labels.is_empty();
+    let mut labels = labels.into_iter();
+    let pairs = values.into_iter().map(|v| (v, labels.next().unwrap_or_default().trim().to_string()));
+    let (values, labels): (Vec<_>, Vec<_>) = pairs.filter(|(v, _)| !v.is_empty() && keep(v)).unzip();
+    (values, if said { labels } else { Vec::new() })
 }
 
 /// Follows a name without being one: "Jane Doe, PhD", "John Doe Jr.".
@@ -155,6 +185,23 @@ pub fn suggest(cards: &[Card], query: &str, limit: usize) -> Vec<Addr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_stay_with_their_values() {
+        let s = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let c = Card {
+            emails: s(&["", "a@example.com", "A@example.com", "b@example.com"]),
+            email_labels: s(&["home", "work", "other"]),
+            phones: s(&[" ", "555-0100"]),
+            ..Default::default()
+        }
+        .cleaned();
+        assert_eq!((c.emails.clone(), c.email_labels.clone()), (s(&["a@example.com", "b@example.com"]), s(&["work", ""])));
+        assert!(c.phone_labels.is_empty(), "not said");
+        // Not said: as they were, where the value is the same.
+        let now = Card { emails: s(&["b@example.com", "A@EXAMPLE.com"]), ..Default::default() }.with_labels(&c);
+        assert_eq!(now.email_labels, s(&["", "work"]));
+    }
 
     fn card(name: &str, emails: &[&str], company: &str) -> Card {
         Card { name: name.into(), emails: emails.iter().map(|s| s.to_string()).collect(), company: company.into(), ..Default::default() }

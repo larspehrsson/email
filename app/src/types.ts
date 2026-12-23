@@ -318,6 +318,9 @@ export interface Card {
   last: string;
   emails: string[];
   phones: string[];
+  /** what each of `emails` and `phones` is, at the same place: Google's names ("work", "homeFax") or the user's own; "" for none */
+  emailLabels: string[];
+  phoneLabels: string[];
   company: string;
   notes: string;
   /** a Google or Outlook contact of this account (null: kept only here); for a new card, where to make it */
@@ -404,8 +407,6 @@ export interface ContactDetails {
   title: string;
   department: string;
   nicknames: string[];
-  emails: Labeled[];
-  phones: Labeled[];
   addresses: Labeled[];
   birthday: ContactDay | null;
   /** [date, kind] */
