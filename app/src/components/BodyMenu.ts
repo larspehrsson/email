@@ -4,6 +4,7 @@ import { addressMenuItems } from './AddressMenu';
 import { api, errorMessage } from '../api';
 import { showToast } from './Toast';
 import { t } from '../locales';
+import { chatName } from '../lib/chats';
 import { openPrint } from '../lib/windows';
 import { menuKey } from '../lib/shortcuts';
 import { readerThread } from '../state';
@@ -74,7 +75,7 @@ export function printMessage(id: number | null | undefined): void {
   if (id != null) void openPrint({ ids: [id] }).catch((e) => showToast({ kind: 'error', text: errorMessage(e) }));
 }
 export function printConversation(thread: ThreadSummary): void {
-  void openPrint({ threadId: thread.id, folderId: thread.folderId }).catch((e) => showToast({ kind: 'error', text: errorMessage(e) }));
+  void openPrint({ threadId: thread.id, folderId: thread.folderId, name: chatName(thread.id) }).catch((e) => showToast({ kind: 'error', text: errorMessage(e) }));
 }
 
 /** What's on any message's menu (its row in the list too): Print…, and the conversation it's

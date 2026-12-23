@@ -330,7 +330,7 @@ export const api = {
   openCompose: (draftId: number): Promise<void> => call('open_compose', { draftId }),
   /** Open Settings' window at `at` (a section) and `accountId`'s page; false: it was open, only brought forward. */
   /** Print a message, or a conversation: in a window of its own. */
-  openPrint: (target: { ids: number[] } | { threadId: number; folderId: number }): Promise<void> => call('open_print', { target }),
+  openPrint: (target: { ids: number[] } | { threadId: number; folderId: number; name?: string | null }): Promise<void> => call('open_print', { target }),
   openSettings: (at: string | null, accountId: number | null): Promise<boolean> => call('open_settings', { at, accountId }),
   /** Settings' window has drawn itself: the core logs how long it took (the proof of concept). */
   settingsShown: (): Promise<void> => call('settings_shown', {}),

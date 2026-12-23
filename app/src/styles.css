@@ -10072,6 +10072,72 @@ body.dragging-message iframe {
 .print-window a {
   color: #0a64d6;
 }
+/* A chat's (components/PrintChat.tsx): a transcript, each message's sender and time running into
+   its text, the lines under them a little further in. */
+.print-chat-name {
+  margin-bottom: 2px;
+}
+.print-people {
+  margin: 0;
+  font-size: 12.5px;
+  color: #4b5058;
+  overflow-wrap: anywhere;
+}
+.print-day h2 {
+  margin: 18px 0 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #c3c8d1;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #4b5058;
+  break-after: avoid;
+}
+.print-said {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  text-indent: -18px;
+  overflow-wrap: anywhere;
+}
+.print-said > *,
+.print-said .chat-p {
+  text-indent: 0;
+}
+.print-said-by {
+  margin-right: 6px;
+  font-size: 12.5px;
+  color: #4b5058;
+}
+.print-said-by b {
+  margin-right: 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1d1d1f;
+}
+.print-said-by + .chat-text,
+.print-said-by + .chat-text > .chat-p:first-child {
+  display: inline;
+}
+/* (An emoji stays with whose it is, at the end of a line.) */
+.print-said-reaction {
+  display: inline-block;
+}
+.print-said-reaction,
+.print-said-file {
+  font-size: 12.5px;
+  color: #4b5058;
+}
+.print-said .chat-pre {
+  border: 1px solid #c3c8d1;
+  break-inside: avoid;
+}
+.print-said .chat-pic {
+  max-height: 240px;
+  cursor: default;
+  break-inside: avoid;
+}
+.print-said .print-body {
+  margin: 6px 0;
+}
 @media print {
   /* The window's own scrolling and fixed places would print its first screenful only. */
   html,

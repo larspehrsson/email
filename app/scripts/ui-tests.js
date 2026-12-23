@@ -8917,6 +8917,90 @@ describe('printing', () => {
     }
   });
 
+  /** The conversation `subject` as a chat (its switch turned), printed: its window. */
+  const printedChat = async (page, context, errors, subject, first = async () => {}) => {
+    await page.locator('.folder-layer .row', { hasText: subject }).first().click();
+    await page.locator('.conv-head .chat-switch').click();
+    await page.locator('.chat-row').first().waitFor();
+    await first();
+    const popup = context.waitForEvent('page');
+    await page.keyboard.press('ControlOrMeta+p');
+    const w = await popup;
+    w.on('pageerror', (e) => errors.push(e.message));
+    await printed(w);
+    return w;
+  };
+  /** What each message in a chat's printout says. */
+  const said = async (w) => (await w.locator('.print-said').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim());
+
+  test('a chat prints as a transcript: its own name, days, who, when and what they wrote; as mail with Chat off', async () => {
+    const { page, errors, context, close } = await open({ threaded: true, init: noted, query: '&chat' });
+    try {
+      const w = await printedChat(page, context, errors, 'Saturday', async () => {
+        await page.locator('.chat-rename').click();
+        await page.fill('.modal.prompt input', 'Farmers market');
+        await page.keyboard.press('Enter');
+        await page.locator('.conv-head', { hasText: 'Farmers market' }).waitFor();
+        await page.locator('.modal').waitFor({ state: 'detached' });
+      });
+      assert.equal(await w.locator('.print-subject').innerText(), 'Farmers market');
+      assert.equal(await w.title(), 'Farmers market', 'what a PDF is named');
+      assert.equal(await w.locator('.print-people').innerText(), 'Subject: Saturday · Jane Doe, John Doe');
+      assert.equal(await w.locator('.print-msg').count(), 0, 'no mail headers');
+      const days = await w.locator('.print-day h2').allInnerTexts();
+      assert.ok(days.length >= 2 && days.every((d) => /\d{4}/.test(d)), `written out: ${days}`);
+      const all = await said(w);
+      assert.equal(all.length, 7, 'its reactions aren’t messages of their own');
+      assert.match(all[0], /^Jane Doe \d+:\d\d( [AP]M)? Hi John, Are you still up for the farmers market on Saturday\? It’s the apple festival this weekend\.$/);
+      assert.match(all[1], /^John Doe \S+( [AP]M)? Absolutely! What time were you thinking\?$/, 'nothing it quotes');
+      assert.match(all[4], /This is the one: 📎 sourdough\.jpg \(180 KB\)$/);
+      assert.match(all[5], /one’s for us 😄 ❤️ Jane Doe$/);
+      assert.match(all[6], /👍 John Doe$/);
+      await w.close();
+      // The mail itself, with its addresses: the switch off.
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.card-slot').first().waitFor();
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('ControlOrMeta+p');
+      const mail = await popup;
+      await printed(mail);
+      assert.ok((await mail.locator('.print-msg').count()) > 2);
+      assert.equal(await mail.locator('.print-said').count(), 0);
+      assert.equal((await mail.locator('.print-subject').innerText()).trim(), 'Saturday');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a chat’s printout: an edited message’s newest text, formatting and pictures', async () => {
+    const { page, errors, context, close } = await open({ threaded: true, init: noted, query: '&chat' });
+    try {
+      const w = await printedChat(page, context, errors, 'Hike on Sunday?');
+      const all = await said(w);
+      const edited = all.filter((x) => /start early/.test(x));
+      assert.equal(edited.length, 1, 'once');
+      assert.match(edited[0], /· edited Oh, and can we start early\? I need to be back by 3\.$/);
+      assert.equal(await w.locator('.print-said strong').first().innerText(), 'snacks');
+      assert.ok(await w.locator('.print-said img').first().evaluate((i) => i.complete && i.naturalWidth > 0), 'in before it prints');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a newsletter in a chat prints with its layout, under who sent it', async () => {
+    const { page, errors, context, close } = await open({ threaded: true, init: noted, query: '&chat' });
+    try {
+      const w = await printedChat(page, context, errors, 'Morning Brief');
+      assert.ok((await w.locator('.print-said .print-body').count()) >= 1);
+      assert.ok(await w.locator('.print-said .print-body').first().evaluate((h) => !!h.shadowRoot.querySelector('table')));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a message’s blocked pictures stay blocked in print, and it says so', async () => {
     const { page, errors, context, close } = await open({ threaded: false, init: noted });
     try {

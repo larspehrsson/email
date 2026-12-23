@@ -574,6 +574,28 @@ const SCENES = [
     },
   },
   {
+    // A chat as it prints: a transcript, under the user's own name for it.
+    name: 'chat-print',
+    query: '&chat',
+    async run({ page, context, shot }) {
+      await context.addInitScript(() => (window.print = () => (window.printed = true)));
+      await openRow(page, '.row:has-text("Saturday")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.locator('.chat-rename').click();
+      await page.keyboard.type('Farmers market');
+      await page.keyboard.press('Enter');
+      await page.locator('.conv-head', { hasText: 'Farmers market' }).waitFor();
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('Meta+p');
+      const w = await popup;
+      await w.setViewportSize({ width: 760, height: 560 });
+      await w.waitForFunction(() => window.printed);
+      await w.waitForTimeout(300);
+      await shot(w, await w.title());
+    },
+  },
+  {
     // Reactions in a chat (#131): Jim's ❤️ under John's reply, and React's row over Jim's first.
     name: 'chat-reactions',
     query: '&chat',
