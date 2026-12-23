@@ -1992,6 +1992,9 @@ export const en = {
   addressBook: {
     title: 'Address book',
     newContact: 'New contact',
+    nameOrder: 'View options: how names are shown and sorted',
+    firstLast: 'First Last',
+    lastFirst: 'Last, First',
     /** {key} is the shortcut that opens and closes it. */
     search: 'Search names, addresses, companies…',
     searchLabel: 'Search the address book',

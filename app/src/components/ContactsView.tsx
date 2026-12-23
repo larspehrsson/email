@@ -2,7 +2,8 @@ import { Select } from './Select';
 import { batch, createEffect, createMemo, createResource, createRoot, createSignal, For, Index, on, onMount, Show } from 'solid-js';
 import { api, errorMessage, type Card, type ContactDay, type ContactDetails, type Labeled } from '../api';
 import { cards, emptyCard, loadCards, reloadCards } from '../lib/addressBook';
-import { joinName, splitName } from '../lib/contactNames';
+import { inNameOrder, joinName, listedAs, splitName, type NameOrder } from '../lib/contactNames';
+import { localSetting } from '../lib/settings';
 import { newMessageTo } from '../lib/compose';
 import { chipsOf as chips, inSource, STARRED, where } from '../lib/contactSources';
 import { hint } from '../lib/shortcuts';
@@ -12,7 +13,8 @@ import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
 import { googleStatus, isOutlook, OUTLOOK_MAX, reloadGoogleStatus, syncGoogle, syncGoogleSoon } from '../lib/googleContacts';
 import { confirmDialog } from './Actions';
-import { CloseIcon, PeopleIcon, PlusIcon } from './Icons';
+import { openContextMenu } from './ContextMenu';
+import { CloseIcon, PeopleIcon, PlusIcon, SlidersIcon } from './Icons';
 import { focusSearch } from './SearchBar';
 
 // The address book, a view of its own: everyone kept, searchable, in the list pane
@@ -45,12 +47,16 @@ const [msg, setMsg] = createSignal<string | null>(null);
 let search: HTMLInputElement | undefined;
 let nameInput: HTMLInputElement | undefined;
 
+/** How the list writes names, and sorts them: "Jane Doe" or "Doe, Jane". */
+const [nameOrder, setNameOrder] = localSetting<NameOrder>('contacts.nameOrder', (raw) => (raw === 'last' ? 'last' : 'first'));
+const sorted = createRoot(() => createMemo(() => inNameOrder(cards(), nameOrder(), intlLocale)));
+
 const shown = createRoot(() =>
   createMemo(() => {
     const q = query().trim().toLowerCase();
     const s = where();
-    return cards().filter(
-      (c) => inSource(c, s) && (!q || [c.name, c.company, c.notes, ...c.emails, ...c.phones].some((f) => f.toLowerCase().includes(q))),
+    return sorted().filter(
+      (c) => inSource(c, s) && (!q || [c.name, listedAs(c, nameOrder()), c.company, c.notes, ...c.emails, ...c.phones].some((f) => f.toLowerCase().includes(q))),
     );
   }),
 );
@@ -231,7 +237,7 @@ export function ContactsSession() {
       }
       if (o && 'id' in o) choose(cards().find((c) => c.id === o.id) ?? null);
       else if (o) startNew(o.name, o.email);
-      else if (cards().length) choose(cards()[0]!);
+      else if (cards().length) choose(sorted()[0]!);
       else queueMicrotask(() => search?.focus());
     });
   });
@@ -254,11 +260,30 @@ export function ContactsSession() {
       if (c) {
         follow(c);
         if (c.google != null) void refetchDetails();
-      } else if (!dirty()) choose(cards()[0] ?? null);
+      } else if (!dirty()) choose(sorted()[0] ?? null);
     }, { defer: true }),
   );
 
   return null;
+}
+
+/** The list's View options: how names are written, and so sorted. */
+function NameOrderButton() {
+  const open = (e: MouseEvent & { currentTarget: HTMLElement }) => {
+    // Under the button, however it was pressed (a key has no place of its own).
+    const r = e.currentTarget.getBoundingClientRect();
+    e.stopPropagation();
+    const choice = (order: NameOrder, label: string) => ({ label, checked: nameOrder() === order, run: () => setNameOrder(order) });
+    openContextMenu(new MouseEvent('click', { clientX: r.left, clientY: r.bottom + 4 }), [
+      choice('first', t('addressBook.firstLast')),
+      choice('last', t('addressBook.lastFirst')),
+    ]);
+  };
+  return (
+    <button class="icon-btn ct-order" aria-haspopup="menu" title={t('addressBook.nameOrder')} aria-label={t('addressBook.nameOrder')} onClick={open}>
+      <SlidersIcon />
+    </button>
+  );
 }
 
 /** Everyone kept (of the source chosen), searchable: in the list pane, or (`aside`) in the
@@ -272,6 +297,7 @@ export function ContactList(props: { aside?: boolean }) {
           <span class="ct-title">
             <PeopleIcon /> {t('addressBook.title')}
           </span>
+          <NameOrderButton />
           <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact()}>
             <PlusIcon />
           </button>
@@ -288,6 +314,7 @@ export function ContactList(props: { aside?: boolean }) {
           onInput={(e) => setQuery(e.currentTarget.value)}
         />
         <Show when={props.aside}>
+          <NameOrderButton />
           <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact()}>
             <PlusIcon />
           </button>
@@ -315,7 +342,7 @@ export function ContactList(props: { aside?: boolean }) {
               </Show>
               <span class="ct-row-text">
                 <span class="ct-name">
-                  {c.name || c.company || c.emails[0]}
+                  {listedAs(c, nameOrder())}
                 </span>
                 <span class="ct-sub">
                   <For each={chips(c)}>{(g) => <span class="ct-chip" classList={{ star: g.resource === STARRED }}>{g.name}</span>}</For>

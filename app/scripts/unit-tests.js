@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { switchRecipients } from '../src/lib/recipients.ts';
 import { accountMarks, hash } from '../src/lib/accountMarks.ts';
 import { parseMailto } from '../src/lib/mailto.ts';
-import { joinName, splitName } from '../src/lib/contactNames.ts';
+import { inNameOrder, joinName, listedAs, splitName } from '../src/lib/contactNames.ts';
 import { monthGrid, parseTime, stepTime } from '../src/lib/clock.ts';
 import { inviteMoment, invitePast, inviteWhen } from '../src/lib/inviteTime.ts';
 import { declaredSize, rescueHttpImages } from '../src/lib/images.ts';
@@ -1000,6 +1000,24 @@ test('an invitation’s times: the moment in a named zone, whole days, and a zon
   assert.equal(invitePast(day('2026-12-24'), day('2026-12-24'), at('2026-12-25T00:00')), true);
   assert.equal(invitePast(t({ at: 100 }), t({ at: 200 }), 150_000), false, 'still on');
   assert.equal(invitePast(odd, null, at('2030-01-01T00:00')), false, 'not known');
+});
+
+test('contacts listed "First Last" or "Last, First", and sorted by it', () => {
+  const card = (name, more) => ({ name, first: splitName(name)[0], last: splitName(name)[1], company: '', emails: [], ...more });
+  const both = (name, first, last) => ['first', 'last'].map((o) => listedAs(card(name, last == null ? {} : { first, last }), o));
+  assert.deepEqual(both('Jane Q. Doe'), ['Jane Q. Doe', 'Doe, Jane Q.']);
+  assert.deepEqual(both('Doe, Jane'), ['Jane Doe', 'Doe, Jane']);
+  assert.deepEqual(both('Jane'), ['Jane', 'Jane']);
+  assert.deepEqual(both('Jane van der Doe', 'Jane', 'van der Doe'), ['Jane van der Doe', 'van der Doe, Jane']);
+  assert.deepEqual(both('John Doe Jr.', 'John', 'Doe'), ['John Doe Jr.', 'Doe, John Jr.']);
+  assert.deepEqual(both('Example Tools', 'Example Tools', ''), ['Example Tools', 'Example Tools']);
+  assert.equal(listedAs(card('', { company: 'Example Inc.', emails: ['a@example.com'] }), 'last'), 'Example Inc.');
+  assert.equal(listedAs(card('', { emails: ['a@example.com'] }), 'last'), 'a@example.com');
+
+  const cards = [card('Zoe Li'), card('Ann Lin'), card('Bob Doe'), card('', { company: 'Fabrikam' }), card('amy Doe')];
+  const names = (o) => inNameOrder(cards, o, 'en').map((c) => listedAs(c, o));
+  assert.deepEqual(names('first'), ['amy Doe', 'Ann Lin', 'Bob Doe', 'Fabrikam', 'Zoe Li']);
+  assert.deepEqual(names('last'), ['Doe, amy', 'Doe, Bob', 'Fabrikam', 'Li, Zoe', 'Lin, Ann']);
 });
 
 test('a name taken apart and put together (as the core does it)', () => {

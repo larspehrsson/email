@@ -7664,6 +7664,47 @@ describe('contact groups', () => {
     }
   });
 
+  test('address book: names listed "First Last" or "Last, First", sorted by it, and kept for next time', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => {
+        const card = (id, name, more) => ({ id, name, emails: [`c${id}@example.com`], phones: [], company: '', notes: '', ...more });
+        localStorage.setItem('mock.cards', JSON.stringify([card(1, 'Ann Roe'), card(2, 'Jane van der Doe', { google: 1, first: 'Jane', last: 'van der Doe' }), card(3, 'Zoe Doe'), card(4, 'Example Tools', { google: 1, first: 'Example Tools', last: '' })]));
+        localStorage.setItem('mock.google', JSON.stringify({ clientId: 'x.apps.googleusercontent.com', links: [{ accountId: 1, googleEmail: 'john.doe@example.com', synced: 1, error: null, count: 0, groups: [] }] }));
+      });
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      const names = async () => (await page.locator('.ct-name').allTextContents()).map((n) => n.trim());
+      const openBook = async () => {
+        await page.locator('.sidebar [aria-label="Address book"]').click();
+        await page.locator('.ct-row').first().waitFor();
+      };
+      const options = page.getByRole('button', { name: 'View options: how names are shown and sorted' });
+      await openBook();
+      assert.deepEqual(await names(), ['Ann Roe', 'Example Tools', 'Jane van der Doe', 'Zoe Doe']);
+      await options.click();
+      const menu = page.locator('.ctx-menu');
+      const [b, m] = [await options.boundingBox(), await menu.boundingBox()];
+      assert.ok(m.y >= b.y + b.height && m.y < b.y + b.height + 12, 'under its button');
+      await menu.getByText('Last, First').click();
+      assert.deepEqual(await names(), ['Doe, Zoe', 'Example Tools', 'Roe, Ann', 'van der Doe, Jane']);
+      // Found as it's shown too; the card has the name as written.
+      await page.locator('.ct-search').fill('roe, a');
+      await page.locator('.ct-row').click();
+      assert.equal(await nameIn(page), 'Ann Roe');
+      await page.reload();
+      await page.locator('.ct-row').first().waitFor();
+      assert.equal((await names())[0], 'Doe, Zoe');
+      // By the keyboard, and back.
+      await options.press('Enter');
+      await menu.getByText('First Last').click();
+      assert.equal((await names())[0], 'Ann Roe');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the address book is a view of its own: its list in the list pane, the contact in the reader pane, each with its own list width', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

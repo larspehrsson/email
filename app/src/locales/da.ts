@@ -1605,6 +1605,9 @@ export const da = {
   addressBook: {
     title: 'Adressebog',
     newContact: 'Ny kontakt',
+    nameOrder: 'Visning: hvordan navne vises og sorteres',
+    firstLast: 'Fornavn Efternavn',
+    lastFirst: 'Efternavn, Fornavn',
     search: 'Søg i navne, adresser, firmaer…',
     searchLabel: 'Søg i adressebogen',
     contacts: 'Kontakter',

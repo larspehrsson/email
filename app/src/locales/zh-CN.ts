@@ -1572,6 +1572,9 @@ export const zhCN = {
   addressBook: {
     title: '通讯录',
     newContact: '新建联系人',
+    nameOrder: '显示选项：姓名的显示和排序方式',
+    firstLast: '名 姓',
+    lastFirst: '姓, 名',
     search: '搜索姓名、地址、公司…',
     searchLabel: '搜索通讯录',
     contacts: '联系人',

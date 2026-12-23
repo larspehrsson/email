@@ -1597,6 +1597,9 @@ export const de = {
   addressBook: {
     title: 'Adressbuch',
     newContact: 'Neuer Kontakt',
+    nameOrder: 'Ansicht: wie Namen gezeigt und sortiert werden',
+    firstLast: 'Vorname Nachname',
+    lastFirst: 'Nachname, Vorname',
     search: 'Namen, Adressen, Firmen suchen…',
     searchLabel: 'Das Adressbuch durchsuchen',
     contacts: 'Kontakte',
