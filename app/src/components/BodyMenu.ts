@@ -5,6 +5,7 @@ import { api, errorMessage } from '../api';
 import { showToast } from './Toast';
 import { t } from '../locales';
 import { openPrint } from '../lib/windows';
+import { menuKey } from '../lib/shortcuts';
 import { readerThread } from '../state';
 import type { ThreadSummary } from '../types';
 import { messageLinkItems } from '../lib/messageLink';
@@ -77,11 +78,14 @@ export function printConversation(thread: ThreadSummary): void {
 }
 
 /** What's on any message's menu (its row in the list too): Print…, and the conversation it's
- *  shown in (`thread`), Copy message ID, while MCP is on, and Show source. */
-export function messageItems(id: number, thread: ThreadSummary | null = readerThread()): MenuItem[] {
+ *  shown in (`thread`), Copy message ID, while MCP is on, and Show source. `keys` (a list row's):
+ *  Ctrl/⌘+P beside what it prints, the conversation where there's one. */
+export function messageItems(id: number, thread: ThreadSummary | null = readerThread(), keys = false): MenuItem[] {
+  const conversation = thread && thread.messageCount > 1 ? thread : null;
+  const key = keys ? menuKey('print') : undefined;
   return [
-    { label: t('messageMenu.print'), run: () => printMessage(id) },
-    ...(thread && thread.messageCount > 1 ? [{ label: t('messageMenu.printConversation'), run: () => printConversation(thread) }] : []),
+    { label: t('messageMenu.print'), key: conversation ? undefined : key, run: () => printMessage(id) },
+    ...(conversation ? [{ label: t('messageMenu.printConversation'), key, run: () => printConversation(conversation) }] : []),
     ...messageLinkItems(id),
     { label: t('messageMenu.showSource'), run: () => openSource(id) },
   ];

@@ -8785,6 +8785,27 @@ describe('printing', () => {
     }
   });
 
+  test('Ctrl+P is shown in a row’s menu beside what it prints: the message, or the conversation', async () => {
+    for (const threaded of [false, true]) {
+      const { page, errors, close } = await open({ threaded });
+      try {
+        const rows = page.locator('.folder-layer .row');
+        const row = threaded ? rows.filter({ has: page.locator('.thread-count') }).first() : rows.first();
+        await row.click({ button: 'right' });
+        await page.locator('.ctx-menu').waitFor();
+        const print = await page
+          .locator('.ctx-menu .vm-item', { hasText: 'Print' })
+          .evaluateAll((all) => all.map((e) => [e.querySelector('.vm-label').textContent, e.querySelector('kbd')?.textContent ?? null]));
+        const key = print.at(-1)[1];
+        assert.match(key ?? '', /^(Ctrl\+|⌘)P$/);
+        assert.deepEqual(print, threaded ? [['Print…', null], ['Print conversation…', key]] : [['Print…', key]]);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
   test('Print… in the ⋯ menu of a message in a conversation: that message alone', async () => {
     const { page, errors, context, close } = await open({ threaded: true, init: noted });
     try {

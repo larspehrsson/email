@@ -853,7 +853,7 @@ export function MessageList(props: {
       snoozedUntil: null,
       ...(several ? { forwardAll: () => {} } : {}),
     };
-    rowMenu.open(e, el, shown, messageItems(id, threaded && !props.search && !several ? (it as ThreadSummary) : null), ready);
+    rowMenu.open(e, el, shown, messageItems(id, threaded && !props.search && !several ? (it as ThreadSummary) : null, !several), ready);
     setMenuRow(it.id);
   }
   /** Shown as selected: the rows picked together, or else the open one. */
