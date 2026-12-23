@@ -11545,6 +11545,94 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  /** The user's bubble saying `text`, on every frame: `seen` its opacities, `again` whether it
+   *  faded once it was there in full. */
+  const watchFade = (page, text) =>
+    page.evaluate((text) => {
+      const w = (window.__fade = { seen: [], again: false });
+      const look = () => {
+        const row = [...document.querySelectorAll('.chat-row.mine')].find((r) => r.querySelector('.chat-bubble')?.textContent.trim() === text);
+        if (row) {
+          const o = Number(getComputedStyle(row).opacity);
+          if (o < 1 && w.seen.includes(1)) w.again = true;
+          w.seen.push(o);
+        }
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }, text);
+
+  test('a bubble just sent slides in once: not again as its copy comes in, its text still being read', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      await page.locator('.chat-log.live').waitFor();
+      await page.evaluate(() => (window.__replyDelay(700), window.__bodyDelay(300)));
+      await watchFade(page, 'On my way');
+      await page.locator('.chat-box textarea').click();
+      await page.keyboard.type('On my way');
+      await page.keyboard.press('Enter');
+      await page.locator('.chat-row.pending').waitFor();
+      await page.locator('.chat-row.pending').waitFor({ state: 'detached' });
+      await page.waitForTimeout(300);
+      const { seen, again } = await page.evaluate(() => window.__fade);
+      assert.ok(seen[0] < 1, `it slides in: ${seen[0]}`);
+      assert.equal(seen.at(-1), 1);
+      assert.equal(again, false, 'and stays');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test("two sent one after the other: the second's bubble stays as the first's copy comes in", async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      await page.locator('.chat-log.live').waitFor();
+      await page.evaluate(() => (window.__replyDelay(50), window.__bodyDelay(1500)));
+      await watchFade(page, 'Bringing cake');
+      const pending = page.locator('.chat-row.pending');
+      await page.locator('.chat-box textarea').click();
+      await page.keyboard.type('On my way');
+      await page.keyboard.press('Enter');
+      await pending.waitFor();
+      // (The next goes once the first is queued, its copy's text still being read.)
+      await page.waitForTimeout(400);
+      await page.keyboard.type('Bringing cake');
+      await page.keyboard.press('Enter');
+      await pending.nth(1).waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-row.pending'));
+      await page.waitForTimeout(300);
+      const texts = await page.locator('.chat-row.mine .chat-bubble').allInnerTexts();
+      assert.deepEqual(texts.slice(-2), ['On my way', 'Bringing cake']);
+      assert.equal(await page.evaluate(() => window.__fade.again), false);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a message sent just as the chat opens: its bubble is there, and does not fade in after', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await page.evaluate(() => window.__replyDelay(1500));
+      await watchFade(page, 'On my way');
+      await page.locator('.row', { hasText: 'Saturday' }).first().click();
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.chat-box textarea').fill('On my way');
+      await page.locator('.chat-box textarea').press('Enter');
+      await page.locator('.chat-row.pending').waitFor();
+      // (From then on, bubbles that come in slide in.)
+      await page.locator('.chat-log.live').waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(await page.evaluate(() => window.__fade.again), false);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a picture in a chat, clicked, shows over the window, never larger than it is; Esc, a click or × closes it', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {

@@ -256,7 +256,8 @@ export function ChatView(props: {
    *  until their body is in (at most a few seconds): one may turn out to be a reaction or an
    *  edit, so it isn't shown as a bubble first. */
   const [arriving, setArriving] = createSignal(new Set<number>());
-  /** Messages that came in while the chat is open: they slide in (older ones loaded above don't). */
+  /** Messages that came in while the chat is open: they slide in (older ones loaded above don't,
+   *  nor those in before it's `live`: they'd be there already when the slide began). */
   const cameIn = new Set<number>();
   {
     let seen: Set<number> | null = null;
@@ -264,7 +265,7 @@ export function ChatView(props: {
       on(
         () => props.messages,
         (list) => {
-          if (seen) for (const m of list) if (!seen.has(m.id)) cameIn.add(m.id);
+          if (seen && live()) for (const m of list) if (!seen.has(m.id)) cameIn.add(m.id);
           const fresh = (seen ? list.filter((m) => !seen!.has(m.id) && !m.hasBody) : list.filter(mayBeEdit)).map((m) => m.id);
           seen = new Set(list.map((m) => m.id));
           if (!fresh.length) return;
@@ -278,8 +279,12 @@ export function ChatView(props: {
   // queues it (that can wait for it a moment). Its copy in Sent takes its place once that copy's
   // text is in, so the bubble neither blanks nor moves.
   let pendingSeq = 0;
-  /** Copies that took a stand-in's place: they don't slide in again. */
-  const replaced = new Set<number>();
+  /** Copies that took a stand-in's place, by whose: they don't slide in again. */
+  const replaced = new Map<number, number>();
+  /** Whether a message is the copy a stand-in waits for: the user's, not there when it was sent.
+   *  (Not an edit sent meanwhile, #149: that's no bubble.) */
+  const copyOf = (p: Pending, m: MessageSummary) =>
+    p.real == null && m.id > 0 && mine(m) && m.edits == null && !p.known.has(m.id) && !replaced.has(m.id);
   function addPending(to: MessageSummary, body: string, files: FileInfo[]): number {
     const id = -++pendingSeq;
     const minesNow = props.messages.filter(mine);
@@ -299,7 +304,7 @@ export function ChatView(props: {
     };
     const image = (n: string) => /\.(png|jpe?g|gif|webp)$/i.exec(n)?.[1]?.toLowerCase().replace('jpg', 'jpeg');
     const atts = files.map((f, index) => ({ index, name: f.name, mime: image(f.name) ? `image/${image(f.name)}` : 'application/octet-stream', size: f.size, downloaded: true }) as Attachment);
-    cameIn.add(id);
+    if (live()) cameIn.add(id);
     setPending([...pending(), { m, text: newText(htmlText(body), []).text, files: atts, known: new Set(minesNow.map((x) => x.id)), real: null }]);
     return id;
   }
@@ -376,15 +381,11 @@ export function ChatView(props: {
       (msgs) => {
         const ps = untrack(pending);
         if (!ps.some((p) => p.real == null)) return;
-        const taken = new Set(ps.map((p) => p.real));
         let changed = false;
         const next = ps.map((p) => {
-          if (p.real != null) return p;
-          // (Not an edit sent meanwhile, #149: that's no bubble.)
-          const real = msgs.find((m) => m.id > 0 && mine(m) && m.edits == null && !p.known.has(m.id) && !taken.has(m.id));
+          const real = msgs.find((m) => copyOf(p, m));
           if (!real) return p;
-          taken.add(real.id);
-          replaced.add(real.id);
+          replaced.set(real.id, p.m.id);
           realOf.set(p.m.id, real.id);
           changed = true;
           return { ...p, real: real.id };
@@ -406,7 +407,9 @@ export function ChatView(props: {
    *  its text is read, so a reaction doesn't show as a bubble and then go; and one that may be
    *  an edit while its text is read, then, if that reads as one, until the core has said. */
   const hidden = (m: MessageSummary) => {
-    if (pending().some((p) => p.real === m.id)) return true;
+    // (Its copy from the moment it's in: shown even for an instant beside its stand-in, it would
+    // start their run, and the stand-in, made again, would slide in again.)
+    if (pending().some((p) => p.real === m.id || copyOf(p, m))) return true;
     if (m.edits != null) return true;
     if (mayBeEdit(m)) {
       const s = shown().get(m.id);
@@ -484,9 +487,11 @@ export function ChatView(props: {
     return out;
   });
   /** The runs by their first message: a run's bubbles stay as they are while runs come in above
-   *  it (older messages) or it grows (a new one). */
-  const runKeys = createMemo(() => runs().map((r) => r[0]!.id), [], { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
-  const runById = createMemo(() => new Map(runs().map((r) => [r[0]!.id, r])));
+   *  it (older messages) or it grows (a new one). By the stand-in whose place that one took, if it
+   *  did: they stay as its copy comes in too. */
+  const keyOf = (r: MessageSummary[]) => replaced.get(r[0]!.id) ?? r[0]!.id;
+  const runKeys = createMemo(() => runs().map(keyOf), [], { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
+  const runById = createMemo(() => new Map(runs().map((r) => [keyOf(r), r])));
 
   // ---- scrolling: opened at the newest; kept there while it is, as bodies load and replies come
   let scrollEl!: HTMLDivElement;
