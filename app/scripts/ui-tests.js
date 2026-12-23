@@ -4245,6 +4245,9 @@ describe('accounts', () => {
       await offer.getByText('Keep tags and snooze for jane@outlook.com?').waitFor({ timeout: 15000 });
       await offer.getByRole('button', { name: 'Not now' }).click();
       await offer.waitFor({ state: 'detached' });
+      // Nor asked to switch its mail to Graph a while later: that would fail the same way.
+      await page.waitForTimeout(3500);
+      assert.equal(await page.locator('.modal-backdrop').count(), 0, 'asked no more');
       await page.waitForSelector('.folder-layer .row', { timeout: 15000 });
       await page.locator('.folder-layer .row').first().click();
       // Tags and snooze then offer it again, rather than refuse.
