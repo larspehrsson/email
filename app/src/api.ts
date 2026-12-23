@@ -276,6 +276,8 @@ export const api = {
     call('list_chats', { accountId, extra, offset, limit }),
   /** Show a conversation as a chat on every device, or not: a keyword on one of its messages. */
   setChat: (threadId: number, on: boolean): Promise<void> => call('set_chat', { threadId, on }),
+  /** The user's own name for a chat, kept on this computer; empty: its subject again. */
+  setChatName: (threadId: number, name: string): Promise<void> => call('set_chat_name', { threadId, name }),
   getSyncStatus: (): Promise<SyncStatus[]> => call('get_sync_status', undefined),
   /** Check every account for new mail now (the refresh button, F5). */
   checkNow: (): Promise<void> => call('check_now', undefined),

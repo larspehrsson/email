@@ -515,6 +515,8 @@ export interface ThreadSummary {
   folderId: number;
   /** subject of the first message in the thread */
   subject: string;
+  /** the user's own name for it, in the list of chats only (`set_chat_name`) */
+  chatName?: string | null;
   /** sender display names (or addresses), most recent first, unique, max 4 */
   participants: string[];
   /** everyone in it but the user, senders and recipients, each address once, newest first, max 8 */
@@ -974,6 +976,7 @@ export interface CommandMap {
   };
   list_chats: { args: { accountId: number | null; extra: number[]; offset: number; limit: number }; ret: ThreadPage };
   set_chat: { args: { threadId: number; on: boolean }; ret: void };
+  set_chat_name: { args: { threadId: number; name: string }; ret: void };
   get_sync_status: { args: undefined; ret: SyncStatus[] };
   check_now: { args: undefined; ret: void };
   set_read: { args: { id: number; read: boolean }; ret: void };

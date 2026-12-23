@@ -123,6 +123,8 @@ export interface PromptReq {
   ok: string;
   /** What the field starts with (selected, to type over). */
   value?: string;
+  /** It may be left empty, which means this (shown in the empty field). */
+  whenEmpty?: string;
   submit: (value: string) => Promise<string | null>;
 }
 const [promptReq, setPromptReq] = createSignal<PromptReq | null>(null);
@@ -134,6 +136,7 @@ export function PromptHost() {
   createEffect(() => setValue(promptReq()?.value ?? ''));
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
+  const ready = () => promptReq()?.whenEmpty != null || !!value().trim();
   const close = () => {
     if (busy()) return;
     setPromptReq(null);
@@ -143,7 +146,7 @@ export function PromptHost() {
   const submit = async (e: Event) => {
     e.preventDefault();
     const r = promptReq();
-    if (!r || busy() || !value().trim()) return;
+    if (!r || busy() || !ready()) return;
     setBusy(true);
     setError(null);
     const why = await r.submit(value()).catch((err) => String(err?.message ?? err));
@@ -165,6 +168,7 @@ export function PromptHost() {
               <input
                 type="text"
                 spellcheck={false}
+                placeholder={r().whenEmpty}
                 value={value()}
                 onInput={(e) => {
                   setValue(e.currentTarget.value);
@@ -188,7 +192,7 @@ export function PromptHost() {
               <button type="button" class="btn secondary" onClick={close} disabled={busy()}>
                 {t('common.cancel')}
               </button>
-              <button type="submit" class="btn primary" disabled={busy() || !value().trim()}>
+              <button type="submit" class="btn primary" disabled={busy() || !ready()}>
                 <Show when={busy()} fallback={r().ok}>
                   <span class="spinner small on-accent" /> {r().ok}
                 </Show>

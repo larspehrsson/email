@@ -1241,6 +1241,12 @@ export const en = {
     /** Its button's count, for screen readers. */
     unreadChats: '{n} with unread messages',
     allChats: 'All chats',
+    /** A chat's menu, and the button by its title: the user's own name for it. */
+    rename: 'Rename chat…',
+    renameTitle: 'Rename chat',
+    renameText: 'Only you see this name, on this computer. The mail keeps its subject. Leave it empty to show the subject again.',
+    /** On a renamed chat's name, on hover. */
+    subjectIs: 'Subject: {subject}',
     /** A picture in a chat, shown over the window (for screen readers). */
     picture: 'Picture',
     /** Before the newest message in a chat's row: who wrote it. */
