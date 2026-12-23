@@ -12362,6 +12362,19 @@ describe('on a phone', () => {
     }
   });
 
+  test('a message\'s menu leaves out Print…, which needs a window', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE });
+    try {
+      await page.locator('.folder-layer .row').nth(1).click({ button: 'right' });
+      const items = page.locator('.ctx-menu [role="menuitem"]');
+      await items.filter({ hasText: 'Show source' }).waitFor();
+      assert.equal(await items.filter({ hasText: 'Print' }).count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the folders close when one is picked, the one already open too, or with a tap beside them', async () => {
     const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'android' });
     try {

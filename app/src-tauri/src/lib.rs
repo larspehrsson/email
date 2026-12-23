@@ -2094,6 +2094,12 @@ async fn open_settings() -> Res<bool> {
     Err("no Settings window on a phone".into())
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+async fn open_print() -> Res<()> {
+    Err("no print windows on a phone".into())
+}
+
 /// Open draft `draft_id` in its own compose window (or bring that window forward). The page
 /// finds its draft from the window label, `compose-<id>`.
 #[cfg(desktop)]
@@ -2218,6 +2224,7 @@ async fn open_settings(app: tauri::AppHandle, at: Option<String>, account_id: Op
 /// Print a message or a conversation (`target`, as lib/windows.ts's `PrintTarget`): a window of its
 /// own with it as it prints, which asks for the system's print dialog once it's all in. Each is
 /// a new one, gone when it's closed.
+#[cfg(desktop)]
 #[tauri::command]
 async fn open_print(app: tauri::AppHandle, target: serde_json::Value) -> Res<()> {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);

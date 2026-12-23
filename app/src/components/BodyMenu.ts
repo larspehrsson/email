@@ -4,6 +4,7 @@ import { addressMenuItems } from './AddressMenu';
 import { api, errorMessage } from '../api';
 import { showToast } from './Toast';
 import { t } from '../locales';
+import { phone } from '../lib/phone';
 import { openPrint } from '../lib/windows';
 import { readerThread } from '../state';
 import type { ThreadSummary } from '../types';
@@ -76,12 +77,12 @@ export function printConversation(thread: ThreadSummary): void {
   void openPrint({ threadId: thread.id, folderId: thread.folderId }).catch((e) => showToast({ kind: 'error', text: errorMessage(e) }));
 }
 
-/** What's on any message's menu (its row in the list too): Print…, and the conversation it's
+/** What's on any message's menu (its row in the list too): Print… (not on a phone), and the conversation it's
  *  shown in (`thread`), Copy message ID, while MCP is on, and Show source. */
 export function messageItems(id: number, thread: ThreadSummary | null = readerThread()): MenuItem[] {
   return [
-    { label: t('messageMenu.print'), run: () => printMessage(id) },
-    ...(thread && thread.messageCount > 1 ? [{ label: t('messageMenu.printConversation'), run: () => printConversation(thread) }] : []),
+    ...(phone() ? [] : [{ label: t('messageMenu.print'), run: () => printMessage(id) }]),
+    ...(!phone() && thread && thread.messageCount > 1 ? [{ label: t('messageMenu.printConversation'), run: () => printConversation(thread) }] : []),
     ...messageLinkItems(id),
     { label: t('messageMenu.showSource'), run: () => openSource(id) },
   ];
