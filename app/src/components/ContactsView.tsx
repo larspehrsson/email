@@ -10,6 +10,7 @@ import { hint } from '../lib/shortcuts';
 import { intlLocale, t } from '../locales';
 import { accounts, setMainView, setSearchQuery, setSearchScope } from '../state';
 import { senderPictures } from '../lib/senderIcons';
+import { addressMenu } from './AddressMenu';
 import { Avatar } from './Avatar';
 import { googleStatus, isOutlook, OUTLOOK_MAX, reloadGoogleStatus, syncGoogle, syncGoogleSoon } from '../lib/googleContacts';
 import { confirmDialog } from './Actions';
@@ -44,8 +45,11 @@ const [query, setQuery] = createSignal('');
 const [form, setForm] = createSignal<Card | null>(null);
 const [saved, setSaved] = createSignal<string>('');
 const [msg, setMsg] = createSignal<string | null>(null);
+/** The contact shown is being changed (its form), not read (its card). */
+const [editing, setEditing] = createSignal(false);
 let search: HTMLInputElement | undefined;
 let nameInput: HTMLInputElement | undefined;
+let editButton: HTMLButtonElement | undefined;
 
 /** How the list writes names, and sorts them: "Jane Doe" or "Doe, Jane". */
 const [nameOrder, setNameOrder] = localSetting<NameOrder>('contacts.nameOrder', (raw) => (raw === 'last' ? 'last' : 'first'));
@@ -77,6 +81,7 @@ function choose(c: Card | null) {
     setForm(copy);
     setSaved(key(copy));
     setMsg(null);
+    setEditing(false);
   });
 }
 /** The contact shown was changed elsewhere (a sync, another window): show it as it is now. What's
@@ -103,10 +108,24 @@ const lastPlace = () => {
   return googleStatus()?.links.some((l) => l.accountId === g) ? g : null;
 };
 function startNew(name = '', email = '') {
+  cameFrom = form()?.id || null;
   const [first, last] = splitName(name);
   choose({ ...emptyCard(), first, last, emails: [email], google: lastPlace() });
   setSaved('');
+  edit();
+}
+/** The form in the card's place. */
+function edit() {
+  setMsg(null);
+  setEditing(true);
   queueMicrotask(() => nameInput?.focus());
+}
+/** Back to the card as it was; a new one's: to the contact that was open. */
+let cameFrom: number | null = null;
+function cancel() {
+  const id = form()?.id || cameFrom;
+  choose(cards().find((c) => c.id === id) ?? shown()[0] ?? null);
+  queueMicrotask(() => editButton?.focus());
 }
 async function newContact() {
   if (dirty() && !(await confirmDialog(t('addressBook.leaveConfirm'), t('addressBook.leave')))) return;
@@ -169,20 +188,21 @@ async function save() {
     await reloadCards();
     choose(cards().find((c) => c.id === id) ?? null);
     setMsg(t('addressBook.saved'));
+    queueMicrotask(() => editButton?.focus());
   } catch (e) {
     setMsg(errorMessage(e));
   }
 }
 async function remove() {
   const f = form();
-  if (!f) return;
+  if (!f?.id) return;
   const who = f.name || f.company || f.emails[0] || t('addressBook.thisContact');
   const there = f.google != null ? googleEmail(f.google) : null;
   const text = there ? t(isOutlook(f.google) ? 'addressBook.deleteOutlook' : 'addressBook.deleteGoogle', { name: who, account: there }) : t('addressBook.deleteConfirm', { name: who });
-  if (f.id && !(await confirmDialog(text, t('addressBook.delete')))) return;
+  if (!(await confirmDialog(text, t('addressBook.delete')))) return;
   try {
-    if (f.id) await api.deleteCard(f.id);
-    if (f.id && f.google != null) syncGoogleSoon(f.google);
+    await api.deleteCard(f.id);
+    if (f.google != null) syncGoogleSoon(f.google);
     await reloadCards();
     choose(shown()[0] ?? null);
   } catch (e) {
@@ -267,6 +287,9 @@ export function ContactsSession() {
   return null;
 }
 
+/** A contact's circle: with no address, a color from the name (not the same for all of them). */
+const face = (c: Card) => ({ name: c.name || c.company || null, addr: c.emails[0] || c.name || c.company, noPicture: !c.emails[0] });
+
 /** The list's View options: how names are written, and so sorted. */
 function NameOrderButton() {
   const open = (e: MouseEvent & { currentTarget: HTMLElement }) => {
@@ -338,7 +361,7 @@ export function ContactList(props: { aside?: boolean }) {
               onClick={() => void pick(c)}
             >
               <Show when={senderPictures()}>
-                <Avatar name={c.name || c.company || null} addr={c.emails[0] ?? ''} vouched size={32} class="ct-avatar" lazy />
+                <Avatar {...face(c)} vouched size={32} class="ct-avatar" lazy />
               </Show>
               <span class="ct-row-text">
                 <span class="ct-name">
@@ -357,35 +380,137 @@ export function ContactList(props: { aside?: boolean }) {
   );
 }
 
-/** The contact chosen: to change, write to, see their mail, or delete. */
+/** What Google or Outlook has beyond the fields here. */
+function More() {
+  return (
+    <Show when={googleExtras() && details()}>
+      {(d) => (
+        <div class="ct-google-more" aria-label={t(isOutlook(form()?.google) ? 'addressBook.fromOutlook' : 'addressBook.fromGoogle')}>
+          <For each={d().addresses}>
+            {(a) => (
+              <div class="ct-field ct-ro">
+                <span>{t('addressBook.address')}</span>
+                <div class="ct-ro-value ct-address">
+                  {a.value}
+                  <Show when={a.label}>
+                    <span class="ct-kind ct-kind-after">{a.label}</span>
+                  </Show>
+                </div>
+              </div>
+            )}
+          </For>
+          <Show when={d().birthday}>
+            {(b) => (
+              <div class="ct-field ct-ro">
+                <span>{t('addressBook.birthday')}</span>
+                <div class="ct-ro-value">{dayText(b())}</div>
+              </div>
+            )}
+          </Show>
+          <For each={d().events}>
+            {([day, kind]) => (
+              <div class="ct-field ct-ro">
+                <span>{kind || t('addressBook.date')}</span>
+                <div class="ct-ro-value">{dayText(day)}</div>
+              </div>
+            )}
+          </For>
+          <For each={d().websites}>
+            {(w) => (
+              <div class="ct-field ct-ro">
+                <span>{t('addressBook.website')}</span>
+                <div class="ct-ro-value">
+                  <Show when={/^https?:\/\//i.test(w.value)} fallback={w.value}>
+                    <a href={w.value} target="_blank" rel="noopener noreferrer">
+                      {w.value.replace(/^https?:\/\//i, '')}
+                    </a>
+                  </Show>
+                  <Show when={w.label}>
+                    <span class="ct-kind ct-kind-after">{w.label}</span>
+                  </Show>
+                </div>
+              </div>
+            )}
+          </For>
+          <For each={d().relations}>
+            {(r) => (
+              <div class="ct-field ct-ro">
+                <span>{r.label || t('addressBook.related')}</span>
+                <div class="ct-ro-value">{r.value}</div>
+              </div>
+            )}
+          </For>
+          <For each={d().chat}>
+            {(c) => (
+              <div class="ct-field ct-ro">
+                <span>{c.label || t('addressBook.chat')}</span>
+                <div class="ct-ro-value">{c.value}</div>
+              </div>
+            )}
+          </For>
+        </div>
+      )}
+    </Show>
+  );
+}
+
+/** Opens the contact in Google Contacts or Outlook, where the rest of it is changed. */
+function EditThere() {
+  return (
+    <Show when={details()?.link}>
+      {(href) => (
+        <a class="ct-google-link" href={googleHref(href())} target="_blank" rel="noopener noreferrer">
+          {t(isOutlook(form()?.google) ? 'addressBook.editInOutlook' : 'addressBook.editInGoogle')}
+        </a>
+      )}
+    </Show>
+  );
+}
+
+/** The contact chosen: its card, or (Edit, a new one) the form in its place. The picture and
+ *  the name's line are the same in both, so they stay where they are. */
 export function ContactCard() {
+  // As saved: what's typed doesn't change the circle.
+  const kept = () => cards().find((c) => c.id === form()?.id);
+  const title = (f: Card) => f.name || f.company || f.emails[0] || '';
   return (
     <div class="ct-detail">
       <Show when={form()} fallback={<p class="ct-empty ct-none">{t('addressBook.chooseSomeone')}</p>}>
         {(f) => (
           <div class="ct-form">
-            <div class="ct-head" classList={{ 'has-photo': !!details()?.photo }}>
-              <Show when={details()?.photo}>{(src) => <img class="ct-photo" src={src()} alt="" />}</Show>
+            <div class="ct-head">
+              <Show
+                when={details()?.photo}
+                fallback={
+                  <Show when={kept()} keyed fallback={<span class="ct-no-face"><PeopleIcon size={30} /></span>}>
+                    {(c) => <Avatar {...face(c)} vouched size={72} class="ct-face" />}
+                  </Show>
+                }
+              >
+                {(src) => <img class="ct-photo" src={src()} alt="" />}
+              </Show>
               <div class="ct-head-text">
-                <div class="ct-names">
-                  <input
-                    ref={(el) => (nameInput = el)}
-                    class="ct-big ct-first"
-                    type="text"
-                    placeholder={t('addressBook.firstName')}
-                    aria-label={t('addressBook.firstName')}
-                    value={f().first}
-                    onInput={(e) => set({ first: e.currentTarget.value })}
-                  />
-                  <input
-                    class="ct-big ct-last"
-                    type="text"
-                    placeholder={t('addressBook.lastName')}
-                    aria-label={t('addressBook.lastName')}
-                    value={f().last}
-                    onInput={(e) => set({ last: e.currentTarget.value })}
-                  />
-                </div>
+                <Show when={editing()} fallback={<h2 class="ct-big ct-full-name">{title(f())}</h2>}>
+                  <div class="ct-names">
+                    <input
+                      ref={(el) => (nameInput = el)}
+                      class="ct-big ct-first"
+                      type="text"
+                      placeholder={t('addressBook.firstName')}
+                      aria-label={t('addressBook.firstName')}
+                      value={f().first}
+                      onInput={(e) => set({ first: e.currentTarget.value })}
+                    />
+                    <input
+                      class="ct-big ct-last"
+                      type="text"
+                      placeholder={t('addressBook.lastName')}
+                      aria-label={t('addressBook.lastName')}
+                      value={f().last}
+                      onInput={(e) => set({ last: e.currentTarget.value })}
+                    />
+                  </div>
+                </Show>
                 <Show when={role() || details()?.nicknames.length}>
                   <div class="ct-role">
                     {role()}
@@ -396,189 +521,216 @@ export function ContactCard() {
                     </Show>
                   </div>
                 </Show>
-              </div>
-            </div>
-            <div class="ct-field ct-where">
-              <span>{t('addressBook.savedIn')}</span>
-              <Show
-                when={f().id === 0 && (googleStatus()?.links.length ?? 0) > 0}
-                fallback={<span class="ct-where-text">{f().google != null ? keptIn(f().google!) : t('addressBook.thisComputer')}</span>}
-              >
-                <Select
-                  class="ct-save-in"
-                  label={t('addressBook.saveIn')}
-                  value={f().google ?? null}
-                  options={[
-                    { value: null, label: t('addressBook.thisComputer') },
-                    ...(googleStatus()?.links ?? []).map((l) => ({ value: l.accountId as number | null, label: keptIn(l.accountId) })),
-                  ]}
-                  onChange={(google) => set({ google })}
-                />
-              </Show>
-            </div>
-            <label class="ct-field">
-              <span>{t('addressBook.company')}</span>
-              <input class="st-input" type="text" value={f().company} onInput={(e) => set({ company: e.currentTarget.value })} />
-            </label>
-            <div class="ct-field">
-              <span>{t('addressBook.email')}</span>
-              <div class="ct-multi">
-                <Index each={f().emails}>
-                  {(e, i) => (
-                    <div class="ct-line">
-                      <input
-                        class="st-input"
-                        type="email"
-                        aria-label={t('addressBook.emailN', { n: i + 1 })}
-                        value={e()}
-                        onInput={(ev) => set({ emails: f().emails.map((x, j) => (j === i ? ev.currentTarget.value : x)) })}
-                      />
-                      <Show when={kindOf(details()?.emails, e())}>{(k) => <span class="ct-kind">{k()}</span>}</Show>
-                      <Show when={f().emails.length > 1}>
-                        <button class="icon-btn" aria-label={t('addressBook.removeEmail', { n: i + 1 })} onClick={() => set({ emails: f().emails.filter((_, j) => j !== i) })}>
-                          <CloseIcon size={11} />
-                        </button>
-                      </Show>
-                    </div>
-                  )}
-                </Index>
-                <Show when={roomFor('emails')} fallback={<span class="ct-add ct-full">{t('addressBook.outlookEmails', { count: OUTLOOK_MAX.emails })}</span>}>
-                  <button class="link-btn ct-add" onClick={() => set({ emails: [...f().emails, ''] })}>
-                    {t('addressBook.addAddress')}
-                  </button>
-                </Show>
-              </div>
-            </div>
-            <div class="ct-field">
-              <span>{t('addressBook.phone')}</span>
-              <div class="ct-multi">
-                <Index each={f().phones}>
-                  {(p, i) => (
-                    <div class="ct-line">
-                      <input
-                        class="st-input"
-                        type="tel"
-                        aria-label={t('addressBook.phoneN', { n: i + 1 })}
-                        value={p()}
-                        onInput={(ev) => set({ phones: f().phones.map((x, j) => (j === i ? ev.currentTarget.value : x)) })}
-                      />
-                      <Show when={kindOf(details()?.phones, p())}>{(k) => <span class="ct-kind">{k()}</span>}</Show>
-                      <button class="icon-btn" aria-label={t('addressBook.removePhone', { n: i + 1 })} onClick={() => set({ phones: f().phones.filter((_, j) => j !== i) })}>
-                        <CloseIcon size={11} />
-                      </button>
-                    </div>
-                  )}
-                </Index>
-                <Show when={roomFor('phones')} fallback={<span class="ct-add ct-full">{t('addressBook.outlookPhones', { count: OUTLOOK_MAX.phones })}</span>}>
-                  <button class="link-btn ct-add" onClick={() => set({ phones: [...f().phones, ''] })}>
-                    {t('addressBook.addPhone')}
-                  </button>
-                </Show>
-              </div>
-            </div>
-            <Show when={googleExtras() && details()}>
-              {(d) => (
-                <div class="ct-google-more" aria-label={t(isOutlook(f().google) ? 'addressBook.fromOutlook' : 'addressBook.fromGoogle')}>
-                  <For each={d().addresses}>
-                    {(a) => (
-                      <div class="ct-field ct-ro">
-                        <span>{t('addressBook.address')}</span>
-                        <div class="ct-ro-value ct-address">
-                          {a.value}
-                          <Show when={a.label}>
-                            <span class="ct-kind ct-kind-after">{a.label}</span>
-                          </Show>
-                        </div>
-                      </div>
-                    )}
-                  </For>
-                  <Show when={d().birthday}>
-                    {(b) => (
-                      <div class="ct-field ct-ro">
-                        <span>{t('addressBook.birthday')}</span>
-                        <div class="ct-ro-value">{dayText(b())}</div>
-                      </div>
-                    )}
+                <Show when={!editing()}>
+                  <Show when={f().name && f().company}>
+                    <div class="ct-company">{f().company}</div>
                   </Show>
-                  <For each={d().events}>
-                    {([day, kind]) => (
-                      <div class="ct-field ct-ro">
-                        <span>{kind || t('addressBook.date')}</span>
-                        <div class="ct-ro-value">{dayText(day)}</div>
-                      </div>
-                    )}
-                  </For>
-                  <For each={d().websites}>
-                    {(w) => (
-                      <div class="ct-field ct-ro">
-                        <span>{t('addressBook.website')}</span>
-                        <div class="ct-ro-value">
-                          <Show when={/^https?:\/\//i.test(w.value)} fallback={w.value}>
-                            <a href={w.value} target="_blank" rel="noopener noreferrer">
-                              {w.value.replace(/^https?:\/\//i, '')}
-                            </a>
-                          </Show>
-                          <Show when={w.label}>
-                            <span class="ct-kind ct-kind-after">{w.label}</span>
-                          </Show>
-                        </div>
-                      </div>
-                    )}
-                  </For>
-                  <For each={d().relations}>
-                    {(r) => (
-                      <div class="ct-field ct-ro">
-                        <span>{r.label || t('addressBook.related')}</span>
-                        <div class="ct-ro-value">{r.value}</div>
-                      </div>
-                    )}
-                  </For>
-                  <For each={d().chat}>
-                    {(c) => (
-                      <div class="ct-field ct-ro">
-                        <span>{c.label || t('addressBook.chat')}</span>
-                        <div class="ct-ro-value">{c.value}</div>
-                      </div>
-                    )}
-                  </For>
-                </div>
-              )}
-            </Show>
-            <Show when={details()?.link}>
-              {(href) => (
-                <div class="ct-field ct-ro">
-                  <span />
-                  <a class="ct-google-link" href={googleHref(href())} target="_blank" rel="noopener noreferrer">
-                    {t(isOutlook(f().google) ? 'addressBook.editInOutlook' : 'addressBook.editInGoogle')}
-                  </a>
-                </div>
-              )}
-            </Show>
-            <label class="ct-field">
-              <span>{t('addressBook.notes')}</span>
-              <textarea class="st-input ct-notes" rows={4} value={f().notes} onInput={(e) => set({ notes: e.currentTarget.value })} />
-            </label>
-            <div class="ct-actions">
-              <button class="btn secondary" disabled={!addresses().length} title={addresses().length ? undefined : t('addressBook.noAddress')} onClick={write}>
-                {t('addressBook.write')}
-              </button>
-              <button class="btn secondary" disabled={!addresses().length} title={addresses().length ? undefined : t('addressBook.noAddress')} onClick={showMail}>
-                {t('addressBook.showMail')}
-              </button>
-              <span class="ct-fill" />
-              <span class="ct-msg">{msg() ?? ''}</span>
-              <Show when={f().id || dirty()}>
-                <button class="link-btn ct-delete" onClick={() => void remove()}>
-                  {f().id ? t('addressBook.delete') : t('addressBook.discard')}
-                </button>
-              </Show>
-              <button class="btn primary" disabled={!dirty()} onClick={() => void save()}>
-                {t('addressBook.save')}
-              </button>
+                  <Show when={chips(f()).length}>
+                    <div class="ct-card-chips">
+                      <For each={chips(f())}>{(g) => <span class="ct-chip" classList={{ star: g.resource === STARRED }}>{g.name}</span>}</For>
+                    </div>
+                  </Show>
+                </Show>
+              </div>
             </div>
+            <Show when={editing()} fallback={<Reading card={f()} />}>
+              <EditForm card={f()} />
+            </Show>
           </div>
         )}
       </Show>
     </div>
+  );
+}
+
+/** The card: what there is, to read, copy and write to. */
+function Reading(props: { card: Card }) {
+  const why = () => (addresses().length ? undefined : t('addressBook.noAddress'));
+  const phones = () => props.card.phones.filter((p) => p.trim());
+  return (
+    <>
+      <div class="ct-actions ct-card-actions">
+        <button class="btn secondary" disabled={!addresses().length} title={why()} onClick={write}>
+          {t('addressBook.write')}
+        </button>
+        <button class="btn secondary" disabled={!addresses().length} title={why()} onClick={showMail}>
+          {t('addressBook.showMail')}
+        </button>
+        <span class="ct-fill" />
+        <span class="ct-msg">{msg() ?? ''}</span>
+        <button ref={(el) => (editButton = el)} class="btn secondary" onClick={edit}>
+          {t('addressBook.edit')}
+        </button>
+      </div>
+      <div class="ct-facts">
+        <Show when={addresses().length}>
+          <div class="ct-field ct-ro">
+            <span>{t('addressBook.email')}</span>
+            <div class="ct-ro-value">
+              <For each={addresses()}>
+                {(addr) => {
+                  const who = () => ({ name: props.card.name || null, addr });
+                  return (
+                    <div class="ct-fact">
+                      <a
+                        href={`mailto:${addr}`}
+                        draggable={false}
+                        title={t('addressMenu.newMessageTo', { name: addr })}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          newMessageTo([who()]);
+                        }}
+                        onContextMenu={(e) => addressMenu(e, who())}
+                      >
+                        {addr}
+                      </a>
+                      <Show when={kindOf(details()?.emails, addr)}>{(k) => <span class="ct-kind ct-kind-after">{k()}</span>}</Show>
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
+          </div>
+        </Show>
+        <Show when={phones().length}>
+          <div class="ct-field ct-ro">
+            <span>{t('addressBook.phone')}</span>
+            <div class="ct-ro-value">
+              <For each={phones()}>
+                {(p) => (
+                  <div class="ct-fact">
+                    {p}
+                    <Show when={kindOf(details()?.phones, p)}>{(k) => <span class="ct-kind ct-kind-after">{k()}</span>}</Show>
+                  </div>
+                )}
+              </For>
+            </div>
+          </div>
+        </Show>
+        <More />
+        <Show when={props.card.notes.trim()}>
+          <div class="ct-field ct-ro">
+            <span>{t('addressBook.notes')}</span>
+            <div class="ct-ro-value ct-address ct-notes-text">{props.card.notes}</div>
+          </div>
+        </Show>
+      </div>
+      <div class="ct-foot">
+        <span class="ct-where-text">{props.card.google != null ? keptIn(props.card.google) : t('addressBook.thisComputer')}</span>
+        <EditThere />
+      </div>
+    </>
+  );
+}
+
+/** The form: a new contact, or one being changed. */
+function EditForm(props: { card: Card }) {
+  const f = () => props.card;
+  return (
+    <>
+      <div class="ct-field ct-where">
+        <span>{t('addressBook.savedIn')}</span>
+        <Show
+          when={f().id === 0 && (googleStatus()?.links.length ?? 0) > 0}
+          fallback={<span class="ct-where-text">{f().google != null ? keptIn(f().google!) : t('addressBook.thisComputer')}</span>}
+        >
+          <Select
+            class="ct-save-in"
+            label={t('addressBook.saveIn')}
+            value={f().google ?? null}
+            options={[
+              { value: null, label: t('addressBook.thisComputer') },
+              ...(googleStatus()?.links ?? []).map((l) => ({ value: l.accountId as number | null, label: keptIn(l.accountId) })),
+            ]}
+            onChange={(google) => set({ google })}
+          />
+        </Show>
+      </div>
+      <label class="ct-field">
+        <span>{t('addressBook.company')}</span>
+        <input class="st-input" type="text" value={f().company} onInput={(e) => set({ company: e.currentTarget.value })} />
+      </label>
+      <div class="ct-field">
+        <span>{t('addressBook.email')}</span>
+        <div class="ct-multi">
+          <Index each={f().emails}>
+            {(e, i) => (
+              <div class="ct-line">
+                <input
+                  class="st-input"
+                  type="email"
+                  aria-label={t('addressBook.emailN', { n: i + 1 })}
+                  value={e()}
+                  onInput={(ev) => set({ emails: f().emails.map((x, j) => (j === i ? ev.currentTarget.value : x)) })}
+                />
+                <Show when={kindOf(details()?.emails, e())}>{(k) => <span class="ct-kind">{k()}</span>}</Show>
+                <Show when={f().emails.length > 1}>
+                  <button class="icon-btn" aria-label={t('addressBook.removeEmail', { n: i + 1 })} onClick={() => set({ emails: f().emails.filter((_, j) => j !== i) })}>
+                    <CloseIcon size={11} />
+                  </button>
+                </Show>
+              </div>
+            )}
+          </Index>
+          <Show when={roomFor('emails')} fallback={<span class="ct-add ct-full">{t('addressBook.outlookEmails', { count: OUTLOOK_MAX.emails })}</span>}>
+            <button class="link-btn ct-add" onClick={() => set({ emails: [...f().emails, ''] })}>
+              {t('addressBook.addAddress')}
+            </button>
+          </Show>
+        </div>
+      </div>
+      <div class="ct-field">
+        <span>{t('addressBook.phone')}</span>
+        <div class="ct-multi">
+          <Index each={f().phones}>
+            {(p, i) => (
+              <div class="ct-line">
+                <input
+                  class="st-input"
+                  type="tel"
+                  aria-label={t('addressBook.phoneN', { n: i + 1 })}
+                  value={p()}
+                  onInput={(ev) => set({ phones: f().phones.map((x, j) => (j === i ? ev.currentTarget.value : x)) })}
+                />
+                <Show when={kindOf(details()?.phones, p())}>{(k) => <span class="ct-kind">{k()}</span>}</Show>
+                <button class="icon-btn" aria-label={t('addressBook.removePhone', { n: i + 1 })} onClick={() => set({ phones: f().phones.filter((_, j) => j !== i) })}>
+                  <CloseIcon size={11} />
+                </button>
+              </div>
+            )}
+          </Index>
+          <Show when={roomFor('phones')} fallback={<span class="ct-add ct-full">{t('addressBook.outlookPhones', { count: OUTLOOK_MAX.phones })}</span>}>
+            <button class="link-btn ct-add" onClick={() => set({ phones: [...f().phones, ''] })}>
+              {t('addressBook.addPhone')}
+            </button>
+          </Show>
+        </div>
+      </div>
+      <label class="ct-field">
+        <span>{t('addressBook.notes')}</span>
+        <textarea class="st-input ct-notes" rows={4} value={f().notes} onInput={(e) => set({ notes: e.currentTarget.value })} />
+      </label>
+      <Show when={details()?.link}>
+        <div class="ct-field ct-ro">
+          <span />
+          <EditThere />
+        </div>
+      </Show>
+      <div class="ct-actions">
+        <Show when={f().id}>
+          <button class="link-btn ct-delete" onClick={() => void remove()}>
+            {t('addressBook.delete')}
+          </button>
+        </Show>
+        <span class="ct-fill" />
+        <span class="ct-msg">{msg() ?? ''}</span>
+        <button class="btn secondary" onClick={cancel}>
+          {t('common.cancel')}
+        </button>
+        <button class="btn primary" disabled={!dirty()} onClick={() => void save()}>
+          {t('addressBook.save')}
+        </button>
+      </div>
+    </>
   );
 }

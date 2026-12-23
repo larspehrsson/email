@@ -8560,15 +8560,15 @@ body.dragging-message * {
 .ct-names {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 16px;
+  gap: 8px;
 }
 .ct-names .ct-big {
   flex: 1 1 150px;
   min-width: 0;
 }
 .ct-photo {
-  width: 64px;
-  height: 64px;
+  width: 72px;
+  height: 72px;
   flex: none;
   border-radius: 50%;
   object-fit: cover;
@@ -8635,6 +8635,105 @@ body.dragging-message * {
 .ct-google-link {
   padding-top: 2px;
   font-size: 12.5px;
+}
+
+/* A contact's card, to read: its name and picture where the form has them. */
+.ct-form .ct-head {
+  align-items: flex-start;
+  gap: 18px;
+  padding: 0;
+}
+.ct-face {
+  flex: none;
+}
+.ct-no-face {
+  display: flex;
+  flex: none;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: var(--bg-subtle);
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3);
+}
+.ct-full-name {
+  margin: 0;
+  line-height: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.ct-form .ct-head .ct-big {
+  margin-bottom: 0;
+  padding: 4px 0;
+  border: 1px solid transparent;
+}
+/* (In boxes, as the form's other fields.) */
+.ct-form .ct-names .ct-big {
+  padding: 4px 9px;
+  border-color: var(--sep);
+  border-radius: 6px;
+}
+.ct-form .ct-names .ct-big:focus {
+  border-color: var(--accent);
+}
+.ct-form .ct-role,
+.ct-company {
+  font-size: 13px;
+  color: var(--text-2);
+  margin-top: 2px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.ct-card-chips {
+  margin-top: 8px;
+}
+.ct-card-actions {
+  margin: 8px 0 4px;
+}
+.ct-facts,
+.ct-facts .ct-google-more {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ct-facts {
+  padding: 18px 0;
+  border-top: 1px solid var(--sep);
+  border-bottom: 1px solid var(--sep);
+}
+.ct-facts:empty {
+  padding: 0;
+  border-bottom: none;
+}
+.ct-facts .ct-google-more {
+  padding: 0;
+  border: none;
+}
+.ct-facts .ct-field {
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.ct-facts .ct-field > span,
+.ct-facts .ct-ro-value {
+  padding-top: 0;
+}
+.ct-fact + .ct-fact {
+  margin-top: 4px;
+}
+.ct-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  font-size: 12.5px;
+}
+.ct-foot .ct-where-text {
+  color: var(--text-3);
+}
+.ct-foot .ct-google-link {
+  padding-top: 0;
 }
 
 /* While a message is dragged the message bodies (iframes) take no pointer events: a release

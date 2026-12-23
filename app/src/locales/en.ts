@@ -2041,9 +2041,8 @@ export const en = {
     write: 'New message',
     showMail: 'Show mail',
     noAddress: 'This contact has no email address',
+    edit: 'Edit',
     delete: 'Delete',
-    /** A new contact's changes. */
-    discard: 'Discard',
     save: 'Save',
     saved: 'Saved.',
     leaveConfirm: 'Leave without saving your changes?',

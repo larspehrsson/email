@@ -295,8 +295,13 @@ async function cardOpen(page, id, what) {
   assert.ok(box && box.y >= 0 && box.y < view.height - 40, `${what}: message ${id} isn't on screen (${JSON.stringify(box)})`);
 }
 
-/** The name in the address book's form: first and last, together. */
-const nameIn = async (page) => [await page.locator('.ct-first').inputValue(), await page.locator('.ct-last').inputValue()].filter(Boolean).join(' ');
+/** The name on the contact's card, or in its form: first and last, together. */
+const nameIn = async (page) => (await page.locator('.ct-full-name').count()) ? page.locator('.ct-full-name').textContent() : [await page.locator('.ct-first').inputValue(), await page.locator('.ct-last').inputValue()].filter(Boolean).join(' ');
+/** From a contact's card to its form. */
+const editContact = async (page) => {
+  await page.locator('.ct-detail').getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.locator('.ct-first').waitFor();
+};
 const fillName = async (page, first, last) => {
   await page.locator('.ct-first').fill(first);
   await page.locator('.ct-last').fill(last);
@@ -7281,7 +7286,7 @@ describe('google contacts', () => {
       await page.locator('.ct-photo').waitFor();
       assert.match(await page.locator('.ct-photo').getAttribute('src'), /^data:image\//);
       assert.equal(await page.locator('.ct-role').textContent(), 'Head of Design · Studio · “Liv”');
-      assert.equal(await page.locator('.ct-line .ct-kind').first().textContent(), 'Work', 'the address\'s kind');
+      assert.equal(await page.locator('.ct-fact .ct-kind').first().textContent(), 'Work', 'the address\'s kind');
       const more = page.locator('.ct-google-more');
       assert.match(await more.textContent(), /12 Harbor St/);
       assert.match(await more.locator('.ct-field', { hasText: 'Birthday' }).textContent(), /14/);
@@ -7363,6 +7368,7 @@ describe('outlook contacts', () => {
       const link = page.locator('.ct-google-link');
       assert.equal(await link.textContent(), 'Edit more in Outlook ↗');
       assert.equal(await link.getAttribute('href'), 'https://outlook.office.com/people/', 'no Google account named in it');
+      await editContact(page);
       // She has two addresses; after a third there's no room, and it says so.
       await page.getByRole('button', { name: '+ Add an address' }).click();
       assert.equal(await page.getByRole('button', { name: '+ Add an address' }).count(), 0);
@@ -7379,6 +7385,7 @@ describe('outlook contacts', () => {
       const groups = await page.evaluate(() => JSON.parse(localStorage.getItem('mock.cards')).find((c) => c.name === 'Jane Doe').groups);
       assert.deepEqual(groups, ['category/Customers']);
       // Deleting says where from.
+      await editContact(page);
       await page.locator('.ct-delete').click();
       await page.locator('.confirm-backdrop', { hasText: "They're deleted from Outlook (john@example.net) too." }).waitFor();
       await page.locator('.confirm-backdrop .btn', { hasText: 'Delete' }).click();
@@ -7551,7 +7558,6 @@ describe('outlook contacts', () => {
       await page.keyboard.press('Escape');
       await page.locator('.sidebar [aria-label="Address book"]').click();
       await page.locator('.ct-row', { hasText: 'Jim Doe' }).click();
-      const notes = page.locator('.ct-notes');
       const company = page.getByLabel('Company');
       const save = page.locator('.ct-actions .btn.primary');
       const syncWith = async (edit) => {
@@ -7560,6 +7566,10 @@ describe('outlook contacts', () => {
         await page.locator('.ctx-menu').getByText('Sync now').click();
       };
       const value = (sel, v) => page.waitForFunction(([sel, v]) => document.querySelector(sel)?.value === v, [sel, v], { timeout: 4000 });
+      // The card, then its form.
+      await syncWith({ set: { notes: 'Prefers phone calls' } });
+      await page.locator('.ct-notes-text', { hasText: 'Prefers phone calls' }).waitFor({ timeout: 4000 });
+      await editContact(page);
       await syncWith({ set: { notes: 'Prefers mornings' }, title: 'Buyer' });
       await value('.ct-notes', 'Prefers mornings');
       await page.locator('.ct-role', { hasText: 'Buyer' }).waitFor({ timeout: 4000 });
@@ -7571,8 +7581,8 @@ describe('outlook contacts', () => {
       assert.equal(await company.inputValue(), 'Example Tools');
       await save.click();
       await page.locator('.ct-msg', { hasText: 'Saved' }).waitFor();
-      assert.equal(await notes.inputValue(), 'Prefers afternoons');
-      assert.equal(await company.inputValue(), 'Example Tools');
+      assert.equal(await page.locator('.ct-notes-text').textContent(), 'Prefers afternoons');
+      assert.equal(await page.locator('.ct-company').textContent(), 'Example Tools');
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -7782,7 +7792,7 @@ describe('contact groups', () => {
       await page.waitForTimeout(250); // (the columns slide)
       assert.equal(Math.round((await page.locator('.pane-list').boundingBox()).width), 0, 'the list pane folded away');
       await side.locator('.ct-row', { hasText: 'Jim Doe' }).click();
-      await page.locator('.ct-detail .ct-first').waitFor();
+      await page.locator('.ct-full-name').waitFor();
       assert.equal(await nameIn(page), 'Jim Doe');
       await side.locator('.ct-search').fill('jane');
       assert.deepEqual(await side.locator('.ct-row .ct-name').allTextContents(), ['Jane Doe']);
@@ -9951,20 +9961,25 @@ describe('address book', () => {
       await page.locator('button[aria-label="New contact"]').click();
       await fillName(page, 'Nobody', 'Atall');
       await page.locator('input[aria-label="Email 1"]').fill('nobody@nowhere.example');
+      const save = () => page.getByRole('button', { name: 'Save', exact: true }).click();
+      await save();
       // Without an address there's no one to write to: both are off, and say why.
-      const needAddress = ['New message', 'Show mail'].map((name) => page.locator('.ct-detail').getByRole('button', { name }));
-      const email = page.locator('.ct-detail input[type="email"]').first();
-      const address = await email.inputValue();
-      await email.fill('');
-      for (const b of needAddress) {
-        assert.ok(await b.isDisabled());
-        assert.equal(await b.getAttribute('title'), 'This contact has no email address');
-      }
-      await email.fill(address);
+      const needAddress = ['New message', 'Show mail'].map((name) => page.locator('.ct-detail').getByRole('button', { name, exact: true }));
       for (const b of needAddress) {
         assert.ok(await b.isEnabled());
         assert.equal(await b.getAttribute('title'), null);
       }
+      await editContact(page);
+      await page.locator('input[aria-label="Email 1"]').fill('');
+      await save();
+      for (const b of needAddress) {
+        await b.waitFor();
+        assert.ok(await b.isDisabled());
+        assert.equal(await b.getAttribute('title'), 'This contact has no email address');
+      }
+      await editContact(page);
+      await page.locator('input[aria-label="Email 1"]').fill('nobody@nowhere.example');
+      await save();
       await page.locator('.ct-detail button', { hasText: 'Show mail' }).click();
       await page.locator('.ct-list').waitFor({ state: 'detached' });
       await hasText(page.locator('.search-layer .list-empty-title'), 'No results', 'no results');
@@ -10066,6 +10081,61 @@ describe('address book', () => {
     }
   });
 
+  test('a contact is a card to read, with only what there is; Edit is its form, in the same place; Cancel goes back', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => {
+        const card = (id, name, more) => ({ id, name, emails: [], phones: [], company: '', notes: '', ...more });
+        localStorage.setItem('mock.cards', JSON.stringify([
+          card(1, 'Jane Doe', { emails: ['jane.doe@example.com', 'jane@example.org'], phones: ['+1 503 555 0142'], company: 'Example Tools', notes: 'Met at the fair.\nPrefers mornings.' }),
+          card(2, 'Jim Doe', { phones: ['+1 503 555 0143'] }),
+        ]));
+      });
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      const card = page.locator('.ct-detail');
+      const labels = async () => (await card.locator('.ct-field > span').allTextContents()).map((x) => x.trim());
+      await page.locator('.ct-row', { hasText: 'Jane Doe' }).click();
+      assert.equal(await nameIn(page), 'Jane Doe');
+      assert.equal(await card.locator('input, textarea').count(), 0, 'nothing to type in');
+      assert.deepEqual(await labels(), ['Email', 'Phone', 'Notes']);
+      assert.equal(await card.locator('.ct-face').textContent(), 'JD');
+      assert.equal(await card.locator('.ct-where-text').textContent(), 'This computer');
+      // An address: a message to it.
+      const popup = context.waitForEvent('page');
+      await card.getByText('jane@example.org').click();
+      const w = await popup;
+      await w.locator('.cmp-editor .ProseMirror').waitFor();
+      assert.match(await w.locator('body').innerText(), /Jane Doe|jane@example\.org/);
+      await w.close();
+      await page.bringToFront();
+      // Edit: the picture and the name's line stay where they are.
+      const face = await card.locator('.ct-face').boundingBox();
+      const name = await card.locator('.ct-full-name').boundingBox();
+      await editContact(page);
+      assert.deepEqual(await card.locator('.ct-face').boundingBox(), face);
+      const first = await card.locator('.ct-first').boundingBox();
+      assert.ok(Math.abs(first.y - name.y) < 1 && Math.abs(first.x - name.x) < 1 && Math.abs(first.height - name.height) < 2, JSON.stringify([first, name]));
+      // Canceled: as it was.
+      await card.locator('.ct-last').fill('Roe');
+      await card.getByRole('button', { name: 'Cancel' }).click();
+      assert.equal(await nameIn(page), 'Jane Doe');
+      assert.equal(await card.getByRole('button', { name: 'Edit', exact: true }).evaluate((e) => e === document.activeElement), true);
+      // Only a phone number: only that. A new one, canceled: back to him.
+      await page.locator('.ct-row', { hasText: 'Jim Doe' }).click();
+      assert.deepEqual(await labels(), ['Phone']);
+      await page.locator('[aria-label="New contact"]').click();
+      await fillName(page, 'Joan', 'Roe');
+      await card.getByRole('button', { name: 'Cancel' }).click();
+      assert.equal(await nameIn(page), 'Jim Doe');
+      assert.equal(await page.locator('.ct-row').count(), 2);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a contact has a first and a last name, each its own field', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -10081,11 +10151,14 @@ describe('address book', () => {
       await page.keyboard.press('Tab');
       await page.keyboard.type('van der Doe');
       await save(/^\s*Jane van der Doe\s*$/);
+      assert.equal(await nameIn(page), 'Jane van der Doe');
+      await editContact(page);
       assert.deepEqual([await first.inputValue(), await last.inputValue()], ['Jane', 'van der Doe'], 'as typed, not split again');
       await last.fill('Roe');
       await save(/^\s*Jane Roe\s*$/);
       assert.equal(await page.locator('.ct-row').count(), 1);
       // Side by side.
+      await editContact(page);
       const [a, b] = [await first.boundingBox(), await last.boundingBox()];
       assert.equal(a.y, b.y);
       assert.ok(b.x >= a.x + a.width);
