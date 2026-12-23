@@ -755,7 +755,9 @@ pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i6
                 let differs = before.as_ref().is_none_or(|b| !same(b, &card) || b.groups != card.groups);
                 // Applied only if the user hasn't edited it since the sync looked (then theirs
                 // goes next time, on top of this version).
-                if store.apply_google_person(differs.then_some(card), &link_with(api, l.card_id, account_id, p))? {
+                let applied = store.apply_google_person(differs.then_some(card), &link_with(api, l.card_id, account_id, p))?;
+                // (Only its picture: what's on screen is asked for again too.)
+                if applied || !now && api.photo_version(&was) != api.photo_version(p) {
                     report.changed += 1;
                 }
             }
@@ -1434,6 +1436,9 @@ mod tests {
         assert_eq!((r.added, r.sent), (1, 0));
         assert!(r.photo_error.unwrap().contains("Ann hasn't been sent yet"));
         assert_eq!(block(sync(&store, acct, &g, 6)).unwrap(), SyncReport { sent: 1, changed: 0, ..Default::default() });
+        // Only the picture changed there: a change, so what's shown is asked for again.
+        g.edit(&ann, |p| p["photos"] = json!([{ "url": "https://photos.example/there" }]));
+        assert_eq!(block(sync(&store, acct, &g, 6)).unwrap(), SyncReport { changed: 1, ..Default::default() });
         // Refused: said, and not tried again.
         *g.photo_fails.borrow_mut() = Some(PeopleError::Refused("too small".into()));
         store.set_own_photo(id, Some(b"bad")).unwrap();

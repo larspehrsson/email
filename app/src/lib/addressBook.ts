@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js';
 import { api, type Card } from '../api';
+import { refreshSenderIcons } from './senderIcons';
 import { onChanged, tellChanged } from './settings';
 
 // The address book (kept by the core), shared by every window.
@@ -23,7 +24,10 @@ export function loadCards(): Promise<Card[]> {
 /** Fetch them again (after a change), here and in the other windows. */
 export async function reloadCards(tell = true): Promise<void> {
   loaded = null;
-  await loadCards();
+  const before = cards();
+  const now = await loadCards();
+  // Their pictures too, beside their mail and in the list.
+  refreshSenderIcons([...before, ...now].flatMap((c) => c.emails));
   if (tell) tellChanged('cards');
 }
 onChanged('cards', () => void reloadCards(false).catch(() => {}));

@@ -10,7 +10,7 @@ import { chipsOf as chips, inSource, STARRED, where } from '../lib/contactSource
 import { hint } from '../lib/shortcuts';
 import { intlLocale, t } from '../locales';
 import { accounts, setMainView, setSearchQuery, setSearchScope } from '../state';
-import { forgetSenderIcons, senderPictures } from '../lib/senderIcons';
+import { senderPictures } from '../lib/senderIcons';
 import { contactPicture } from '../lib/pictures';
 import { addressMenu } from './AddressMenu';
 import { Avatar } from './Avatar';
@@ -234,13 +234,12 @@ async function save() {
       try {
         await api.setCardPhoto(id, chosen);
         setPhotoKept({ id, photo: chosen });
-        forgetSenderIcons(f.emails);
       } catch (e) {
         failed = errorMessage(e);
       }
     }
     if (f.google != null) syncGoogleSoon(f.google);
-    if (!same) await reloadCards();
+    await reloadCards();
     choose(cards().find((c) => c.id === id) ?? null);
     setMsg(failed ?? t('addressBook.saved'));
     queueMicrotask(() => editButton?.focus());

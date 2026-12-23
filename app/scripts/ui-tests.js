@@ -9975,6 +9975,9 @@ describe('address book', () => {
     const { page, errors, close } = await open({ threaded: false, query: '&shared' });
     try {
       await page.evaluate(() => {
+        // (Tags and snooze already asked about: no notice over the form.)
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
         const link = (accountId, kind, googleEmail) => ({ accountId, kind, googleEmail, synced: 1, error: null, count: 1, groups: [] });
         localStorage.setItem('mock.google', JSON.stringify({ clientId: null, builtIn: true, links: [link(1, 'google', 'john.doe@example.com'), link(3, 'outlook', 'john@example.net')] }));
         const card = (id, name, google, phones, phoneLabels) => ({ id, name, emails: [`${id}@example.com`], emailLabels: [''], phones, phoneLabels, company: '', notes: '', google, groups: [] });
@@ -10066,6 +10069,35 @@ describe('address book', () => {
       await button(page, 'Edit').waitFor();
       assert.equal(await pic.count(), 0);
       assert.deepEqual(Object.values(await kept(page)), [null]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a contact\'s picture changed in Google: new in the list too, not only on the card', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => {
+        localStorage.setItem('ui.senderPictureLevel', '"contacts"');
+        localStorage.setItem('mock.google', JSON.stringify({ clientId: null, builtIn: true, links: [{ accountId: 1, kind: 'google', googleEmail: 'john.doe@example.com', synced: 1, error: null, count: 1, groups: [] }] }));
+        localStorage.setItem('mock.cards', JSON.stringify([{ id: 1, name: 'Olivia Hart', emails: ['olivia.hart@example.com'], phones: [], company: '', notes: '', google: 1, groups: ['contactGroups/myContacts'] }]));
+      });
+      await page.reload();
+      await page.locator('.row:visible').first().waitFor();
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      const inList = page.locator('.ct-row .ct-avatar img');
+      await inList.waitFor();
+      await page.locator('.ct-photo').waitFor();
+      const other = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>').toString('base64');
+      await page.evaluate((other) => {
+        localStorage.setItem('mock.cardPhotos', JSON.stringify({ 1: other }));
+        localStorage.setItem('mock.contactThere', JSON.stringify({ name: 'Olivia Hart', set: {} }));
+      }, other);
+      await page.locator('.sidebar .ct-source', { hasText: 'john.doe@example.com' }).click({ button: 'right' });
+      await page.locator('.ctx-menu').getByText('Sync now').click();
+      await page.locator(`.ct-photo[src="${other}"]`).waitFor({ timeout: 4000 });
+      await page.locator(`.ct-row .ct-avatar img[src="${other}"]`).waitFor({ timeout: 4000 });
       assert.deepEqual(errors, []);
     } finally {
       await close();
