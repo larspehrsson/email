@@ -33,7 +33,8 @@ pub struct Card {
     #[serde(default)]
     pub google: Option<i64>,
     /// A Google contact's groups (`contactGroups/…`, see `gcontacts::ContactGroup`), as last
-    /// read from Google; changed there, not here.
+    /// read from Google; changed there, not here. Kept only here: `local/…`
+    /// (`Store::set_card_group`). Saving a card doesn't change them; a new one starts in them.
     #[serde(default)]
     pub groups: Vec<String>,
 }

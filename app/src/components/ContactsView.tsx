@@ -6,7 +6,7 @@ import { inNameOrder, joinName, listedAs, splitName, type NameOrder } from '../l
 import { labelName, labelsFor } from '../lib/contactLabels';
 import { localSetting } from '../lib/settings';
 import { newMessageTo } from '../lib/compose';
-import { chipsOf as chips, inSource, STARRED, where } from '../lib/contactSources';
+import { chipsOf as chips, inSource, isStarred, where } from '../lib/contactSources';
 import { hint } from '../lib/shortcuts';
 import { intlLocale, t } from '../locales';
 import { accounts, setMainView, setSearchQuery, setSearchScope } from '../state';
@@ -17,6 +17,7 @@ import { Avatar } from './Avatar';
 import { googleLink, googleStatus, isOutlook, OUTLOOK_MAX, reloadGoogleStatus, syncGoogle, syncGoogleSoon } from '../lib/googleContacts';
 import { confirmDialog } from './Actions';
 import { framePicture, FramePictureHost } from './FramePicture';
+import { GroupButtons } from './ContactGroups';
 import { openContextMenu } from './ContextMenu';
 import { CloseIcon, ImageIcon, PeopleIcon, PlusIcon, SlidersIcon } from './Icons';
 import { focusSearch } from './SearchBar';
@@ -25,7 +26,7 @@ import { focusSearch } from './SearchBar';
 // (`ContactList`); the one chosen in the reader pane (`ContactCard`), to change, write to, or
 // see their mail. With Google or Outlook contacts linked, the sidebar chooses whose
 // (lib/contactSources): everyone, one account's, one of its groups (Outlook's categories), or
-// the contacts kept only on this computer.
+// the contacts kept only on this computer, or a group of those.
 
 /** A contact to show when the view opens (e.g. "In contacts" in the sender panel), or a new one
  *  prefilled (name, address). */
@@ -218,7 +219,7 @@ async function save() {
   try {
     // A new one made while looking at a group of the account it goes in: in that group.
     const s = where();
-    const groups = f.id === 0 ? (s.kind === 'group' && f.google === s.id ? [s.group] : []) : f.groups;
+    const groups = f.id === 0 ? (s.kind === 'group' && (f.google ?? null) === s.id ? [s.group] : []) : f.groups;
     const [emails, emailLabels] = filled(f.emails, f.emailLabels);
     const [phones, phoneLabels] = filled(f.phones, f.phoneLabels);
     const chosen = newPhoto();
@@ -491,7 +492,7 @@ export function ContactList(props: { aside?: boolean }) {
                   {listedAs(c, nameOrder())}
                 </span>
                 <span class="ct-sub">
-                  <For each={chips(c)}>{(g) => <span class="ct-chip" classList={{ star: g.resource === STARRED }}>{g.name}</span>}</For>
+                  <For each={chips(c)}>{(g) => <span class="ct-chip" classList={{ star: isStarred(g.resource) }}>{g.name}</span>}</For>
                   {c.emails[0] ?? c.company}
                 </span>
               </span>
@@ -640,7 +641,7 @@ export function ContactCard() {
                   </Show>
                   <Show when={chips(f()).length}>
                     <div class="ct-card-chips">
-                      <For each={chips(f())}>{(g) => <span class="ct-chip" classList={{ star: g.resource === STARRED }}>{g.name}</span>}</For>
+                      <For each={chips(f())}>{(g) => <span class="ct-chip" classList={{ star: isStarred(g.resource) }}>{g.name}</span>}</For>
                     </div>
                   </Show>
                 </Show>
@@ -669,6 +670,9 @@ function Reading(props: { card: Card }) {
         <button class="btn secondary" disabled={!addresses().length} title={why()} onClick={showMail}>
           {t('addressBook.showMail')}
         </button>
+        <Show when={props.card.google == null}>
+          <GroupButtons card={props.card} />
+        </Show>
         <span class="ct-fill" />
         <span class="ct-msg">{msg() ?? ''}</span>
         <button ref={(el) => (editButton = el)} class="btn secondary" onClick={edit}>

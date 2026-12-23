@@ -374,9 +374,10 @@ const SCENES = [
             card(4, 'Mary Major', 'mary.major@example.org', outlook, ['category/Customers'], { emails: ['mary.major@example.org', 'orders@example.org'], phones: ['+1 503 555 0171'], company: 'Example Tools' }),
             card(5, 'Paul Poe', 'paul.poe@example.net', outlook, ['category/Customers']),
             card(6, 'Richard Roe', 'richard.roe@example.net', outlook, ['category/Suppliers'], { company: 'Example Freight' }),
-            card(7, 'Sam Sample', 'sam.sample@example.com', null, []),
+            card(7, 'Sam Sample', 'sam.sample@example.com', null, ['local/starred', 'local/1']),
           ]),
         );
+        localStorage.setItem('mock.localGroups', JSON.stringify([{ resource: 'local/1', name: 'Neighbors' }]));
       });
       await page.reload();
       await page.waitForSelector('.row');

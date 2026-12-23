@@ -453,6 +453,8 @@ pub struct GoogleStatus {
     /// sign-in works without one of the user's.
     pub built_in: bool,
     pub links: Vec<gcontacts::GoogleLink>,
+    /// The groups of contacts kept only here (`local/…`).
+    pub local_groups: Vec<gcontacts::ContactGroup>,
 }
 
 /// A picture found is looked up again after this long; a domain without one, sooner.
@@ -2884,16 +2886,34 @@ impl Core {
         if let Some(why) = account.filter(|a| self.is_outlook(*a)).and_then(|_| ocontacts::too_many(&card)) {
             bail!("{why}");
         }
-        let groups = card.groups.clone();
+        let (groups, new) = (card.groups.clone(), card.id == 0);
         let id = self.store.save_card(card)?;
         if let Some(account_id) = new_in {
             // In the group it was made in (the one being looked at), here and there.
             self.store.save_card_link(&gcontacts::new_link(id, account_id, &groups))?;
+        } else if new {
+            for g in &groups {
+                self.store.set_card_group(id, g, true)?;
+            }
         } else {
             // One more edit to send (counted, so a sync running now doesn't take it as sent).
             self.store.mark_card_edited(id)?;
         }
         Ok(id)
+    }
+
+    /// Make (`resource` None) or rename a group of contacts kept only here; returns its resource.
+    pub fn save_local_group(&self, resource: Option<&str>, name: &str) -> Result<String> {
+        self.store.save_local_group(resource, name)
+    }
+
+    pub fn delete_local_group(&self, resource: &str) -> Result<()> {
+        self.store.delete_local_group(resource)
+    }
+
+    /// Put a contact kept only here in one of those groups (or star it), or take it out.
+    pub fn set_card_group(&self, card_id: i64, resource: &str, on: bool) -> Result<()> {
+        self.store.set_card_group(card_id, resource, on)
     }
 
     /// Delete a card; a Google contact is deleted there too at the next sync.
@@ -2940,6 +2960,7 @@ impl Core {
             client_id: self.own_google_client().map(|c| c.id),
             built_in: oauth::built_in_google_client().is_some(),
             links: self.store.google_links()?,
+            local_groups: self.store.local_groups()?,
         })
     }
 

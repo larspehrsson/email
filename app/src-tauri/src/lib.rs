@@ -1271,6 +1271,22 @@ async fn save_card(core: State<'_, Arc<Core>>, card: mail_core::addressbook::Car
     core.save_card(card).map_err(err)
 }
 
+/// Make or rename a group of contacts kept only here.
+#[tauri::command]
+async fn save_local_group(core: State<'_, Arc<Core>>, resource: Option<String>, name: String) -> Res<String> {
+    core.save_local_group(resource.as_deref(), &name).map_err(err)
+}
+
+#[tauri::command]
+async fn delete_local_group(core: State<'_, Arc<Core>>, resource: String) -> Res<()> {
+    core.delete_local_group(&resource).map_err(err)
+}
+
+#[tauri::command]
+async fn set_card_group(core: State<'_, Arc<Core>>, card_id: i64, resource: String, on: bool) -> Res<()> {
+    core.set_card_group(card_id, &resource, on).map_err(err)
+}
+
 #[tauri::command]
 async fn delete_card(core: State<'_, Arc<Core>>, id: i64) -> Res<()> {
     core.delete_card(id).map_err(err)
@@ -2441,6 +2457,9 @@ pub fn run() {
             sender_messages,
             list_cards,
             save_card,
+            save_local_group,
+            delete_local_group,
+            set_card_group,
             delete_card,
             ai_status,
             ai_set_key,

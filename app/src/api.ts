@@ -379,6 +379,11 @@ export const api = {
   listCards: (): Promise<Card[]> => call('list_cards', undefined),
   /** Save a contact (new when its id is 0); returns its id. */
   saveCard: (card: Card): Promise<number> => call('save_card', { card }),
+  /** Make (null) or rename a group of contacts kept only here; its resource. */
+  saveLocalGroup: (resource: string | null, name: string): Promise<string> => call('save_local_group', { resource, name }),
+  deleteLocalGroup: (resource: string): Promise<void> => call('delete_local_group', { resource }),
+  /** Put a contact kept only here in one of those groups (or star it: `LOCAL_STARRED`), or take it out. */
+  setCardGroup: (cardId: number, resource: string, on: boolean): Promise<void> => call('set_card_group', { cardId, resource, on }),
   deleteCard: (id: number): Promise<void> => call('delete_card', { id }),
   aiStatus: (): Promise<AiStatus> => call('ai_status', undefined),
   /** Keep the Anthropic API key in the keychain (null: forget it). */

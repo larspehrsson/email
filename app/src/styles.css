@@ -8022,6 +8022,10 @@ body.dragging-message * {
   gap: 8px;
   margin-top: 10px;
 }
+/* a starred contact kept only here: the star's button on its card */
+.ct-star.on {
+  color: var(--flag);
+}
 .ct-fill {
   flex: 1;
 }

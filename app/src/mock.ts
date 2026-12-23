@@ -29,6 +29,7 @@ import type {
   SignatureDefaults,
   Card,
   UpdateStatus,
+  ContactGroup,
   GoogleStatus,
   ListFilter,
   TagDef,
@@ -801,6 +802,8 @@ export function createMockBackend(): Backend {
   /** Pictures chosen here for contacts (null: taken away), by card. */
   const cardPhotos = (): Record<number, string | null> => JSON.parse(localStorage.getItem('mock.cardPhotos') ?? '{}');
   const noDetails: ContactDetails = { photo: null, title: '', department: '', nicknames: [], addresses: [], birthday: null, events: [], websites: [], relations: [], chat: [], link: null };
+  /** The groups of contacts kept only here. */
+  const localGroups = (): ContactGroup[] => JSON.parse(localStorage.getItem('mock.localGroups') ?? '[]');
   /** What Google or Outlook has for a contact. */
   async function googleDetails(cardId: number): Promise<ContactDetails | null> {
     await sleep(10);
@@ -3198,7 +3201,7 @@ export function createMockBackend(): Backend {
     },
     async google_status() {
       await sleep(3);
-      return googleLoad();
+      return { ...googleLoad(), localGroups: localGroups().sort((a, b) => a.name.localeCompare(b.name)) };
     },
     async set_google_client({ id }) {
       await sleep(3);
@@ -3798,16 +3801,35 @@ export function createMockBackend(): Backend {
       const all = cardsLoad();
       if (c.id === 0) {
         c.id = Math.max(0, ...all.map((x) => x.id)) + 1;
-        // As Core::save_card: a new Google or Outlook contact in the group it was made in; others none.
-        c.groups = c.google != null ? (card.groups ?? []) : [];
+        // As Core::save_card: a new one in the group it was made in.
+        c.groups = card.groups ?? [];
       } else {
         const was = all.find((x) => x.id === c.id);
         if (!was) throw 'That contact no longer exists.';
-        // Groups change in Google or Outlook, not here.
+        // (Groups change in Google or Outlook, or by set_card_group.)
         c.groups = was.groups ?? [];
       }
       localStorage.setItem('mock.cards', JSON.stringify([...all.filter((x) => x.id !== c.id), c]));
       return c.id;
+    },
+    async save_local_group({ resource, name }) {
+      await sleep(3);
+      const all = localGroups();
+      name = name.trim();
+      if (all.some((g) => g.resource !== resource && g.name.toLowerCase() === name.toLowerCase())) throw `There's already a group named ${name}.`;
+      const id = resource ?? `local/${Math.max(0, ...all.map((g) => Number(g.resource.slice(6)))) + 1}`;
+      localStorage.setItem('mock.localGroups', JSON.stringify([...all.filter((g) => g.resource !== id), { resource: id, name }]));
+      return id;
+    },
+    async delete_local_group({ resource }) {
+      await sleep(3);
+      localStorage.setItem('mock.localGroups', JSON.stringify(localGroups().filter((g) => g.resource !== resource)));
+      localStorage.setItem('mock.cards', JSON.stringify(cardsLoad().map((c) => ({ ...c, groups: (c.groups ?? []).filter((g) => g !== resource) }))));
+    },
+    async set_card_group({ cardId, resource, on }) {
+      await sleep(3);
+      const change = (c: Card) => ({ ...c, groups: [...(c.groups ?? []).filter((g) => g !== resource), ...(on ? [resource] : [])] });
+      localStorage.setItem('mock.cards', JSON.stringify(cardsLoad().map((c) => (c.id === cardId ? change(c) : c))));
     },
     async delete_card({ id }) {
       await sleep(3);

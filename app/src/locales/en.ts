@@ -2014,6 +2014,17 @@ export const en = {
     thisComputer: 'This computer',
     googleContacts: 'Google Contacts · {email}',
     outlookContacts: 'Outlook contacts · {email}',
+    /** Starred and groups of the contacts kept only on this computer. */
+    starred: 'Starred',
+    star: 'Star this contact',
+    unstar: 'Remove the star',
+    groups: 'Groups',
+    newGroup: 'New group…',
+    renameGroup: 'Rename…',
+    deleteGroup: 'Delete group…',
+    newGroupTitle: 'New group',
+    renameGroupTitle: 'Rename group',
+    deleteGroupConfirm: { one: 'Delete the group {name}? Its {count} contact stays in the address book.', other: 'Delete the group {name}? Its {count} contacts stay in the address book.' },
     company: 'Company',
     email: 'Email',
     /** The contact's first, second… address, for screen readers. */

@@ -325,7 +325,8 @@ export interface Card {
   notes: string;
   /** a Google or Outlook contact of this account (null: kept only here); for a new card, where to make it */
   google?: number | null;
-  /** its groups there (Google's `contactGroups/…`, Outlook's `category/…`, see GoogleLink.groups); changed there */
+  /** its groups there (Google's `contactGroups/…`, Outlook's `category/…`, see GoogleLink.groups), changed there;
+   *  kept only here: `local/…` (`setCardGroup`) */
   groups?: string[];
 }
 
@@ -423,6 +424,8 @@ export interface GoogleStatus {
   /** this build has the app's own client: Google sign-in works without the user's */
   builtIn: boolean;
   links: GoogleLink[];
+  /** the groups of contacts kept only here (`local/…`) */
+  localGroups?: ContactGroup[];
 }
 
 /** Writing help (Claude, with the user's own API key). */
@@ -918,6 +921,9 @@ export interface CommandMap {
   delete_identity: { args: { id: number }; ret: void };
   list_cards: { args: undefined; ret: Card[] };
   save_card: { args: { card: Card }; ret: number };
+  save_local_group: { args: { resource: string | null; name: string }; ret: string };
+  delete_local_group: { args: { resource: string }; ret: void };
+  set_card_group: { args: { cardId: number; resource: string; on: boolean }; ret: void };
   delete_card: { args: { id: number }; ret: void };
   ai_status: { args: undefined; ret: AiStatus };
   ai_set_key: { args: { key: string | null }; ret: void };

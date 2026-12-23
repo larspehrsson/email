@@ -387,6 +387,23 @@ CREATE TABLE IF NOT EXISTS card_labels (
 CREATE TRIGGER IF NOT EXISTS card_labels_del AFTER DELETE ON address_book BEGIN
     DELETE FROM card_labels WHERE card_id = OLD.id;
 END;
+-- The user's groups of contacts kept only here, and which contacts are in each:
+-- `local/{id}`, or `local/starred` (which has no row of its own).
+CREATE TABLE IF NOT EXISTS local_groups (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS card_groups (
+    card_id  INTEGER NOT NULL,
+    resource TEXT NOT NULL,
+    PRIMARY KEY (card_id, resource)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS card_groups_del AFTER DELETE ON address_book BEGIN
+    DELETE FROM card_groups WHERE card_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS local_groups_del AFTER DELETE ON local_groups BEGIN
+    DELETE FROM card_groups WHERE resource = 'local/' || OLD.id;
+END;
 -- Google contacts deleted here, still to delete there.
 CREATE TABLE IF NOT EXISTS card_tombstones (
     account_id INTEGER NOT NULL,
@@ -1468,6 +1485,9 @@ pub struct OutgoingRow {
     pub replied: Option<i64>,
     pub forwarded: Option<i64>,
 }
+
+/// The starred contacts among those kept only here (`Store::set_card_group`).
+const LOCAL_STARRED: &str = "local/starred";
 
 /// Save a card (new when its id is 0) on `db`; returns its id.
 fn write_card(db: &Connection, card: crate::addressbook::Card) -> Result<i64> {
@@ -6466,12 +6486,15 @@ impl Store {
         let db = self.rdb();
         let mut stmt = db.prepare_cached(
             "SELECT b.id, b.name, b.emails, b.phones, b.company, b.notes, l.account_id,
-                    -- As gcontacts::groups_of: Google's memberships, Outlook's categories
+                    -- As gcontacts::groups_of: Google's memberships, Outlook's categories. Kept
+                    -- only here: its groups here.
                     (SELECT json_group_array(g) FROM (
                        SELECT json_extract(m.value, '$.contactGroupMembership.contactGroupResourceName') AS g
                        FROM json_each(l.raw, '$.memberships') m
                        UNION ALL
-                       SELECT 'category/' || c.value FROM json_each(l.raw, '$.categories') c)
+                       SELECT 'category/' || c.value FROM json_each(l.raw, '$.categories') c
+                       UNION ALL
+                       SELECT k.resource FROM card_groups k WHERE k.card_id = b.id AND l.card_id IS NULL)
                      WHERE g IS NOT NULL),
                     n.first, n.last,
                     -- Not split yet: as Google or Outlook has it, unless changed here since
@@ -6540,6 +6563,64 @@ impl Store {
         db.execute("DELETE FROM address_book WHERE id=?1", [id])?;
         db.execute("DELETE FROM card_links WHERE card_id=?1", [id])?;
         db.execute("DELETE FROM card_photos WHERE card_id=?1", [id])?;
+        Ok(())
+    }
+
+    /// The groups of contacts kept only here, by name.
+    pub fn local_groups(&self) -> Result<Vec<crate::gcontacts::ContactGroup>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached("SELECT id, name FROM local_groups")?;
+        let mut groups: Vec<crate::gcontacts::ContactGroup> = stmt
+            .query_map([], |r| Ok(crate::gcontacts::ContactGroup { resource: format!("local/{}", r.get::<_, i64>(0)?), name: r.get(1)? }))?
+            .collect::<rusqlite::Result<_>>()?;
+        groups.sort_by_cached_key(|g| g.name.to_lowercase());
+        Ok(groups)
+    }
+
+    /// Make a group (`resource` None) or rename one; returns its resource.
+    pub fn save_local_group(&self, resource: Option<&str>, name: &str) -> Result<String> {
+        let name = name.trim();
+        if name.is_empty() {
+            anyhow::bail!("Give the group a name.");
+        }
+        if self.local_groups()?.iter().any(|g| Some(g.resource.as_str()) != resource && g.name.to_lowercase() == name.to_lowercase()) {
+            anyhow::bail!("There's already a group named {name}.");
+        }
+        let db = self.db();
+        let Some(resource) = resource else {
+            db.execute("INSERT INTO local_groups (name) VALUES (?1)", [name])?;
+            return Ok(format!("local/{}", db.last_insert_rowid()));
+        };
+        if db.execute("UPDATE local_groups SET name=?2 WHERE 'local/' || id = ?1", params![resource, name])? == 0 {
+            anyhow::bail!("That group no longer exists.");
+        }
+        Ok(resource.to_string())
+    }
+
+    /// Delete a group; the contacts in it stay.
+    pub fn delete_local_group(&self, resource: &str) -> Result<()> {
+        self.db().execute("DELETE FROM local_groups WHERE 'local/' || id = ?1", [resource])?;
+        Ok(())
+    }
+
+    /// Put a contact kept only here in a group (or star it), or take it out.
+    pub fn set_card_group(&self, card_id: i64, resource: &str, on: bool) -> Result<()> {
+        let db = self.db();
+        if !on {
+            db.execute("DELETE FROM card_groups WHERE card_id=?1 AND resource=?2", params![card_id, resource])?;
+            return Ok(());
+        }
+        let has = |sql: &str, p: &dyn rusqlite::ToSql| db.query_row(sql, [p], |r| r.get::<_, bool>(0));
+        if !has("SELECT EXISTS (SELECT 1 FROM address_book WHERE id=?1)", &card_id)? {
+            anyhow::bail!("That contact no longer exists.");
+        }
+        if has("SELECT EXISTS (SELECT 1 FROM card_links WHERE card_id=?1)", &card_id)? {
+            anyhow::bail!("This contact's groups are changed in Google Contacts or Outlook.");
+        }
+        if resource != LOCAL_STARRED && !has("SELECT EXISTS (SELECT 1 FROM local_groups WHERE 'local/' || id = ?1)", &resource)? {
+            anyhow::bail!("That group no longer exists.");
+        }
+        db.execute("INSERT OR IGNORE INTO card_groups (card_id, resource) VALUES (?1,?2)", params![card_id, resource])?;
         Ok(())
     }
 
@@ -8611,6 +8692,49 @@ mod tests {
         let page = store.sender_messages(mine.id, 0, 10).unwrap().unwrap();
         assert_eq!((page.addr.as_str(), page.total), ("bob@y.com", 1));
         assert!(store.sender_messages(999_999, 0, 10).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn groups_of_contacts_kept_here() {
+        use crate::addressbook::Card;
+        let dir = std::env::temp_dir().join(format!("mail-core-local-groups-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let card = |name: &str| store.save_card(Card { name: name.into(), ..Default::default() }).unwrap();
+        let (jane, jim) = (card("Jane Doe"), card("Jim Doe"));
+        let club = store.save_local_group(None, " Club ").unwrap();
+        let band = store.save_local_group(None, "band").unwrap();
+        assert!(store.save_local_group(None, "CLUB").is_err(), "one of each name");
+        assert!(store.save_local_group(None, "  ").is_err());
+        let names = || store.local_groups().unwrap().into_iter().map(|g| g.name).collect::<Vec<_>>();
+        assert_eq!(names(), ["band", "Club"]);
+        for g in [club.as_str(), &band, LOCAL_STARRED] {
+            store.set_card_group(jane, g, true).unwrap();
+        }
+        store.set_card_group(jane, &club, true).unwrap();
+        store.set_card_group(jim, &club, true).unwrap();
+        let of = |id| store.card(id).unwrap().unwrap().groups.into_iter().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(of(jane), [club.clone(), band.clone(), LOCAL_STARRED.into()].into());
+        // Saving the contact leaves them; renaming a group too.
+        store.save_card(Card { id: jane, name: "Jane D. Doe".into(), ..Default::default() }).unwrap();
+        store.save_local_group(Some(&club), "club").unwrap();
+        assert_eq!((names(), of(jane).len()), (vec!["band".to_string(), "club".to_string()], 3));
+        store.set_card_group(jane, LOCAL_STARRED, false).unwrap();
+        // A group deleted: its contacts stay. Its number isn't used again.
+        store.delete_local_group(&club).unwrap();
+        assert_eq!((of(jane), of(jim)), ([band.clone()].into(), [].into()));
+        assert!(store.set_card_group(jim, &club, true).is_err());
+        assert!(store.save_local_group(Some(&club), "x").is_err());
+        store.delete_local_group(&band).unwrap();
+        assert!(![club, band].contains(&store.save_local_group(None, "New").unwrap()));
+        // A contact deleted takes its places with it; one of an account's is changed there.
+        store.set_card_group(jim, LOCAL_STARRED, true).unwrap();
+        store.delete_card(jim).unwrap();
+        assert_eq!(store.db().query_row("SELECT count(*) FROM card_groups", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        store.save_card_link(&crate::gcontacts::new_link(jane, 1, &[])).unwrap();
+        assert!(store.set_card_group(jane, LOCAL_STARRED, true).unwrap_err().to_string().contains("Google Contacts or Outlook"));
+        drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

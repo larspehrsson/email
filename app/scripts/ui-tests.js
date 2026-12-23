@@ -7628,6 +7628,103 @@ describe('outlook contacts', () => {
   });
 });
 
+describe('groups of contacts kept on this computer', () => {
+  test('starred, and in groups made, renamed and deleted here; shown on the rows and in the sidebar', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => {
+        const card = (id, name) => ({ id, name, emails: [`${name.toLowerCase().replace(' ', '.')}@example.com`], phones: [], company: '', notes: '' });
+        localStorage.setItem('mock.cards', JSON.stringify([card(1, 'Jane Doe'), card(2, 'Jim Doe'), card(3, 'Mary Major')]));
+      });
+      await page.reload();
+      await page.waitForSelector('.row');
+      await page.click('[aria-label="Address book"]');
+      const row = (name) => page.locator('.ct-row', { hasText: name });
+      await row('Jane Doe').click();
+      assert.equal(await page.locator('.ct-source').count(), 0, 'nothing to choose between: the list is in the sidebar');
+      const source = (name) => page.locator('.ct-source', { hasText: name });
+      const count = async (name) => (await source(name).locator('.ct-source-count').textContent()).trim();
+      const star = page.locator('.ct-star');
+      // A star: the sources show, and stay when it's taken off again.
+      await star.click();
+      await source('Starred').waitFor();
+      await row('Jane Doe').locator('.ct-chip.star').waitFor();
+      assert.equal(await star.getAttribute('aria-pressed'), 'true');
+      await star.click();
+      await page.locator('.ct-star[aria-pressed="false"]').waitFor();
+      assert.equal(await count('Starred'), '0');
+      await star.click();
+      await page.locator('.ct-star[aria-pressed="true"]').waitFor();
+      // A group made from the contact's card: they're in it.
+      const pickGroup = async (name) => {
+        await page.locator('.ct-card-actions [aria-label="Groups"]').click();
+        await page.locator('.ctx-menu, .context-menu, [role="menu"]').getByText(name, { exact: true }).click();
+      };
+      const name = async (text, ok) => {
+        await page.locator('.prompt input').fill(text);
+        await page.locator('.prompt button', { hasText: ok }).click();
+      };
+      await pickGroup('New group…');
+      await name('Club', 'Create');
+      await row('Jane Doe').locator('.ct-chip', { hasText: 'Club' }).waitFor();
+      await row('Jim Doe').click();
+      await pickGroup('Club');
+      await row('Jim Doe').locator('.ct-chip', { hasText: 'Club' }).waitFor();
+      assert.equal(await count('Club'), '2');
+      // Its contacts only; a new one made there is in it, and saving one leaves its groups.
+      await source('Club').click();
+      assert.equal(await page.locator('.ct-row').count(), 2);
+      await page.locator('[aria-label="New contact"]').click();
+      await fillName(page, 'Joan', 'Roe');
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await row('Joan Roe').locator('.ct-chip', { hasText: 'Club' }).waitFor();
+      // Out of it again.
+      await pickGroup('Club');
+      await row('Joan Roe').waitFor({ state: 'detached' });
+      // Renamed (not to another's name), and deleted: its contacts stay.
+      await source('This computer').click({ button: 'right' });
+      await page.getByText('New group…', { exact: true }).click();
+      await name('club', 'Create');
+      await page.locator('.prompt .form-error', { hasText: "There's already a group named club." }).waitFor();
+      await page.locator('.prompt button', { hasText: 'Cancel' }).click();
+      await source('Club').click({ button: 'right' });
+      await page.getByText('Rename…', { exact: true }).click();
+      await name('Band', 'Rename');
+      await row('Jim Doe').locator('.ct-chip', { hasText: 'Band' }).waitFor();
+      await source('Band').click({ button: 'right' });
+      await page.getByText('Delete group…', { exact: true }).click();
+      await page.locator('.confirm-backdrop', { hasText: 'Delete the group Band? Its 2 contacts stay in the address book.' }).waitFor();
+      await page.locator('.confirm-backdrop .btn', { hasText: 'Delete' }).click();
+      await source('Band').waitFor({ state: 'detached' });
+      await page.waitForFunction(() => document.querySelectorAll('.ct-row').length === 4);
+      assert.equal(await page.locator('.ct-source[aria-current="true"]').getAttribute('title'), 'All contacts');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a contact synced with an account has no star or groups to change here', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => {
+        localStorage.setItem('mock.google', JSON.stringify({ clientId: null, builtIn: true, links: [{ accountId: 1, kind: 'google', googleEmail: 'john.doe@example.com', synced: 1, error: null, count: 1, groups: [] }] }));
+        localStorage.setItem('mock.cards', JSON.stringify([{ id: 1, name: 'Jane Doe', emails: ['jane.doe@example.com'], phones: [], company: '', notes: '', google: 1, groups: [] }, { id: 2, name: 'Jim Doe', emails: [], phones: [], company: '', notes: '', groups: [] }]));
+      });
+      await page.reload();
+      await page.waitForSelector('.row');
+      await page.click('[aria-label="Address book"]');
+      await page.locator('.ct-row', { hasText: 'Jim Doe' }).click();
+      await page.locator('.ct-star').waitFor();
+      await page.locator('.ct-row', { hasText: 'Jane Doe' }).click();
+      await page.locator('.ct-star').waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('contact groups', () => {
   test('a new contact: without the last one\'s photo, in the group being looked at, and in its account\'s', async () => {
     const { page, errors, close } = await open({ threaded: false });

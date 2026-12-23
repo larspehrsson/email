@@ -3,11 +3,12 @@ import { t } from '../locales';
 import type { GoogleLink } from '../api';
 import { accountName, accounts, accountTitle } from '../state';
 import { AccountDot } from './FolderSwitcher';
-import { openContextMenu } from './ContextMenu';
+import { openContextMenu, type MenuItem } from './ContextMenu';
+import { groupMenu } from './ContactGroups';
 import { openAccountServices } from './Settings';
 import { showToast } from './Toast';
 import { googleLink, syncGoogle } from '../lib/googleContacts';
-import { contactLinks, setSource, sourceCount, sourceKey, STARRED, where, type Source } from '../lib/contactSources';
+import { contactLinks, isStarred, localGroups, setSource, sourceCount, sourceKey, sourcesToChoose, where, type Source } from '../lib/contactSources';
 import { AlertIcon, ContactsIcon, FolderIcon, StarIcon, TagIcon } from './Icons';
 
 /** An account's contacts, synced now (its menu); says so, or why not. */
@@ -24,11 +25,12 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
   const account = (l: GoogleLink) => accounts()?.find((a) => a.id === l.accountId);
   // Google's may be another address than the account's: then that one says whose they are.
   const same = (l: GoogleLink) => account(l)?.email.toLowerCase() === l.googleEmail.toLowerCase();
-  function Row(p: { label: string; title?: string; icon: JSX.Element; s: Source; heading?: boolean; nested?: boolean; link?: GoogleLink }) {
+  function Row(p: { label: string; title?: string; icon: JSX.Element; s: Source; heading?: boolean; nested?: boolean; link?: GoogleLink; menu?: () => MenuItem[] }) {
     const on = () => sourceKey(where()) === sourceKey(p.s);
     const error = () => p.link?.error;
     const menu = (e: MouseEvent) => {
       const l = p.link;
+      if (p.menu) return openContextMenu(e, p.menu(), e.currentTarget as Element);
       if (!l) return;
       openContextMenu(
         e,
@@ -105,7 +107,7 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
               {(g) => (
                 <Row
                   label={g.name}
-                  icon={g.resource === STARRED ? <StarIcon size={props.rail ? 16 : 13} /> : <TagIcon size={props.rail ? 16 : 13} />}
+                  icon={isStarred(g.resource) ? <StarIcon size={props.rail ? 16 : 13} /> : <TagIcon size={props.rail ? 16 : 13} />}
                   s={{ kind: 'group', id: l.accountId, group: g.resource }}
                   nested
                 />
@@ -114,8 +116,19 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
           </>
         )}
       </For>
-      <Show when={contactLinks().length > 0}>
-        <Row label={t('addressBook.thisComputer')} icon={<FolderIcon size={props.rail ? 17 : 14} />} s={{ kind: 'local' }} heading />
+      <Show when={sourcesToChoose()}>
+        <Row label={t('addressBook.thisComputer')} icon={<FolderIcon size={props.rail ? 17 : 14} />} s={{ kind: 'local' }} heading menu={() => groupMenu(null)} />
+        <For each={localGroups()}>
+          {(g) => (
+            <Row
+              label={g.name}
+              icon={isStarred(g.resource) ? <StarIcon size={props.rail ? 16 : 13} /> : <TagIcon size={props.rail ? 16 : 13} />}
+              s={{ kind: 'group', id: null, group: g.resource }}
+              nested
+              menu={() => groupMenu(g)}
+            />
+          )}
+        </For>
       </Show>
     </nav>
   );
