@@ -5,7 +5,7 @@ import { accountMarks, type AccountMark } from './lib/accountMarks';
 import { loadPref, savePref } from './lib/format';
 import { localSetting, onChanged, onUnlessOff, tellChanged } from './lib/settings';
 import { isComposeWindow } from './lib/windows';
-import { syncGoogle } from './lib/googleContacts';
+import { googleStatus, syncGoogle } from './lib/googleContacts';
 import { showToast } from './components/Toast';
 import { t } from './locales';
 
@@ -806,20 +806,26 @@ export async function initApp(): Promise<void> {
   }
 }
 
-// ------------------------------------------------------------- checking for new mail now
+// ------------------------------------------------------------- checking for new mail, or contacts, now
 
-const [checking, setChecking] = createSignal(false);
+const [checkingMail, setCheckingMail] = createSignal(false);
+const [checkingContacts, setCheckingContacts] = createSignal(false);
+/** Whether the sync status, its refresh button and F5 are about the contacts: in the address
+ *  book, when an account's contacts are linked. Elsewhere they're about mail. */
+export const contactsStatus = () => mainView() === 'contacts' && (googleStatus()?.links.length ?? 0) > 0;
 /** A check asked for (the refresh button, F5) is under way: the button spins. */
-export { checking };
-/** Check every account for new mail now: "Updating…" (and the button spins) until every account
- *  has, and at least briefly, so a check that finds nothing still visibly happened. */
+export const checking = () => (contactsStatus() ? checkingContacts() : checkingMail());
+/** Check every account for new mail now, or in the address book sync all linked contacts:
+ *  "Updating…" (and the button spins) until every account has, and at least briefly, so a
+ *  check that finds nothing still visibly happened. */
 export function checkNow(): void {
-  if (checking()) return;
-  setChecking(true);
+  if (untrack(checking)) return;
+  const contacts = untrack(contactsStatus);
+  const set = contacts ? setCheckingContacts : setCheckingMail;
+  set(true);
   const shown = new Promise((r) => setTimeout(r, 800));
-  // The linked accounts' contacts too; waited for only where they're what's looked at.
-  const contacts = syncGoogle();
-  void Promise.all([api.checkNow().catch((e) => console.warn('check_now failed', e)), shown, untrack(mainView) === 'contacts' ? contacts : null]).then(() => setChecking(false));
+  const check = contacts ? syncGoogle() : api.checkNow();
+  void Promise.all([check.catch((e) => console.warn('check failed', e)), shown]).then(() => set(false));
 }
 
 // ------------------------------------------------------------- per-folder remembered selection

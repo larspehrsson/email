@@ -376,7 +376,9 @@ export const en = {
     restart: 'Restart to update',
     checkMail: 'Check for new mail',
     /** With Google or Outlook contacts connected. */
-    checkMailContacts: 'Check for new mail and contacts',
+    syncContacts: 'Sync all contacts',
+    contactsUpToDate: 'Contacts up to date',
+    contactsPopover: 'Contacts sync status',
   },
   /** The message list. */
   list: {

@@ -7468,8 +7468,17 @@ describe('outlook contacts', () => {
         await page.locator('.ctx-menu').getByText(item).click();
       };
       await there('Favorites');
-      await page.getByRole('button', { name: 'Check for new mail and contacts' }).click();
+      // The refresh button and the status are about the contacts here: mail isn't checked.
+      const checks = () => page.evaluate(() => window.__checks ?? 0);
+      const status = (text) => page.waitForFunction((text) => document.querySelector('.sf-summary')?.getAttribute('title') === text, text, { timeout: 4000 });
+      await status('Contacts up to date');
+      const rowBox = await page.locator('.sf-summary').boundingBox();
+      await page.getByRole('button', { name: 'Sync all contacts' }).click();
+      await status('Updating…');
       await source('Favorites').waitFor({ timeout: 4000 });
+      await status('Contacts up to date');
+      assert.deepEqual(await page.locator('.sf-summary').boundingBox(), rowBox);
+      assert.equal(await checks(), 0, 'mail left alone');
       await there('Friends');
       await menu('Sync now');
       await source('Friends').waitFor({ timeout: 4000 });
@@ -7485,6 +7494,15 @@ describe('outlook contacts', () => {
       assert.equal(await mark.getAttribute('title'), why);
       assert.deepEqual(await name.boundingBox(), box);
       await page.locator('.toast.error, .toast', { hasText: 'contacts didn’t sync' }).waitFor();
+      await status('1 account needs attention');
+      await page.locator('.sf-summary').click();
+      const popover = page.locator('.sync-popover');
+      assert.deepEqual(await popover.locator('.sp-error').allTextContents(), ['Outlook needs you to connect again.']);
+      await popover.getByRole('button', { name: 'Fix…' }).click();
+      await page.locator('.st-acct .st-tab.on', { hasText: 'Services' }).waitFor();
+      await page.locator('.st-acct .st-tab', { hasText: 'Identity' }).click();
+      await page.keyboard.press('Escape');
+      await popover.waitFor({ state: 'detached' });
       // Its settings: where to connect again.
       await menu('Contacts settings…');
       await page.locator('.st-acct .st-tab.on', { hasText: 'Services' }).waitFor();
@@ -7500,6 +7518,16 @@ describe('outlook contacts', () => {
       await page.evaluate(() => localStorage.removeItem('mock.contactsError'));
       await page.keyboard.press('F5');
       await rail.locator('.ct-rail-warn').waitFor({ state: 'detached', timeout: 4000 });
+      assert.equal(await checks(), 0, 'nor by F5');
+      // Back in Mail: about mail, and only mail is checked.
+      await page.locator('.rail [aria-label="Mail"]').click();
+      await status('All accounts up to date');
+      await there('Neighbors');
+      await page.keyboard.press('F5');
+      await page.waitForFunction(() => window.__checks === 1, null, { timeout: 4000 });
+      await status('Updating…');
+      await status('All accounts up to date');
+      assert.ok(await page.evaluate(() => localStorage.getItem('mock.categoryThere')), 'contacts left alone');
       assert.deepEqual(errors, []);
     } finally {
       await close();

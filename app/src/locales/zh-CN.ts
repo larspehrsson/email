@@ -330,7 +330,9 @@ export const zhCN = {
     updateReady: 'Email {version} 已下载：重新启动即可使用',
     restart: '重新启动以更新',
     checkMail: '检查新邮件',
-    checkMailContacts: '检查新邮件和联系人',
+    syncContacts: '同步所有联系人',
+    contactsUpToDate: '联系人已是最新',
+    contactsPopover: '联系人同步状态',
   },
   list: {
     yesterday: '昨天',

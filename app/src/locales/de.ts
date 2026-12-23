@@ -333,7 +333,9 @@ export const de = {
     updateReady: 'Email {version} ist heruntergeladen: zum Verwenden neu starten',
     restart: 'Zum Aktualisieren neu starten',
     checkMail: 'Nach neuen E-Mails sehen',
-    checkMailContacts: 'Nach neuen E-Mails und Kontakten sehen',
+    syncContacts: 'Alle Kontakte synchronisieren',
+    contactsUpToDate: 'Kontakte aktuell',
+    contactsPopover: 'Synchronisierungsstatus der Kontakte',
   },
   list: {
     yesterday: 'Gestern',

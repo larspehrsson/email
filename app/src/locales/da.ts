@@ -333,7 +333,9 @@ export const da = {
     updateReady: 'Email {version} er hentet: genstart for at bruge den',
     restart: 'Genstart for at opdatere',
     checkMail: 'Tjek for ny mail',
-    checkMailContacts: 'Tjek for ny mail og nye kontakter',
+    syncContacts: 'Synkroniser alle kontakter',
+    contactsUpToDate: 'Kontakterne er opdateret',
+    contactsPopover: 'Kontakternes synkroniseringsstatus',
   },
   list: {
     yesterday: 'I går',
