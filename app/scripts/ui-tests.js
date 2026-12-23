@@ -11414,6 +11414,8 @@ describe('a conversation as a chat', () => {
       await title.hover();
       await page.waitForFunction(() => getComputedStyle(document.querySelector('.chat-rename')).opacity === '1');
       assert.deepEqual(await sw.boundingBox(), at);
+      const [name, pen] = [await title.boundingBox(), await pencil.boundingBox()];
+      assert.ok(pen.x >= name.x + name.width && pen.x - (name.x + name.width) < 12, 'right after the name, not by the switch');
       await pencil.click();
       assert.equal(await field.inputValue(), 'Farmers market');
       await field.fill('Market with Jane');

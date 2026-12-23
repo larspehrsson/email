@@ -1810,6 +1810,7 @@ body.resizing iframe {
 }
 .chat-switch {
   flex: none;
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1832,10 +1833,14 @@ body.resizing iframe {
   outline: none;
   box-shadow: var(--focus-ring);
 }
-/* Rename, by the name: its room always kept, itself there with the pointer or the keyboard. */
+/* Rename, right after the name: its room always kept, itself there with the pointer or the
+   keyboard. The name takes only its own width then, and the switch stays at the end. */
+.conv-head .conv-title .reader-subject:has(+ .chat-rename) {
+  flex: 0 1 auto;
+}
 .chat-rename {
   flex: none;
-  margin-right: -8px;
+  margin: 0 -8px;
   opacity: 0;
 }
 .conv-title:hover .chat-rename,
