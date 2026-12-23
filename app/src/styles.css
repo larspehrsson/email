@@ -4874,6 +4874,9 @@ body.resizing .app {
   align-items: center;
   padding: 2px 0;
 }
+.ct-sources-rail .rail-btn {
+  color: var(--away-accent-icon, var(--accent));
+}
 .ct-sources-rail .rail-btn.heading {
   margin-top: 9px;
 }
@@ -7787,48 +7790,59 @@ body.dragging-message * {
 .ct-list-side .ct-search-row .icon-btn {
   margin-right: 6px;
 }
-/* Whose contacts: everyone, a Google account's, one of its groups, this computer's. */
+/* Whose contacts: everyone, a Google account's, one of its groups, this computer's. In the
+   sidebar, in place of the folders, while the address book is open, and as they are there: an
+   account's row where an account's is, a group's where a folder's is, the same color for the
+   one chosen. (Chats' accounts too, `.chat-accounts`.) */
 .ct-sources {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-}
-/* in the sidebar, in place of the folders, while the address book is open */
-.ct-sources-sidebar {
-  padding: 4px 8px 12px;
 }
 .ct-source {
   display: flex;
   align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 5px 8px;
+  gap: 8px;
+  height: 28px;
+  margin: 0 8px;
+  padding: 0 10px 0 20px;
   border-radius: 6px;
   font-size: 13px;
-  color: var(--text-2);
+  color: var(--text);
   text-align: left;
+  transition: background 80ms;
 }
 .ct-source:hover {
   background: var(--bg-hover);
 }
 .ct-source.on {
-  background: var(--sidebar-sel);
-  color: var(--text);
+  background: var(--away-sel-folder-bg, var(--sel-folder-bg));
 }
 .ct-source.heading {
-  margin-top: 10px;
-  font-weight: 600;
-  color: var(--text);
+  font-weight: 500;
+}
+.ct-source.heading.current {
+  font-weight: 700;
 }
 .ct-source.nested {
-  padding-left: 22px;
+  gap: 6px;
+  padding-left: 30px;
 }
 .ct-source-icon {
-  display: inline-flex;
+  display: grid;
+  place-items: center;
   flex: none;
-  justify-content: center;
-  width: 16px; /* an account's marker, or a smaller icon: the names line up */
-  color: var(--text-3);
+  width: 16px;
+  color: var(--away-accent-icon, var(--accent));
+}
+.ct-source.nested .ct-source-icon {
+  width: 18px;
+}
+.ct-source.on .ct-source-name {
+  font-weight: 650;
+}
+.ct-source.on .ct-source-name,
+.ct-source.on .ct-source-icon {
+  color: var(--away-sel-folder-fg, var(--sel-folder-fg));
 }
 .ct-source-icon .acct-dot {
   margin: 0;
@@ -7839,6 +7853,16 @@ body.dragging-message * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.chat-accounts {
+  padding-top: 0;
+}
+.chat-accounts .folder {
+  gap: 8px;
+  padding-left: 20px;
+}
+.chat-accounts .folder-icon {
+  width: 16px;
 }
 /* a contacts sync that failed: at the account's marker, on the rail */
 .ct-rail-warn {

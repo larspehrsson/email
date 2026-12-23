@@ -11290,6 +11290,74 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('Mail\'s, Chats\' and the address book\'s sidebars look alike: the rows\' places, the icons\' color, the one chosen', async () => {
+    const { page, errors, close } = await open({
+      threaded: true,
+      query: '&chat',
+      init: () => {
+        const group = { resource: 'contactGroups/family1', name: 'Family' };
+        localStorage.setItem('mock.google', JSON.stringify({ clientId: null, builtIn: true, links: [{ accountId: 1, kind: 'google', googleEmail: 'john.doe@example.com', synced: 1, error: null, count: 1, groups: [group] }] }));
+        localStorage.setItem('mock.cards', JSON.stringify([{ id: 1, name: 'Jane Doe', emails: ['jane.doe@example.com'], phones: [], company: '', notes: '', google: 1, groups: [group.resource] }]));
+      },
+    });
+    try {
+      await page.locator('.row', { hasText: 'Saturday' }).first().waitFor();
+      /** A row's look: where its icon and name are, and its colors. */
+      const look = (row, icon, name) =>
+        row.evaluate(
+          (e, [icon, name]) => {
+            const [i, n] = [e.querySelector(icon), e.querySelector(name)];
+            const box = i.getBoundingClientRect();
+            const [row, text] = [getComputedStyle(e), getComputedStyle(n)];
+            return {
+              place: { height: e.offsetHeight, icon: Math.round(box.left + box.width / 2), name: Math.round(n.getBoundingClientRect().left), size: text.fontSize },
+              colors: { name: text.color, weight: text.fontWeight, back: row.backgroundColor, icon: getComputedStyle(i).color },
+            };
+          },
+          [icon, name],
+        );
+      const top = (row) => row.evaluate((e) => Math.round(e.getBoundingClientRect().top));
+      const settled = () => page.mouse.move(700, 600).then(() => page.waitForTimeout(200));
+      await settled();
+      const inbox = await look(page.locator('.sidebar .folder.selected'), '.folder-icon', '.folder-name');
+      const starred = await look(page.locator('.sidebar .folder', { hasText: 'Starred' }).first(), '.folder-icon', '.folder-name');
+      const account = await look(page.locator('.sidebar .account-head').first(), '.acct-dot', '.account-name');
+      const first = await top(page.locator('.sidebar .account-head').first());
+      // The address book: an account is where an account is, its group where a folder is.
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      const source = (name) => page.locator('.sidebar .ct-source', { hasText: name });
+      const of = (row) => look(row, '.ct-source-icon', '.ct-source-name');
+      await source('Family').waitFor();
+      await settled();
+      assert.equal(await top(page.locator('.sidebar .ct-source').first()), first);
+      assert.deepEqual((await of(source('john.doe@example.com'))).place, account.place);
+      assert.deepEqual(await of(source('Family')), starred);
+      await source('Family').click();
+      await settled();
+      assert.deepEqual(await of(source('Family')), inbox);
+      assert.equal((await of(source('john.doe@example.com'))).colors.weight, account.colors.weight, 'the account it is in: bold, as in Mail');
+      // Chats: its accounts are where accounts are.
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await openChat(page, 'Saturday');
+      await page.locator('.sidebar .account').nth(1).locator('.folder', { hasText: 'Inbox' }).first().click();
+      await page.locator('.folder-layer .row').first().click();
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.chat-row').first().waitFor();
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
+      const chats = page.locator('.sidebar .chat-accounts .folder');
+      await chats.nth(2).waitFor();
+      await chats.nth(1).click();
+      await settled();
+      assert.equal(await top(chats.first()), first);
+      const row = await look(chats.nth(1), '.folder-icon', '.folder-name');
+      assert.deepEqual(row.place, account.place);
+      assert.deepEqual(row.colors, inbox.colors);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Chats: a chat turned off there stays listed while it is open, so it can be turned back on; when the account chosen has none left, all chats again', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {

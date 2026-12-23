@@ -27,6 +27,11 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
   const same = (l: GoogleLink) => account(l)?.email.toLowerCase() === l.googleEmail.toLowerCase();
   function Row(p: { label: string; title?: string; icon: JSX.Element; s: Source; heading?: boolean; nested?: boolean; link?: GoogleLink; menu?: () => MenuItem[] }) {
     const on = () => sourceKey(where()) === sourceKey(p.s);
+    /** The account (or this computer) whose contacts, or a group of them, are chosen: its name bold, as in Mail. */
+    const current = () => {
+      const [w, s] = [where(), p.s];
+      return !!p.heading && (on() || (w.kind === 'group' && w.id === ('id' in s ? s.id : null)));
+    };
     const error = () => p.link?.error;
     const menu = (e: MouseEvent) => {
       const l = p.link;
@@ -65,7 +70,7 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
     return (
       <button
         class="ct-source"
-        classList={{ on: on(), heading: !!p.heading, nested: !!p.nested }}
+        classList={{ on: on(), heading: !!p.heading, current: current(), nested: !!p.nested }}
         aria-current={on() ? 'true' : undefined}
         title={p.title ?? p.label}
         onClick={() => setSource(p.s)}
@@ -91,7 +96,7 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
   }
   return (
     <nav class={`ct-sources${props.rail ? ' ct-sources-rail' : ''}${props.class ? ` ${props.class}` : ''}`} aria-label={t('addressBook.sources.label')}>
-      <Row label={t('addressBook.sources.all')} icon={<ContactsIcon size={props.rail ? 17 : 14} />} s={{ kind: 'all' }} />
+      <Row label={t('addressBook.sources.all')} icon={<ContactsIcon size={props.rail ? 17 : 16} />} s={{ kind: 'all' }} />
       <For each={contactLinks()}>
         {(l) => (
           <>
@@ -107,7 +112,7 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
               {(g) => (
                 <Row
                   label={g.name}
-                  icon={isStarred(g.resource) ? <StarIcon size={props.rail ? 16 : 13} /> : <TagIcon size={props.rail ? 16 : 13} />}
+                  icon={isStarred(g.resource) ? <StarIcon size={16} /> : <TagIcon size={16} />}
                   s={{ kind: 'group', id: l.accountId, group: g.resource }}
                   nested
                 />
@@ -117,12 +122,12 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
         )}
       </For>
       <Show when={sourcesToChoose()}>
-        <Row label={t('addressBook.thisComputer')} icon={<FolderIcon size={props.rail ? 17 : 14} />} s={{ kind: 'local' }} heading menu={() => groupMenu(null)} />
+        <Row label={t('addressBook.thisComputer')} icon={<FolderIcon size={props.rail ? 17 : 16} />} s={{ kind: 'local' }} heading menu={() => groupMenu(null)} />
         <For each={localGroups()}>
           {(g) => (
             <Row
               label={g.name}
-              icon={isStarred(g.resource) ? <StarIcon size={props.rail ? 16 : 13} /> : <TagIcon size={props.rail ? 16 : 13} />}
+              icon={isStarred(g.resource) ? <StarIcon size={16} /> : <TagIcon size={16} />}
               s={{ kind: 'group', id: null, group: g.resource }}
               nested
               menu={() => groupMenu(g)}

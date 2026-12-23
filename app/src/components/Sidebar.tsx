@@ -1029,7 +1029,7 @@ export function Sidebar(props: { flyout?: boolean }) {
         >
           {/* Nothing to choose: the address book's list, not a lone "All contacts". */}
           <Show when={sourcesToChoose()} fallback={<ContactList aside />}>
-            <ContactSources class="ct-sources-sidebar" />
+            <ContactSources />
           </Show>
         </Show>
         </Show>
@@ -1118,7 +1118,7 @@ function ChatAccounts() {
           {(a) => (
             <button class="folder" classList={{ selected: chatsAccount() === a.id }} onClick={() => setChatsAccount(a.id)}>
               <span class="folder-icon">
-                <AccountDot account={a} size={14} />
+                <AccountDot account={a} size={16} />
               </span>
               <span class="folder-name">{accountName(a)}</span>
               <Badge n={unreadChats(a.id)} muted={mutedAccount(a.id)} />
