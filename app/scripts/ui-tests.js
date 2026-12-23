@@ -10332,6 +10332,7 @@ describe('address book', () => {
     try {
       const connect = (personal) =>
         page.evaluate((personal) => {
+          localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
           localStorage.setItem('mock.google', JSON.stringify({ clientId: null, builtIn: true, links: [{ accountId: 3, kind: 'outlook', googleEmail: 'john@example.net', photos: personal ? 'none' : 'change', synced: 1, error: null, count: 1, groups: [] }] }));
           localStorage.setItem('mock.cards', JSON.stringify([{ id: 1, name: 'Mary Major', emails: ['mary.major@example.com'], phones: [], company: '', notes: '', google: 3, groups: [] }]));
         }, personal);
