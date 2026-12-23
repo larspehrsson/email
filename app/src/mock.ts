@@ -3228,7 +3228,7 @@ export function createMockBackend(): Backend {
       const none = { photo: null, title: '', department: '', nicknames: [], emails: [], phones: [], addresses: [], birthday: null, events: [], websites: [], relations: [], chat: [], link: null };
       if (googleLoad().links.some((l) => l.accountId === c.google && l.kind === 'outlook')) {
         const link = 'https://outlook.office.com/people/';
-        if (c.name !== 'Mary Major') return { ...none, link };
+        if (c.name !== 'Mary Major') return { ...none, title: localStorage.getItem('mock.contactTitle') ?? '', link };
         return {
           ...none,
           photo: contactPhoto(c),
@@ -3281,6 +3281,15 @@ export function createMockBackend(): Backend {
         theirs.groups = [...(theirs.groups ?? []), resource];
         const l = st.links.find((x) => x.accountId === theirs.google);
         if (l) l.groups = [...l.groups, { resource, name: there.category }];
+        sent = true;
+      }
+      // And a contact edited there: its fields (`set`), and its title.
+      const edit = JSON.parse(localStorage.getItem('mock.contactThere') ?? 'null') as { name: string; set: Partial<Card>; title?: string } | null;
+      const edited = edit && all.find((c) => c.name === edit.name);
+      if (edit && edited) {
+        localStorage.removeItem('mock.contactThere');
+        Object.assign(edited, edit.set);
+        if (edit.title) localStorage.setItem('mock.contactTitle', edit.title);
         sent = true;
       }
       if (sent) localStorage.setItem('mock.cards', JSON.stringify(all));

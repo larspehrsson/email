@@ -7506,6 +7506,44 @@ describe('outlook contacts', () => {
     }
   });
 
+  test('a contact edited in Outlook while it\'s open here: shown after a sync, and what is being typed stays', async () => {
+    const { page, errors, close } = await start();
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      const field = await services(page);
+      await field.getByRole('button', { name: 'Connect…' }).click();
+      await field.locator('.gc-linked').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      await page.locator('.ct-row', { hasText: 'Jim Doe' }).click();
+      const notes = page.locator('.ct-notes');
+      const company = page.getByLabel('Company');
+      const save = page.locator('.ct-actions .btn.primary');
+      const syncWith = async (edit) => {
+        await page.evaluate((edit) => localStorage.setItem('mock.contactThere', JSON.stringify({ name: 'Jim Doe', ...edit })), edit);
+        await page.locator('.sidebar .ct-source', { hasText: 'john@example.net' }).click({ button: 'right' });
+        await page.locator('.ctx-menu').getByText('Sync now').click();
+      };
+      const value = (sel, v) => page.waitForFunction(([sel, v]) => document.querySelector(sel)?.value === v, [sel, v], { timeout: 4000 });
+      await syncWith({ set: { notes: 'Prefers mornings' }, title: 'Buyer' });
+      await value('.ct-notes', 'Prefers mornings');
+      await page.locator('.ct-role', { hasText: 'Buyer' }).waitFor({ timeout: 4000 });
+      assert.ok(await save.isDisabled(), 'nothing to save');
+      // Something typed and not saved: kept, with the rest as it is there now.
+      await company.fill('Example Tools');
+      await syncWith({ set: { notes: 'Prefers afternoons' } });
+      await value('.ct-notes', 'Prefers afternoons');
+      assert.equal(await company.inputValue(), 'Example Tools');
+      await save.click();
+      await page.locator('.ct-msg', { hasText: 'Saved' }).waitFor();
+      assert.equal(await notes.inputValue(), 'Prefers afternoons');
+      assert.equal(await company.inputValue(), 'Example Tools');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('refused (an organization that needs an administrator): says so on the account, and nothing is linked', async () => {
     const { page, errors, close } = await start();
     try {

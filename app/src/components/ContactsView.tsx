@@ -1,6 +1,6 @@
 import { Select } from './Select';
 import { batch, createEffect, createMemo, createResource, createRoot, createSignal, For, Index, on, onMount, Show } from 'solid-js';
-import { api, errorMessage, type Card, type ContactDay, type Labeled } from '../api';
+import { api, errorMessage, type Card, type ContactDay, type ContactDetails, type Labeled } from '../api';
 import { cards, emptyCard, loadCards, reloadCards } from '../lib/addressBook';
 import { newMessageTo } from '../lib/compose';
 import { chipsOf as chips, inSource, STARRED, where } from '../lib/contactSources';
@@ -62,11 +62,27 @@ const unfinished = () => {
   const f = form();
   return !!f && dirty() && (f.id !== 0 || [f.name, f.company, f.notes, ...f.emails, ...f.phones].some((x) => x.trim()));
 };
+/** A card as the form holds it: a copy, with a line to type an address in. */
+const forForm = (c: Card): Card => ({ ...c, emails: c.emails.length ? [...c.emails] : [''], phones: [...c.phones] });
 function choose(c: Card | null) {
-  const copy = c ? { ...c, emails: c.emails.length ? [...c.emails] : [''], phones: [...c.phones] } : null;
+  const copy = c ? forForm(c) : null;
   batch(() => {
     setForm(copy);
     setSaved(key(copy));
+    setMsg(null);
+  });
+}
+/** The contact shown was changed elsewhere (a sync, another window): show it as it is now. What's
+ *  been typed and not saved stays, and saving it then doesn't put the other fields back. */
+function follow(c: Card) {
+  const f = form();
+  const now = forForm(c);
+  if (!f || key(now) === saved()) return;
+  const before = JSON.parse(saved()) as Card;
+  const typed = (Object.keys(f) as (keyof Card)[]).filter((k) => JSON.stringify(f[k]) !== JSON.stringify(before[k]));
+  batch(() => {
+    setForm({ ...now, ...Object.fromEntries(typed.map((k) => [k, f[k]])) });
+    setSaved(key(now));
     setMsg(null);
   });
 }
@@ -96,13 +112,18 @@ async function pick(c: Card) {
 const set = (patch: Partial<Card>) => form() && setForm({ ...form()!, ...patch });
 
 // What Google or Outlook has beyond these fields (photo, title, addresses, birthday…), for a
-// contact of theirs: shown, and edited there. Fetched again only when another contact is chosen.
+// contact of theirs: shown, and edited there. Fetched again when another contact is chosen, and
+// when the cards change (a sync brought something in).
 // A resource keeps its last value while it has nothing to fetch (a new contact) or is
 // fetching another's: shown only when it's this contact's.
-const [fetched] = createRoot(() =>
+const [fetched, { refetch: refetchDetails }] = createRoot(() =>
   createResource(
     () => (form()?.google != null && form()!.id ? form()!.id : null),
-    async (id) => ({ id, d: await api.contactDetails(id).catch(() => null) }),
+    async (id, { value }: { value: { id: number; d: ContactDetails | null } | undefined }) => {
+      const now = { id, d: await api.contactDetails(id).catch(() => null) };
+      // The same again: nothing on screen is redrawn.
+      return JSON.stringify(now) === JSON.stringify(value) ? value! : now;
+    },
   ),
 );
 const details = () => {
@@ -222,11 +243,16 @@ export function ContactsSession() {
     }, { defer: true }),
   );
 
-  // Keep the list's choice in view when cards change underneath (another window saved).
+  // The contact shown keeps up when cards change underneath (a sync, another window saved).
   createEffect(
     on(cards, () => {
       const f = form();
-      if (f?.id && !dirty() && !cards().some((c) => c.id === f.id)) choose(cards()[0] ?? null);
+      if (!f?.id) return;
+      const c = cards().find((x) => x.id === f.id);
+      if (c) {
+        follow(c);
+        if (c.google != null) void refetchDetails();
+      } else if (!dirty()) choose(cards()[0] ?? null);
     }, { defer: true }),
   );
 
