@@ -134,7 +134,7 @@ jobs:
             bundle: target/release/bundle
     # Fork: macOS builds on Lars's own Mac (a self-hosted runner; GitHub's macOS machines queued
     # for a day and were cancelled), except for pull requests: a pull request's code never runs
-    # there. The runner is GitHub's actions-runner in /Users/ghrunner/actions-runner, registered
+    # there. The runner is GitHub's actions-runner in /Users/ghrunner/actions-runner-email, registered
     # to this fork, running as ghrunner: a hidden user with no login that can't read Lars's files.
     runs-on: ${{ matrix.platform == 'macos' && github.event_name != 'pull_request' && fromJSON('["self-hosted", "macOS", "ARM64"]') || matrix.os }}
     steps:
