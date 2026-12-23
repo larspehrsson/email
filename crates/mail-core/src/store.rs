@@ -306,15 +306,22 @@ CREATE TABLE IF NOT EXISTS signature_defaults (
     reply_id   INTEGER REFERENCES signatures(id) ON DELETE SET NULL
 );
 
--- The address book (see crate::addressbook); emails and phones as JSON arrays.
+-- The address book (see crate::addressbook); emails and phones as JSON arrays. What they are
+-- ("work", "mobile"): [[value, label], …] of each, those with one. `first`, `last` and the
+-- labels are NULL for a contact last saved before they were kept: its Google or Outlook contact
+-- says, else the name is taken apart.
 CREATE TABLE IF NOT EXISTS address_book (
-    id      INTEGER PRIMARY KEY,
-    name    TEXT NOT NULL,
-    emails  TEXT NOT NULL,
-    phones  TEXT NOT NULL,
-    company TEXT NOT NULL,
-    notes   TEXT NOT NULL,
-    updated INTEGER NOT NULL DEFAULT (unixepoch())
+    id           INTEGER PRIMARY KEY,
+    name         TEXT NOT NULL,
+    first        TEXT,
+    last         TEXT,
+    emails       TEXT NOT NULL,
+    email_labels TEXT,
+    phones       TEXT NOT NULL,
+    phone_labels TEXT,
+    company      TEXT NOT NULL,
+    notes        TEXT NOT NULL,
+    updated      INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
 -- Google Contacts linked to an account (crate::gcontacts; a Microsoft account: Outlook's): who signed in, where the last sync
@@ -365,27 +372,6 @@ CREATE TABLE IF NOT EXISTS card_own_photos (
 );
 CREATE TRIGGER IF NOT EXISTS card_own_photos_del AFTER DELETE ON address_book BEGIN
     DELETE FROM card_own_photos WHERE card_id = OLD.id;
-END;
--- A card's first and last name. `name`: the whole name they're for; a build from before this
--- table changes only that one, and then they're worked out again.
-CREATE TABLE IF NOT EXISTS card_names (
-    card_id INTEGER PRIMARY KEY,
-    name    TEXT NOT NULL,
-    first   TEXT NOT NULL,
-    last    TEXT NOT NULL
-);
-CREATE TRIGGER IF NOT EXISTS card_names_del AFTER DELETE ON address_book BEGIN
-    DELETE FROM card_names WHERE card_id = OLD.id;
-END;
--- What a card's addresses and numbers are ("work", "mobile"): [[value, label], …] of each, those
--- with one. No row for a card last saved before this table: its Google or Outlook contact says.
-CREATE TABLE IF NOT EXISTS card_labels (
-    card_id INTEGER PRIMARY KEY,
-    emails  TEXT NOT NULL,
-    phones  TEXT NOT NULL
-);
-CREATE TRIGGER IF NOT EXISTS card_labels_del AFTER DELETE ON address_book BEGIN
-    DELETE FROM card_labels WHERE card_id = OLD.id;
 END;
 -- The user's groups of contacts kept only here, and which contacts are in each:
 -- `local/{id}`, or `local/starred` (which has no row of its own).
@@ -811,6 +797,17 @@ const MIGRATIONS: &[(&str, fn(&Connection) -> Result<()>)] = &[
         add_column(db, "drafts", "uploaded", "INTEGER NOT NULL DEFAULT 0")?;
         add_column(db, "drafts", "server_ids", "TEXT NOT NULL DEFAULT ''")?;
         add_column(db, "drafts", "on_server", "INTEGER NOT NULL DEFAULT 0")
+    }),
+    // a contact's first and last name, and what its addresses and numbers are
+    ("contacts' names and labels", |db| {
+        // (Without one yet, `SCHEMA` makes it whole.)
+        if !table_exists(db, "address_book")? {
+            return Ok(());
+        }
+        for column in ["first", "last", "email_labels", "phone_labels"] {
+            add_column(db, "address_book", column, "TEXT")?;
+        }
+        Ok(())
     }),
 ];
 const SCHEMA_VERSION: i64 = BASE_VERSION + MIGRATIONS.len() as i64;
@@ -1502,28 +1499,24 @@ fn write_card(db: &Connection, card: crate::addressbook::Card) -> Result<i64> {
         serde_json::to_string(&values.iter().zip(labels).filter(|(_, l)| !l.is_empty()).collect::<Vec<_>>())
     };
     let (email_labels, phone_labels) = (labels(&c.emails, &c.email_labels)?, labels(&c.phones, &c.phone_labels)?);
-    let names = |id: i64| {
-        db.execute("INSERT OR REPLACE INTO card_labels (card_id, emails, phones) VALUES (?1,?2,?3)", params![id, email_labels, phone_labels])?;
-        db.execute("INSERT OR REPLACE INTO card_names (card_id, name, first, last) VALUES (?1,?2,?3,?4)", params![id, c.name, c.first, c.last])
-    };
     let (emails, phones) = (serde_json::to_string(&c.emails)?, serde_json::to_string(&c.phones)?);
     if c.id == 0 {
         db.execute(
-            "INSERT INTO address_book (name, emails, phones, company, notes) VALUES (?1,?2,?3,?4,?5)",
-            params![c.name, emails, phones, c.company, c.notes],
+            "INSERT INTO address_book (name, first, last, emails, email_labels, phones, phone_labels, company, notes)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![c.name, c.first, c.last, emails, email_labels, phones, phone_labels, c.company, c.notes],
         )?;
-        let id = db.last_insert_rowid();
-        names(id)?;
-        return Ok(id);
+        return Ok(db.last_insert_rowid());
     }
     let n = db.execute(
-        "UPDATE address_book SET name=?2, emails=?3, phones=?4, company=?5, notes=?6, updated=unixepoch() WHERE id=?1",
-        params![c.id, c.name, emails, phones, c.company, c.notes],
+        "UPDATE address_book SET name=?2, first=?3, last=?4, emails=?5, email_labels=?6, phones=?7, phone_labels=?8, company=?9, notes=?10,
+                updated=unixepoch()
+         WHERE id=?1",
+        params![c.id, c.name, c.first, c.last, emails, email_labels, phones, phone_labels, c.company, c.notes],
     )?;
     if n == 0 {
         anyhow::bail!("That contact no longer exists.");
     }
-    names(c.id)?;
     Ok(c.id)
 }
 
@@ -6496,16 +6489,14 @@ impl Store {
                        UNION ALL
                        SELECT k.resource FROM card_groups k WHERE k.card_id = b.id AND l.card_id IS NULL)
                      WHERE g IS NOT NULL),
-                    n.first, n.last,
-                    -- Not split yet: as Google or Outlook has it, unless changed here since
+                    b.first, b.last,
+                    -- Not kept yet: as Google or Outlook has it, unless changed here since
                     l.resource IS NOT NULL AND l.dirty = 0,
                     coalesce(json_extract(l.raw, '$.names[0].givenName'), json_extract(l.raw, '$.givenName'), ''),
                     coalesce(json_extract(l.raw, '$.names[0].middleName'), json_extract(l.raw, '$.middleName'), ''),
                     coalesce(json_extract(l.raw, '$.names[0].familyName'), json_extract(l.raw, '$.surname'), ''),
-                    t.emails, t.phones, CASE WHEN t.card_id IS NULL THEN l.raw END
+                    b.email_labels, b.phone_labels, CASE WHEN b.email_labels IS NULL THEN l.raw END
              FROM address_book b LEFT JOIN card_links l ON l.card_id = b.id
-                  LEFT JOIN card_names n ON n.card_id = b.id AND n.name = b.name
-                  LEFT JOIN card_labels t ON t.card_id = b.id
              WHERE ?1 IS NULL OR b.id = ?1",
         )?;
         let cards: Vec<crate::addressbook::Card> = stmt
@@ -6626,7 +6617,7 @@ impl Store {
 
     #[cfg(test)]
     pub fn forget_labels(&self, card_id: i64) {
-        self.db().execute("DELETE FROM card_labels WHERE card_id=?1", [card_id]).unwrap();
+        self.db().execute("UPDATE address_book SET email_labels=NULL, phone_labels=NULL WHERE id=?1", [card_id]).unwrap();
     }
 
     /// Every address in the address book.
@@ -8739,6 +8730,37 @@ mod tests {
     }
 
     #[test]
+    fn an_address_book_from_before_its_names_and_labels_gets_their_columns() {
+        use crate::addressbook::Card;
+        let dir = std::env::temp_dir().join(format!("mail-core-card-columns-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let id = store.save_card(Card { name: "Jane Doe".into(), phones: vec!["555-0100".into()], notes: "Neighbor".into(), ..Default::default() }).unwrap();
+        let there = store.save_card(Card { name: "John Q. Doe".into(), phones: vec!["555-0101".into()], ..Default::default() }).unwrap();
+        let raw = r#"{"names":[{"displayName":"John Q. Doe","familyName":"Q. Doe","givenName":"John"}],"phoneNumbers":[{"value":"555-0101","type":"home"}]}"#;
+        store.save_card_link(&crate::gcontacts::CardLink { card_id: there, account_id: 1, resource: Some("people/1".into()), etag: None, raw: Some(raw.into()), dirty: false }).unwrap();
+        drop(store);
+        let db = Connection::open(dir.join("mail.db")).unwrap();
+        db.execute_batch(&format!(
+            "ALTER TABLE address_book DROP COLUMN first; ALTER TABLE address_book DROP COLUMN last;
+             ALTER TABLE address_book DROP COLUMN email_labels; ALTER TABLE address_book DROP COLUMN phone_labels;
+             DELETE FROM migrations WHERE name='contacts'' names and labels'; PRAGMA user_version={};",
+            SCHEMA_VERSION - 1
+        ))
+        .unwrap();
+        drop(db);
+        let store = Store::open(&dir).unwrap();
+        let card = |id| store.card(id).unwrap().unwrap();
+        // Worked out, or as the service has them; what was there is kept.
+        assert_eq!((card(id).first.as_str(), card(id).last.as_str(), card(id).notes.as_str()), ("Jane", "Doe", "Neighbor"));
+        assert_eq!((card(there).first.as_str(), card(there).last.as_str(), card(there).phone_labels), ("John", "Q. Doe", vec!["home".to_string()]));
+        store.save_card(Card { last: "Roe".into(), phone_labels: vec!["mobile".into()], ..card(id) }).unwrap();
+        assert_eq!((card(id).name.as_str(), card(id).phone_labels), ("Jane Roe", vec!["mobile".to_string()]));
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn address_book_cards() {
         use crate::addressbook::Card;
         let dir = std::env::temp_dir().join(format!("mail-core-cards-{}", std::process::id()));
@@ -8760,8 +8782,8 @@ mod tests {
         let named = || store.card(asa).unwrap().map(|c| (c.name, c.first, c.last)).unwrap();
         let three = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
         assert_eq!(named(), three("Åsa van der Berg", "Åsa", "van der Berg"));
-        // From before they were kept, or renamed by a build that doesn't: worked out.
-        store.db().execute("UPDATE address_book SET name='Åsa Q. Berg' WHERE id=?1", [asa]).unwrap();
+        // From before they were kept: worked out.
+        store.db().execute("UPDATE address_book SET name='Åsa Q. Berg', first=NULL, last=NULL WHERE id=?1", [asa]).unwrap();
         assert_eq!(named(), three("Åsa Q. Berg", "Åsa Q.", "Berg"));
         // A Google contact's from before: as Google has it.
         let acct = store.insert_account("x@example.com", "x", Provider::Imap, "h", 993).unwrap();
@@ -8770,7 +8792,6 @@ mod tests {
         assert_eq!(named(), three("Åsa Q. Berg", "Åsa", "Q. Berg"));
         store.delete_card(bob).unwrap();
         assert_eq!(store.cards().unwrap().len(), 1);
-        assert_eq!(store.db().query_row("SELECT count(*) FROM card_names WHERE card_id=?1", [bob], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert!(store.save_card(Card { id: bob, ..card("x", &[]) }).is_err(), "gone");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -9631,12 +9652,12 @@ mod tests {
         let store = Store::open(&dir).unwrap();
         store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
         drop(store);
-        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 7];
+        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 8];
         assert_eq!(missed, "muted accounts", "the test drops that step's column");
         {
             let db = Connection::open(dir.join("mail.db")).unwrap();
             db.execute("DELETE FROM migrations WHERE name=?1", [missed]).unwrap();
-            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 6)).unwrap();
+            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 7)).unwrap();
         }
         let store = Store::open(&dir).unwrap();
         let id = store.accounts().unwrap()[0].id;
@@ -9808,7 +9829,7 @@ mod tests {
             // senders, for each account's notifications, for mail through Graph, for List-Ids and
             // for muted accounts, for senders' checks, for reactions, for the chat index and for
             // chat edits
-            SCHEMA_VERSION - 16
+            SCHEMA_VERSION - 17
         ))
         .unwrap();
         drop(db);
@@ -9832,7 +9853,7 @@ mod tests {
         };
         // As version 24 left it: no column for muting (the senders' checks step comes after).
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 7)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 8)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         // Added, not muted; what was set before is kept.
@@ -9987,7 +10008,7 @@ mod tests {
         // step adds it, and the background batches fill it in.
         drop(store);
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 6)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 7)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         let auth = |id: i64| -> Option<i64> { store.rdb().query_row("SELECT sender_auth FROM messages WHERE id=?1", [id], |r| r.get(0)).unwrap() };
@@ -10015,7 +10036,7 @@ mod tests {
             // at 22, before the Graph step (23), the one for List-Ids (24), the one for muted
             // accounts (25), the one for senders' checks (26), the one for reactions (27), the chat
             // index (28) and the one for chat edits (29)
-            SCHEMA_VERSION - 9
+            SCHEMA_VERSION - 10
         ))
         .unwrap();
         drop(db);
@@ -10036,7 +10057,7 @@ mod tests {
         // As a build of #104 left it: its step (the sender_auth column) as 25, so at 25 without
         // the muted accounts' column; the step for muted accounts (25) is skipped, as done.
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 6)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 7)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         assert_eq!(store.accounts().unwrap().len(), 1, "the accounts read, the column there");
