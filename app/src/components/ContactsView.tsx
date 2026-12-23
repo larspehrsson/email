@@ -520,10 +520,10 @@ export function ContactCard() {
               <textarea class="st-input ct-notes" rows={4} value={f().notes} onInput={(e) => set({ notes: e.currentTarget.value })} />
             </label>
             <div class="ct-actions">
-              <button class="btn secondary" disabled={!addresses().length} onClick={write}>
+              <button class="btn secondary" disabled={!addresses().length} title={addresses().length ? undefined : t('addressBook.noAddress')} onClick={write}>
                 {t('addressBook.write')}
               </button>
-              <button class="btn secondary" disabled={!addresses().length} onClick={showMail}>
+              <button class="btn secondary" disabled={!addresses().length} title={addresses().length ? undefined : t('addressBook.noAddress')} onClick={showMail}>
                 {t('addressBook.showMail')}
               </button>
               <span class="ct-fill" />

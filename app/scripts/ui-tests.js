@@ -9871,6 +9871,20 @@ describe('address book', () => {
       await page.locator('button[aria-label="New contact"]').click();
       await page.locator('.ct-big').fill('Nobody Atall');
       await page.locator('input[aria-label="Email 1"]').fill('nobody@nowhere.example');
+      // Without an address there's no one to write to: both are off, and say why.
+      const needAddress = ['New message', 'Show mail'].map((name) => page.locator('.ct-detail').getByRole('button', { name }));
+      const email = page.locator('.ct-detail input[type="email"]').first();
+      const address = await email.inputValue();
+      await email.fill('');
+      for (const b of needAddress) {
+        assert.ok(await b.isDisabled());
+        assert.equal(await b.getAttribute('title'), 'This contact has no email address');
+      }
+      await email.fill(address);
+      for (const b of needAddress) {
+        assert.ok(await b.isEnabled());
+        assert.equal(await b.getAttribute('title'), null);
+      }
       await page.locator('.ct-detail button', { hasText: 'Show mail' }).click();
       await page.locator('.ct-list').waitFor({ state: 'detached' });
       await hasText(page.locator('.search-layer .list-empty-title'), 'No results', 'no results');

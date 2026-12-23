@@ -2032,8 +2032,9 @@ export const en = {
     editInGoogle: 'Edit more in Google Contacts ↗',
     editInOutlook: 'Edit more in Outlook ↗',
     notes: 'Notes',
-    write: 'Write',
+    write: 'New message',
     showMail: 'Show mail',
+    noAddress: 'This contact has no email address',
     delete: 'Delete',
     /** A new contact's changes. */
     discard: 'Discard',
