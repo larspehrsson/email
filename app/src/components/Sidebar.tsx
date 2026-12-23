@@ -993,16 +993,7 @@ export function Sidebar(props: { flyout?: boolean }) {
           {title()}
         </span>
         <span class="sidebar-top-btns">
-          <button
-            class="icon-btn"
-            classList={{ on: mainView() === 'mail' }}
-            onClick={() => setMainView('mail')}
-            title={t('sidebar.mail')}
-            aria-label={t('sidebar.mail')}
-            aria-pressed={mainView() === 'mail'}
-          >
-            <MailIcon />
-          </button>
+          <MailButton class="icon-btn" />
           <ChatsButton class="icon-btn" />
           <button
             class="icon-btn"
@@ -1046,6 +1037,39 @@ export function Sidebar(props: { flyout?: boolean }) {
       </div>
       <SyncFooter />
     </nav>
+  );
+}
+
+/** Unread mail in every account's Inbox, muted ones apart. */
+const unreadInInboxes = () =>
+  (accounts() ?? [])
+    .filter((a) => !a.muted)
+    .flatMap((a) => (foldersByAccount[a.id] ?? []).filter(isInbox))
+    .reduce((n, f) => n + badgeFor(f), 0);
+
+/** Mail: in the sidebar's top or on the rail. In another view, where no folder shows its count,
+ *  with how much unread mail the Inboxes have. */
+export function MailButton(props: { class: string; size?: number }) {
+  const on = () => mainView() === 'mail';
+  const n = () => (on() ? 0 : unreadInInboxes());
+  const unread = () => (n() > 0 ? t('sidebar.mailUnread', { n: fmtNum(n()) }) : undefined);
+  return (
+    <button
+      class={props.class}
+      classList={{ on: on() }}
+      onClick={() => setMainView('mail')}
+      title={[t('sidebar.mail'), unread()].filter(Boolean).join(' · ')}
+      aria-label={t('sidebar.mail')}
+      aria-description={unread()}
+      aria-pressed={on()}
+    >
+      <MailIcon size={props.size} />
+      <Show when={n() > 0}>
+        <span class="rail-badge" aria-hidden="true">
+          {n() > 99 ? '99+' : n()}
+        </span>
+      </Show>
+    </button>
   );
 }
 

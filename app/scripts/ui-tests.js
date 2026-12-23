@@ -8414,6 +8414,13 @@ describe('notifications of each account', () => {
       await page.keyboard.press('Escape');
       await team.locator('.acct-muted').waitFor({ state: 'detached' });
       assert.ok((await grays(team)).every((g) => !g));
+      // Nor is it in Mail's count, seen from the address book.
+      const others = await page.locator('.sidebar .account').evaluateAll((l) =>
+        l.filter((a) => !a.textContent.includes('team@example.net')).reduce((n, a) => n + [...a.querySelectorAll('button.folder')].filter((f) => f.textContent.startsWith('Inbox')).reduce((m, f) => m + Number(f.querySelector('.badge')?.textContent.replace(/\D/g, '') || 0), 0), 0),
+      );
+      await page.locator('.sidebar-top-btns [aria-label="Address book"]').click();
+      await page.waitForFunction(() => document.querySelector('.sidebar-top-btns [aria-label="Mail"]').hasAttribute('aria-description'));
+      assert.equal(await page.locator('.sidebar-top-btns [aria-label="Mail"]').getAttribute('aria-description'), `${others} unread in your Inboxes`);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -9943,6 +9950,39 @@ describe('writing help', () => {
       const body = await w.locator('.cmp-editor .ProseMirror').innerText();
       assert.ok(body.includes('Yes, Thursday works.'), body);
       assert.equal(await w.locator('.ai-panel').count(), 0, 'the panel closes');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('unread mail, seen from Chats and the address book', () => {
+  test('Mail\'s button counts the Inboxes\' unread while another view is open, but not a muted account\'s', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const mail = page.locator('.sidebar-top-btns [aria-label="Mail"]');
+      const badge = mail.locator('.rail-badge');
+      const contacts = page.locator('.sidebar-top-btns [aria-label="Address book"]');
+      const inboxes = () =>
+        page.locator('.sidebar .account button.folder', { hasText: /^Inbox/ }).evaluateAll((l) => l.map((f) => Number(f.querySelector('.badge')?.textContent.replace(/\D/g, '') || 0)));
+      const shown = (n) => (n > 99 ? '99+' : String(n));
+      const total = (await inboxes()).reduce((a, b) => a + b, 0);
+      assert.ok(total > 0);
+      assert.equal(await badge.count(), 0, 'in Mail the folders say it');
+      const at = await contacts.boundingBox();
+      await contacts.click();
+      await hasText(badge, shown(total), 'every Inbox');
+      assert.equal(await mail.getAttribute('aria-description'), `${total} unread in your Inboxes`);
+      assert.deepEqual(await contacts.boundingBox(), at, 'nothing moved');
+      // New mail, while there.
+      await page.evaluate(() => window.__newInboxMail());
+      await page.waitForFunction((was) => Number(document.querySelector('.sidebar-top-btns [aria-label="Mail"]').getAttribute('aria-description').replace(/\D/g, '')) > was, total);
+      // As a rail too.
+      await page.locator('.sidebar-toggle').click();
+      await page.locator('.rail [aria-label="Mail"] .rail-badge').waitFor();
+      await page.locator('.rail [aria-label="Mail"]').click();
+      await page.locator('.rail [aria-label="Mail"] .rail-badge').waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);
     } finally {
       await close();

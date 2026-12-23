@@ -294,6 +294,7 @@ export const de = {
     mailboxes: 'Postfächer',
     contacts: 'Kontakte',
     mail: 'E-Mail',
+    mailUnread: '{n} ungelesen in deinen Posteingängen',
     addressBook: 'Adressbuch',
     collapse: 'Seitenleiste einklappen',
     keepOpen: 'Seitenleiste offen halten',

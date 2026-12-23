@@ -294,6 +294,7 @@ export const da = {
     mailboxes: 'Postkasser',
     contacts: 'Kontakter',
     mail: 'Mail',
+    mailUnread: '{n} ulæste i dine indbakker',
     addressBook: 'Adressebog',
     collapse: 'Skjul sidepanelet',
     keepOpen: 'Hold sidepanelet åbent',

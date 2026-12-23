@@ -291,6 +291,7 @@ export const zhCN = {
     mailboxes: '邮箱',
     contacts: '联系人',
     mail: '邮件',
+    mailUnread: '收件箱中有 {n} 封未读邮件',
     addressBook: '通讯录',
     collapse: '收起侧边栏',
     keepOpen: '保持侧边栏打开',

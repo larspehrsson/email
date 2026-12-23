@@ -321,6 +321,8 @@ export const en = {
     mailboxes: 'Mailboxes',
     contacts: 'Contacts',
     mail: 'Mail',
+    /** Mail's tooltip in another view, after its name. */
+    mailUnread: '{n} unread in your Inboxes',
     addressBook: 'Address book',
     collapse: 'Collapse sidebar',
     keepOpen: 'Keep sidebar open',
