@@ -12531,6 +12531,43 @@ describe('on a phone', () => {
     }
   });
 
+  for (const platform of ['android', 'ios']) {
+    test(`turned sideways (${platform}), it stays a phone: a message being written stays, and Settings opens in the page`, async () => {
+      const { page, errors, context, close } = await open({ threaded: false, viewport: PHONE, platform });
+      try {
+        await page.locator('.search-compose').tap();
+        await page.waitForSelector('.phone-compose .cmp-fields');
+        await page.locator('.phone-compose .cmp-subject').fill('Lunch on Friday');
+        const text = page.locator('.phone-compose .ProseMirror');
+        await text.tap();
+        await page.keyboard.type('How about noon?');
+        // Sideways, and so short with the keyboard that the fields alone would fill it.
+        await page.setViewportSize({ width: PHONE.height, height: 190 });
+        await page.waitForTimeout(300);
+        assert.equal(await page.locator('.phone-compose .cmp-subject').inputValue(), 'Lunch on Friday');
+        await page.keyboard.type(' At the usual place.');
+        const line = await text.locator('p').first().boundingBox();
+        const bar = await page.locator('.phone-compose .cmp-bar').boundingBox();
+        assert.ok(line.y >= bar.y + bar.height && line.y + line.height <= 190, 'what is written is in sight, under the bar with Send');
+        assert.equal(Math.round(bar.y), 0, 'which stays');
+
+        await page.setViewportSize({ width: PHONE.height, height: PHONE.width });
+        await page.goBack();
+        await page.locator('.cmp-close .btn.primary').tap(); // it asks: keep the draft
+        await page.waitForSelector('.phone-compose', { state: 'detached' });
+        await listOnTop(page);
+        await page.locator('.phone-tab').last().tap();
+        await page.waitForSelector('.st-nav-item');
+        await page.goBack();
+        await page.waitForSelector('.st-nav-item', { state: 'detached' });
+        assert.equal(context.pages().length, 1, 'no window of its own for either');
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+  }
+
   test('a wider window keeps its panes', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

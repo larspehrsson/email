@@ -1,9 +1,12 @@
 import { createEffect, createSignal, onCleanup } from 'solid-js';
+import { mobile } from './platform';
 
 // A phone's narrow screen shows one thing at a time: the list, with the folders sliding in from
-// the left, or what's open from it over the list. Below PHONE_BELOW px the main window is laid
-// out this way (the desktop app's can't be that narrow; its compose and Settings windows can, and
-// keep their own layout).
+// the left, or what's open from it over the list. The main window is laid out this way on Android
+// and iOS, whichever way the phone is turned (and on a tablet): a message being written and
+// Settings are in the page there, as the app can't open windows. Elsewhere it is below
+// PHONE_BELOW px, to try it in a browser (the desktop app's can't be that narrow; its compose and
+// Settings windows can, and keep their own layout).
 //
 // What's on top closes with the phone's Back: each thing opened over the list is a layer, with a
 // step in the page's history, which is what Android goes back in, and iOS on a swipe from the
@@ -34,9 +37,10 @@ export function hideReader(): void {
 if (mainPage) {
   const narrow = window.matchMedia(`(max-width: ${PHONE_BELOW - 1}px)`);
   const set = () => {
-    setPhone(narrow.matches);
-    document.documentElement.classList.toggle('phone', narrow.matches);
-    if (!narrow.matches) setReading(false);
+    const on = mobile || narrow.matches;
+    setPhone(on);
+    document.documentElement.classList.toggle('phone', on);
+    if (!on) setReading(false);
   };
   set();
   narrow.addEventListener('change', set);
