@@ -7599,7 +7599,7 @@ describe('outlook contacts', () => {
 });
 
 describe('contact groups', () => {
-  test('a new contact: without the last one\'s photo, in the group being looked at, and in My Contacts once Google has it', async () => {
+  test('a new contact: without the last one\'s photo, in the group being looked at, and in its account\'s', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
       const g = (r) => `contactGroups/${r}`;
@@ -7632,9 +7632,11 @@ describe('contact groups', () => {
       await row.waitFor({ timeout: 1000 });
       assert.deepEqual(await row.locator('.ct-chip').allTextContents(), ['Familie']);
       assert.equal(await page.locator('.ct-photo').count(), 0);
-      // Sent: Google puts it in My Contacts too, and the list knows without another change.
-      await page.locator('.sidebar .ct-source', { hasText: 'My Contacts' }).click();
-      await page.locator('.ct-row', { hasText: 'Aaaaa' }).waitFor({ timeout: 5000 });
+      // Sent: Google puts it in My Contacts too, which isn't shown: the account is everyone.
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem('mock.cards')).find((c) => c.name === 'Aaaaa').groups.includes('contactGroups/myContacts'), null, { timeout: 5000 });
+      await page.locator('.sidebar .ct-source', { hasText: 'me@gmail.com' }).click();
+      await row.waitFor();
+      assert.deepEqual(await row.locator('.ct-chip').allTextContents(), ['Familie']);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -7838,7 +7840,9 @@ describe('contact groups', () => {
       assert.equal(await page.locator('.ct-list .ct-sources').count(), 0, 'not twice');
       const rows = async () => (await page.locator('.ct-row .ct-name').allTextContents()).map((t) => t.replace(/G$/, '').trim());
       const source = (name) => sources.locator('.ct-source', { hasText: name });
-      // Everyone, each with their groups (Starred first; My Contacts not shown).
+      // (Not Google's My Contacts: it's everyone in the account, whose row is there.)
+      assert.deepEqual((await sources.locator('.ct-source-name').allTextContents()).map((n) => n.trim()), ['All contacts', 'me@gmail.com', 'Starred', 'Familie', 'Kolleger', 'This computer']);
+      // Everyone, each with their groups (Starred first).
       await page.locator('.ct-row', { hasText: 'Olivia Hart' }).waitFor();
       assert.deepEqual(await rows(), ['Emma Lindqvist', 'Local Person', 'Noah Becker', 'Olivia Hart']);
       assert.match(await source('All contacts').textContent(), /4$/);

@@ -12,7 +12,9 @@ import { googleStatus } from './googleContacts';
 
 export type Source = { kind: 'all' } | { kind: 'local' } | { kind: 'account'; id: number } | { kind: 'group'; id: number; group: string };
 
-export const MY_CONTACTS = 'contactGroups/myContacts';
+/** Google's own group for everyone saved there: it would only say the account again, so it isn't
+ *  listed (Outlook has none). */
+const MY_CONTACTS = 'contactGroups/myContacts';
 export const STARRED = 'contactGroups/starred';
 
 export const sourceKey = (s: Source) =>
@@ -22,6 +24,8 @@ function sourceFrom(key: string | null): Source {
   const [kind, id, ...group] = (key ?? '').split(':');
   if (kind === 'local') return { kind: 'local' };
   if (kind === 'account' && id) return { kind: 'account', id: Number(id) };
+  // (Chosen before it went: the account.)
+  if (kind === 'group' && id && group.join(':') === MY_CONTACTS) return { kind: 'account', id: Number(id) };
   if (kind === 'group' && id && group.length) return { kind: 'group', id: Number(id), group: group.join(':') };
   return { kind: 'all' };
 }
@@ -46,11 +50,11 @@ export function setSource(s: Source): void {
   }
 }
 
-/** The accounts linked to their Google or Outlook contacts (with their groups), in the accounts' order. */
+/** The accounts linked to their Google or Outlook contacts (with their groups, but not My Contacts), in the accounts' order. */
 export const contactLinks = createRoot(() =>
   createMemo(() => {
     const place = (id: number) => accounts()?.findIndex((a) => a.id === id) ?? -1;
-    return [...(googleStatus()?.links ?? [])].sort((a, b) => place(a.accountId) - place(b.accountId));
+    return (googleStatus()?.links ?? []).map((l) => ({ ...l, groups: (l.groups ?? []).filter((g) => g.resource !== MY_CONTACTS) })).sort((a, b) => place(a.accountId) - place(b.accountId));
   }),
 );
 /** Whether there's more than everyone to choose from. */
@@ -85,12 +89,10 @@ const groupNames = createRoot(() =>
   }),
 );
 
-/** The groups a contact's row shows: all but My Contacts (nearly everyone is in it), Starred
- *  first. */
+/** The groups a contact's row shows (those listed in the sidebar), Starred first. */
 export function chipsOf(c: Card): ContactGroup[] {
   if (c.google == null) return [];
   return (c.groups ?? [])
-    .filter((r) => r !== MY_CONTACTS)
     .flatMap((r) => {
       const name = groupNames().get(`${c.google}:${r}`);
       return name ? [{ resource: r, name }] : [];

@@ -80,9 +80,9 @@ the account › Google Contacts › **Connect…**).
   Contacts** opens the contact there to change them. The photo is fetched from Google the first
   time the contact is opened or their mail is listed, then kept on this computer.
 - While the address book is open, the sidebar lists, in place of the folders: all contacts, each connected account's contacts
-  and its groups (labels in Google Contacts: My Contacts, Starred, and your own, such as Family
-  or Work), and those kept only on this computer, each with how many. A contact's groups are
-  shown on its row (all but My Contacts). Groups are changed in Google; the next sync brings
+  and its groups (labels in Google Contacts: Starred, and your own, such as Family
+  or Work; not My Contacts, which is everyone in the account), and those kept only on this computer, each with how many. A contact's groups are
+  shown on its row. Groups are changed in Google; the next sync brings
   them here. A new contact goes to the account you're looking at.
 - A contact's photo is also their sender picture beside their mail, in place of their company's
   logo.

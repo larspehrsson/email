@@ -7,8 +7,8 @@ import { openContextMenu } from './ContextMenu';
 import { openAccountServices } from './Settings';
 import { showToast } from './Toast';
 import { googleLink, syncGoogle } from '../lib/googleContacts';
-import { contactLinks, MY_CONTACTS, setSource, sourceCount, sourceKey, STARRED, where, type Source } from '../lib/contactSources';
-import { AlertIcon, ContactsIcon, FolderIcon, PeopleIcon, StarIcon, TagIcon } from './Icons';
+import { contactLinks, setSource, sourceCount, sourceKey, STARRED, where, type Source } from '../lib/contactSources';
+import { AlertIcon, ContactsIcon, FolderIcon, StarIcon, TagIcon } from './Icons';
 
 /** An account's contacts, synced now (its menu); says so, or why not. */
 async function syncNow(l: GoogleLink, name: string) {
@@ -105,7 +105,7 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
               {(g) => (
                 <Row
                   label={g.name}
-                  icon={g.resource === STARRED ? <StarIcon size={props.rail ? 16 : 13} /> : g.resource === MY_CONTACTS ? <PeopleIcon size={props.rail ? 16 : 13} /> : <TagIcon size={props.rail ? 16 : 13} />}
+                  icon={g.resource === STARRED ? <StarIcon size={props.rail ? 16 : 13} /> : <TagIcon size={props.rail ? 16 : 13} />}
                   s={{ kind: 'group', id: l.accountId, group: g.resource }}
                   nested
                 />
