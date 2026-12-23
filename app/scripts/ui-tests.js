@@ -7606,6 +7606,26 @@ describe('outlook contacts', () => {
       await close();
     }
   });
+
+  test('an account\'s services: each under its own name, apart from the others', async () => {
+    const { page, errors, close } = await start();
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      await (await services(page)).waitFor();
+      const rows = await page.locator('.st-services > .st-field').evaluateAll((all) =>
+        all.map((r) => {
+          const [name, value] = [...r.children].map((c) => c.getBoundingClientRect());
+          const box = r.getBoundingClientRect();
+          return { gap: value.top - name.bottom, aligned: Math.abs(value.left - name.left) < 1, after: box.bottom - value.bottom };
+        }),
+      );
+      assert.equal(rows.length, 2);
+      for (const r of rows) assert.ok(r.aligned && r.gap >= 0 && r.gap < r.after, JSON.stringify(rows));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe('contact groups', () => {

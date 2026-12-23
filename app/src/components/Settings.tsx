@@ -1105,23 +1105,25 @@ function AccountPage(props: { d: AccountDetails }) {
             </Field>
           </Match>
           <Match when={tab() === 'services'}>
-            <Show when={account()?.provider === 'gmail' ? account() : undefined}>
-              {(a) => (
-                <Field label={t('settings.account.googleContacts')}>
-                  <GoogleContactsField account={a()} />
-                </Field>
-              )}
-            </Show>
-            <Show when={account()?.auth === 'microsoft' && account()?.sharedOf == null ? account() : undefined}>
-              {(a) => (
-                <Field label={t('settings.account.outlookContacts')}>
-                  <GoogleContactsField account={a()} />
-                </Field>
-              )}
-            </Show>
-            <Show when={account()?.auth === 'microsoft' ? account() : undefined}>
-              {(a) => <GraphField account={a()} onMessage={setMsg} />}
-            </Show>
+            <div class="st-services">
+              <Show when={account()?.provider === 'gmail' ? account() : undefined}>
+                {(a) => (
+                  <Field label={t('settings.account.googleContacts')}>
+                    <GoogleContactsField account={a()} />
+                  </Field>
+                )}
+              </Show>
+              <Show when={account()?.auth === 'microsoft' && account()?.sharedOf == null ? account() : undefined}>
+                {(a) => (
+                  <Field label={t('settings.account.outlookContacts')}>
+                    <GoogleContactsField account={a()} />
+                  </Field>
+                )}
+              </Show>
+              <Show when={account()?.auth === 'microsoft' ? account() : undefined}>
+                {(a) => <GraphField account={a()} onMessage={setMsg} />}
+              </Show>
+            </div>
           </Match>
           <Match when={tab() === 'notifications'}>
             <AccountNotificationsTab d={props.d} onError={(text) => setMsg({ text, error: true })} />

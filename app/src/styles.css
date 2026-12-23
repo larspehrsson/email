@@ -7049,6 +7049,23 @@ body.dragging-message * {
 .st-note-action {
   font-size: inherit;
 }
+/* An account's services: each a block of its own, its name over how it is and what can be done
+   about it, a line between them. */
+.st-services > .st-field {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 4px;
+  padding: 14px 0;
+}
+.st-services > .st-field:first-child {
+  padding-top: 4px;
+}
+.st-services > .st-field + .st-field {
+  border-top: 1px solid var(--sep);
+}
+.st-services .st-field-label {
+  font-weight: 600;
+  color: var(--text);
+}
 /* A row whose value is several lines (a group of choices): its label at the top. */
 .st-field-top {
   align-items: start;
