@@ -1,16 +1,22 @@
 import { For, Show, type JSX } from 'solid-js';
 import { t } from '../locales';
+import type { GoogleLink } from '../api';
+import { accountName, accounts, accountTitle } from '../state';
+import { AccountDot } from './FolderSwitcher';
 import { contactLinks, MY_CONTACTS, setSource, sourceCount, sourceKey, STARRED, where, type Source } from '../lib/contactSources';
-import { CloudIcon, ContactsIcon, FolderIcon, PeopleIcon, StarIcon, TagIcon } from './Icons';
+import { ContactsIcon, FolderIcon, PeopleIcon, StarIcon, TagIcon } from './Icons';
 
-/** Whose contacts the address book lists: all, each linked Google account and its groups,
- *  this computer's. In the sidebar while the address book is open, as the folders are there,
- *  and on the rail (`rail`: an icon each, its name and count in the tooltip). */
+/** Whose contacts the address book lists: all, each linked account (its marker and name as in
+ *  Mail) and its groups, this computer's. In the sidebar while the address book is open, as the
+ *  folders are there, and on the rail (`rail`: an icon each, its name and count in the tooltip). */
 export function ContactSources(props: { class?: string; rail?: boolean }) {
-  function Row(p: { label: string; icon: JSX.Element; s: Source; heading?: boolean; nested?: boolean }) {
+  const account = (l: GoogleLink) => accounts()?.find((a) => a.id === l.accountId);
+  // Google's may be another address than the account's: then that one says whose they are.
+  const same = (l: GoogleLink) => account(l)?.email.toLowerCase() === l.googleEmail.toLowerCase();
+  function Row(p: { label: string; title?: string; icon: JSX.Element; s: Source; heading?: boolean; nested?: boolean }) {
     const on = () => sourceKey(where()) === sourceKey(p.s);
     if (props.rail) {
-      const tip = () => `${p.label} · ${t('rail.total', { count: sourceCount(p.s) })}`;
+      const tip = () => `${p.title ?? p.label} · ${t('rail.total', { count: sourceCount(p.s) })}`;
       return (
         <button
           class="rail-btn ct-source-rail"
@@ -29,7 +35,7 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
         class="ct-source"
         classList={{ on: on(), heading: !!p.heading, nested: !!p.nested }}
         aria-current={on() ? 'true' : undefined}
-        title={p.label}
+        title={p.title ?? p.label}
         onClick={() => setSource(p.s)}
       >
         <span class="ct-source-icon">{p.icon}</span>
@@ -44,7 +50,13 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
       <For each={contactLinks()}>
         {(l) => (
           <>
-            <Row label={l.googleEmail} icon={<CloudIcon size={props.rail ? 17 : 14} />} s={{ kind: 'account', id: l.accountId }} heading />
+            <Row
+              label={same(l) ? accountName(account(l)!) : l.googleEmail}
+              title={same(l) ? accountTitle(account(l)!) : l.googleEmail}
+              icon={<Show when={account(l)}>{(a) => <AccountDot account={a()} size={props.rail ? 20 : 16} />}</Show>}
+              s={{ kind: 'account', id: l.accountId }}
+              heading
+            />
             <For each={l.groups ?? []}>
               {(g) => (
                 <Row

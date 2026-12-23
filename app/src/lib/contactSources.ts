@@ -7,6 +7,7 @@
 import { createMemo, createRoot, createSignal } from 'solid-js';
 import type { Card, ContactGroup } from '../api';
 import { cards } from './addressBook';
+import { accounts } from '../state';
 import { googleStatus } from './googleContacts';
 
 export type Source = { kind: 'all' } | { kind: 'local' } | { kind: 'account'; id: number } | { kind: 'group'; id: number; group: string };
@@ -45,8 +46,13 @@ export function setSource(s: Source): void {
   }
 }
 
-/** The accounts linked to their Google or Outlook contacts (with their groups). */
-export const contactLinks = () => googleStatus()?.links ?? [];
+/** The accounts linked to their Google or Outlook contacts (with their groups), in the accounts' order. */
+export const contactLinks = createRoot(() =>
+  createMemo(() => {
+    const place = (id: number) => accounts()?.findIndex((a) => a.id === id) ?? -1;
+    return [...(googleStatus()?.links ?? [])].sort((a, b) => place(a.accountId) - place(b.accountId));
+  }),
+);
 /** Whether there's more than everyone to choose from. */
 export const sourcesToChoose = () => contactLinks().length > 0;
 

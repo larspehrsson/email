@@ -7809,7 +7809,12 @@ body.dragging-message * {
 .ct-source-icon {
   display: inline-flex;
   flex: none;
+  justify-content: center;
+  width: 16px; /* an account's marker, or a smaller icon: the names line up */
   color: var(--text-3);
+}
+.ct-source-icon .acct-dot {
+  margin: 0;
 }
 .ct-source-name {
   flex: 1;

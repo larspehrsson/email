@@ -7389,6 +7389,40 @@ describe('outlook contacts', () => {
     }
   });
 
+  test('the accounts in the address book look as in Mail: marker and nickname, in the same order; the rail\'s too', async () => {
+    const { page, errors, close } = await start();
+    try {
+      await page.evaluate(() => {
+        const link = (accountId, kind, googleEmail) => ({ accountId, kind, googleEmail, synced: 1, error: null, count: 0, groups: [] });
+        localStorage.setItem('mock.google', JSON.stringify({ clientId: null, builtIn: true, links: [link(3, 'outlook', 'john@example.net'), link(1, 'google', 'john.doe@example.com')] }));
+      });
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      await page.keyboard.press('ControlOrMeta+,');
+      const nick = (await accountCard(page, 'john@example.net')).locator('.st-field', { hasText: 'Nickname' }).locator('input').first();
+      await nick.fill('Work');
+      await nick.press('Enter');
+      await page.locator('.st-nav-acct', { hasText: 'Work' }).waitFor();
+      await page.keyboard.press('Escape');
+      const mark = await page.locator('.sidebar .acct-dot[title="Work (john@example.net)"]').first().evaluate((e) => [e.textContent, e.style.background]);
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      const head = page.locator('.sidebar .ct-source.heading');
+      await head.first().waitFor();
+      assert.deepEqual(await head.locator('.ct-source-name').allTextContents(), ['john.doe@example.com', 'Work', 'This computer']);
+      assert.deepEqual(await head.nth(1).locator('.acct-dot').evaluate((e) => [e.textContent, e.style.background]), mark);
+      assert.equal(await head.nth(1).getAttribute('title'), 'Work (john@example.net)');
+      const lefts = await page.evaluate(() => [...document.querySelectorAll('.sidebar .ct-source:not(.nested) .ct-source-name')].map((e) => Math.round(e.getBoundingClientRect().left)));
+      assert.equal(new Set(lefts).size, 1, `the names line up: ${lefts}`);
+      await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
+      const rail = page.locator('.ct-source-rail.heading').nth(1);
+      assert.match(await rail.getAttribute('aria-label'), /^Work \(john@example\.net\)/);
+      assert.deepEqual(await rail.locator('.acct-dot').evaluate((e) => [e.textContent, e.style.background]), mark);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('refused (an organization that needs an administrator): says so on the account, and nothing is linked', async () => {
     const { page, errors, close } = await start();
     try {
