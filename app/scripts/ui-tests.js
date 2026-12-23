@@ -11527,8 +11527,12 @@ describe('a conversation as a chat', () => {
       assert.equal(await last.locator('.chat-bubble').innerText(), 'On my way');
       assert.equal(await last.locator('.chat-bubble').evaluate((b) => getComputedStyle(b).opacity), '0.6');
       assert.match(await last.locator('.chat-meta').innerText(), /Sending/);
-      await page.waitForTimeout(300); // (slid in)
-      const top = await last.locator('.chat-bubble').evaluate((b) => b.getBoundingClientRect().top);
+      // Where it is once it has slid in: that can begin late, so not over after a fixed wait.
+      await page.waitForTimeout(300);
+      const top = await last.locator('.chat-bubble').evaluate(async (b) => {
+        await Promise.all(b.closest('.chat-row').getAnimations().map((a) => a.finished));
+        return b.getBoundingClientRect().top;
+      });
       // Its copy in Sent in its place: one bubble, never blank, where it was; still greyed until it's gone.
       await page.locator('.chat .chat-undo').first().waitFor();
       await page.locator('.chat-row.pending').waitFor({ state: 'detached' });
