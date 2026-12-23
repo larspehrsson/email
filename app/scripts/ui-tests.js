@@ -295,6 +295,13 @@ async function cardOpen(page, id, what) {
   assert.ok(box && box.y >= 0 && box.y < view.height - 40, `${what}: message ${id} isn't on screen (${JSON.stringify(box)})`);
 }
 
+/** The name in the address book's form: first and last, together. */
+const nameIn = async (page) => [await page.locator('.ct-first').inputValue(), await page.locator('.ct-last').inputValue()].filter(Boolean).join(' ');
+const fillName = async (page, first, last) => {
+  await page.locator('.ct-first').fill(first);
+  await page.locator('.ct-last').fill(last);
+};
+
 describe('conversation view: the message asked for', () => {
   test('a notification click opens that message, not the newest of its conversation', async () => {
     const { page, errors, close } = await open({ threaded: true });
@@ -7365,7 +7372,7 @@ describe('outlook contacts', () => {
       await page.locator('.ct-msg', { hasText: 'Saved.' }).waitFor();
       // A new one made in a category is in it, and no Google group comes with it.
       await page.locator('[aria-label="New contact"]').click();
-      await page.locator('input[aria-label="Name"]').fill('Jane Doe');
+      await fillName(page, 'Jane', 'Doe');
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await row.filter({ hasText: 'Jane Doe' }).waitFor();
       await page.waitForTimeout(300);
@@ -7616,7 +7623,7 @@ describe('contact groups', () => {
       await page.locator('.ct-photo').waitFor();
       // A new one: no photo of hers.
       await page.locator('[aria-label="New contact"]').click();
-      await page.locator('input[aria-label="Name"]').fill('Aaaaa');
+      await page.locator('.ct-first').fill('Aaaaa');
       await page.waitForTimeout(100);
       assert.equal(await page.locator('.ct-photo').count(), 0, 'not the last contact\'s photo');
       // Saved while looking at Familie: in it, at once.
@@ -7732,13 +7739,13 @@ describe('contact groups', () => {
       await page.waitForTimeout(250); // (the columns slide)
       assert.equal(Math.round((await page.locator('.pane-list').boundingBox()).width), 0, 'the list pane folded away');
       await side.locator('.ct-row', { hasText: 'Jim Doe' }).click();
-      await page.locator('.ct-detail .ct-big').waitFor();
-      assert.equal(await page.locator('.ct-detail .ct-big').inputValue(), 'Jim Doe');
+      await page.locator('.ct-detail .ct-first').waitFor();
+      assert.equal(await nameIn(page), 'Jim Doe');
       await side.locator('.ct-search').fill('jane');
       assert.deepEqual(await side.locator('.ct-row .ct-name').allTextContents(), ['Jane Doe']);
       await side.locator('[aria-label="New contact"]').click();
-      await page.locator('.ct-detail .ct-big').waitFor();
-      assert.equal(await page.locator('.ct-detail .ct-big').inputValue(), '');
+      await page.locator('.ct-detail .ct-first').waitFor();
+      assert.equal(await nameIn(page), '');
       // With the sidebar as a rail: the list in its own column again, and nothing on the rail.
       await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
       await page.locator('.contacts-list-layer .ct-row').first().waitFor();
@@ -8223,7 +8230,7 @@ describe('language', () => {
       assert.equal((await page.locator('.sidebar-title').textContent()).trim(), 'Kontakter');
       await page.locator('.ct-list input[placeholder="Søg i navne, adresser, firmaer…"]').waitFor();
       await page.locator('.ct-list [aria-label="Ny kontakt"]').click();
-      await page.locator('.ct-detail input[aria-label="Navn"]').waitFor();
+      await page.locator('.ct-detail input[aria-label="Fornavn"]').waitFor();
       await page.locator('.ct-detail .ct-field', { hasText: 'Firma' }).waitFor();
       await page.getByRole('button', { name: '+ Tilføj et telefonnummer' }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Gem', exact: true }).count(), 1);
@@ -9897,7 +9904,7 @@ describe('address book', () => {
       await page.locator('button[aria-label="Address book"]').click();
       await page.locator('.ct-list').waitFor();
       await page.locator('button[aria-label="New contact"]').click();
-      await page.locator('.ct-big').fill('Nobody Atall');
+      await fillName(page, 'Nobody', 'Atall');
       await page.locator('input[aria-label="Email 1"]').fill('nobody@nowhere.example');
       // Without an address there's no one to write to: both are off, and say why.
       const needAddress = ['New message', 'Show mail'].map((name) => page.locator('.ct-detail').getByRole('button', { name }));
@@ -9984,13 +9991,13 @@ describe('address book', () => {
       await page.locator('.sp-card', { hasText: 'Add to contacts' }).waitFor();
       await go('Address book');
       await page.locator('button[aria-label="New contact"]').click();
-      await page.locator('.ct-big').fill('Jane Doe');
+      await fillName(page, 'Jane', 'Doe');
       await page.locator('input[aria-label="Email 1"]').fill('jane.doe@example.com');
       await go('Mail');
       await page.locator('.ct-list').waitFor({ state: 'detached' });
       await go('Address book');
       await page.waitForTimeout(200);
-      assert.equal(await page.locator('.ct-big').inputValue(), 'Jane Doe');
+      assert.equal(await nameIn(page), 'Jane Doe');
       assert.equal(await page.locator('input[aria-label="Email 1"]').inputValue(), 'jane.doe@example.com');
       // Another one, from the Sender panel: asked first. Canceled, hers stays.
       await go('Mail');
@@ -9998,16 +10005,45 @@ describe('address book', () => {
       const ask = page.locator('.modal.confirm');
       await ask.getByText('Leave without saving your changes?').waitFor();
       await ask.getByRole('button', { name: 'Cancel' }).click();
-      assert.equal(await page.locator('.ct-big').inputValue(), 'Jane Doe');
+      assert.equal(await nameIn(page), 'Jane Doe');
       // Saved, it's an ordinary contact.
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await page.locator('.ct-row', { hasText: 'Jane Doe' }).waitFor();
       await go('Mail');
       await page.locator('.sp-card', { hasText: 'Add to contacts' }).click();
-      await page.locator('.ct-big').waitFor();
+      await page.locator('.ct-first').waitFor();
       await page.waitForTimeout(200);
       assert.equal(await ask.count(), 0);
-      assert.notEqual(await page.locator('.ct-big').inputValue(), 'Jane Doe');
+      assert.notEqual(await nameIn(page), 'Jane Doe');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a contact has a first and a last name, each its own field', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('.sidebar button[aria-label="Address book"]').click();
+      await page.locator('button[aria-label="New contact"]').click();
+      const [first, last] = [page.getByLabel('First name'), page.getByLabel('Last name')];
+      const save = async (listed) => {
+        await page.getByRole('button', { name: 'Save', exact: true }).click();
+        await page.locator('.ct-row .ct-name', { hasText: listed }).waitFor();
+      };
+      assert.equal(await first.evaluate((e) => e === document.activeElement), true, 'ready to type');
+      await page.keyboard.type('Jane');
+      await page.keyboard.press('Tab');
+      await page.keyboard.type('van der Doe');
+      await save(/^\s*Jane van der Doe\s*$/);
+      assert.deepEqual([await first.inputValue(), await last.inputValue()], ['Jane', 'van der Doe'], 'as typed, not split again');
+      await last.fill('Roe');
+      await save(/^\s*Jane Roe\s*$/);
+      assert.equal(await page.locator('.ct-row').count(), 1);
+      // Side by side.
+      const [a, b] = [await first.boundingBox(), await last.boundingBox()];
+      assert.equal(a.y, b.y);
+      assert.ok(b.x >= a.x + a.width);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -10021,11 +10057,11 @@ describe('address book', () => {
       await page.locator('.ct-list').waitFor();
       await page.keyboard.press('Escape');
       await page.locator('button[aria-label="New contact"]').click();
-      await page.locator('.ct-big').fill('Jane Doe');
+      await fillName(page, 'Jane', 'Doe');
       await page.keyboard.press('Escape');
       await page.waitForTimeout(200);
       assert.equal(await page.locator('.sidebar button[aria-label="Address book"]').getAttribute('aria-pressed'), 'true');
-      assert.equal(await page.locator('.ct-big').inputValue(), 'Jane Doe');
+      assert.equal(await nameIn(page), 'Jane Doe');
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -10040,8 +10076,8 @@ describe('address book', () => {
       await page.keyboard.press('ControlOrMeta+2');
       await page.locator('.sp-card', { hasText: 'Add to contacts' }).click();
       await page.locator('.ct-list').waitFor();
-      assert.equal(await page.locator('.ct-big').inputValue(), from, 'prefilled with the sender');
-      await page.locator('.ct-big').fill(`${from} (work)`);
+      assert.equal(await nameIn(page), from, 'prefilled with the sender');
+      await page.locator('.ct-last').fill(`${await page.locator('.ct-last').inputValue()} (work)`);
       await page.locator('.ct-field', { hasText: 'Company' }).locator('input').fill('Acme');
       await page.locator('.ct-actions button', { hasText: 'Save' }).click();
       await hasText(page.locator('.ct-row .ct-name').first(), `${from} (work)`, 'listed');

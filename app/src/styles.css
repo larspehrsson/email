@@ -8556,8 +8556,15 @@ body.dragging-message * {
   display: flex;
   flex-direction: column;
 }
-.ct-head-text .ct-big {
-  width: 100%;
+/* First and last name, side by side; one under the other where there's no room. */
+.ct-names {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 16px;
+}
+.ct-names .ct-big {
+  flex: 1 1 150px;
+  min-width: 0;
 }
 .ct-photo {
   width: 64px;

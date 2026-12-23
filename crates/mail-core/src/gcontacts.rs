@@ -360,6 +360,13 @@ fn person_name(p: &Value) -> String {
     [text(n, "givenName"), text(n, "familyName")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// A service's first and last name: its given and middle names, and its family name. One it
+/// keeps only a whole name for (a business, say) isn't taken apart: it's the first name.
+pub fn name_parts(whole: &str, given: [String; 2], family: String) -> (String, String) {
+    let first = given.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+    if first.is_empty() && family.is_empty() { (whole.to_string(), family) } else { (first, family) }
+}
+
 fn values(p: &Value, field: &str) -> Vec<String> {
     p.get(field)
         .and_then(Value::as_array)
@@ -369,9 +376,14 @@ fn values(p: &Value, field: &str) -> Vec<String> {
 
 /// A Google person as a card (of account `account_id`).
 pub fn card_from_person(p: &Value, account_id: i64) -> Card {
+    let n = first(p, "names");
+    let name = person_name(p);
+    let (first_name, last) = name_parts(&name, [text(n, "givenName"), text(n, "middleName")], text(n, "familyName"));
     Card {
         id: 0,
-        name: person_name(p),
+        name,
+        first: first_name,
+        last,
         emails: values(p, "emailAddresses"),
         phones: values(p, "phoneNumbers"),
         company: text(first(p, "organizations"), "name"),
@@ -418,16 +430,26 @@ fn entries(raw: &Value, field: &str, wanted: &[String], keys: &[&str]) -> Value 
 /// on top of the person as last seen (`raw`, empty for a new one).
 pub fn person_from_card(raw: &Value, card: &Card) -> Value {
     let card = card.clone().cleaned();
+    let was = card_from_person(raw, 0);
     let names = if card.name.is_empty() {
         json!([])
-    } else if person_name(raw) == card.name {
+    } else if !was.name.is_empty() && (&was.first, &was.last) == (&card.first, &card.last) {
         let n = first(raw, "names").cloned().unwrap_or(json!({}));
         json!([keep(
             &n,
             &["givenName", "familyName", "middleName", "honorificPrefix", "honorificSuffix", "unstructuredName", "phoneticGivenName", "phoneticFamilyName"]
         )])
     } else {
-        json!([{ "unstructuredName": card.name }])
+        // What Google has around them stays, and the middle name with an unchanged first.
+        let n = first(raw, "names").cloned().unwrap_or(json!({}));
+        let mut n = keep(&n, if was.first == card.first { &["givenName", "middleName", "honorificPrefix", "honorificSuffix"][..] } else { &["honorificPrefix", "honorificSuffix"] });
+        if !card.first.is_empty() && n.get("givenName").is_none() {
+            n["givenName"] = json!(card.first);
+        }
+        if !card.last.is_empty() {
+            n["familyName"] = json!(card.last);
+        }
+        json!([n])
     };
     let mut orgs: Vec<Value> = raw
         .get("organizations")
@@ -697,7 +719,7 @@ pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i6
 }
 
 fn same(a: &Card, b: &Card) -> bool {
-    a.name == b.name && a.emails == b.emails && a.phones == b.phones && a.company == b.company && a.notes == b.notes
+    a.name == b.name && a.first == b.first && a.last == b.last && a.emails == b.emails && a.phones == b.phones && a.company == b.company && a.notes == b.notes
 }
 
 // ------------------------------------------------------------- Google, over HTTPS
@@ -933,8 +955,9 @@ mod tests {
                 cur[f] = person[f].clone();
             }
             // The server works out the shown name.
-            if let Some(n) = cur["names"][0]["unstructuredName"].as_str().map(str::to_string) {
-                cur["names"][0]["displayName"] = json!(n);
+            if let Some(n) = cur["names"].get_mut(0) {
+                let parts = ["honorificPrefix", "givenName", "middleName", "familyName", "honorificSuffix"];
+                n["displayName"] = json!(parts.iter().filter_map(|k| n[*k].as_str()).collect::<Vec<_>>().join(" "));
             }
             let etag = format!("u{}", self.version.borrow());
             cur["etag"] = json!(etag);
@@ -1135,7 +1158,7 @@ mod tests {
         block(sync(&store, acct, &g, 1)).unwrap();
         let ann = store.cards().unwrap().into_iter().find(|c| c.name == "Ann").unwrap().id;
         let local = store
-            .save_card(crate::addressbook::Card { id: 0, name: "Bob".into(), emails: vec!["bob@x.com".into()], phones: vec![], company: String::new(), notes: String::new(), google: None, groups: vec![] })
+            .save_card(crate::addressbook::Card { id: 0, name: "Bob".into(), emails: vec!["bob@x.com".into()], phones: vec![], company: String::new(), notes: String::new(), google: None, ..Default::default() })
             .unwrap();
         assert_eq!(store.google_cards_with_email("ann@x.com").unwrap(), vec![ann]);
         assert_eq!(store.google_cards_with_email(" ANN@x.com ").unwrap(), vec![ann]);
@@ -1202,6 +1225,39 @@ mod tests {
         assert_eq!((there["organizations"][0]["name"].as_str(), there["organizations"][0]["title"].as_str()), (Some("Acme Ltd"), Some("CEO")));
         assert_eq!(store.cards().unwrap()[0].company, "Acme Ltd");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_and_last_names() {
+        let (dir, store, acct) = setup("names");
+        let g = Fake::new(10);
+        let ann = g.add("Ann", "ann@x.com", "work");
+        g.edit(&ann, |p| p["names"] = json!([{ "displayName": "Dr. Ann B. van der Doe", "honorificPrefix": "Dr.", "givenName": "Ann", "middleName": "B.", "familyName": "van der Doe" }]));
+        block(sync(&store, acct, &g, 1)).unwrap();
+        let card = || store.cards().unwrap().remove(0);
+        let parts = |c: Card| (c.name, c.first, c.last);
+        let three = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(parts(card()), three("Dr. Ann B. van der Doe", "Ann B.", "van der Doe"));
+        // The last name changed here: the rest of the name there stays.
+        store.save_card(Card { last: "Roe".into(), ..card() }).unwrap();
+        store.mark_card_edited(card().id).unwrap();
+        assert_eq!(card().name, "Dr. Ann B. Roe");
+        assert_eq!(block(sync(&store, acct, &g, 2)).unwrap().sent, 1);
+        let n = g.people.borrow()[&ann]["names"][0].clone();
+        assert_eq!(n, json!({ "displayName": "Dr. Ann B. Roe", "honorificPrefix": "Dr.", "givenName": "Ann", "middleName": "B.", "familyName": "Roe" }));
+        assert!(!block(sync(&store, acct, &g, 3)).unwrap().any());
+        assert_eq!(parts(card()), three("Dr. Ann B. Roe", "Ann B.", "Roe"));
+        // The first: the middle name was part of it.
+        store.save_card(Card { first: "Bea".into(), ..card() }).unwrap();
+        store.mark_card_edited(card().id).unwrap();
+        block(sync(&store, acct, &g, 4)).unwrap();
+        let n = g.people.borrow()[&ann]["names"][0].clone();
+        assert_eq!((n["givenName"].as_str(), n.get("middleName"), n["familyName"].as_str()), (Some("Bea"), None, Some("Roe")));
+        // Only its last name changed there.
+        g.edit(&ann, |p| p["names"][0]["familyName"] = json!("Poe"));
+        assert_eq!(block(sync(&store, acct, &g, 5)).unwrap().changed, 1);
+        assert_eq!(card().last, "Poe");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

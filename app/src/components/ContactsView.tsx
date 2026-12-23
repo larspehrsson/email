@@ -2,6 +2,7 @@ import { Select } from './Select';
 import { batch, createEffect, createMemo, createResource, createRoot, createSignal, For, Index, on, onMount, Show } from 'solid-js';
 import { api, errorMessage, type Card, type ContactDay, type ContactDetails, type Labeled } from '../api';
 import { cards, emptyCard, loadCards, reloadCards } from '../lib/addressBook';
+import { joinName, splitName } from '../lib/contactNames';
 import { newMessageTo } from '../lib/compose';
 import { chipsOf as chips, inSource, STARRED, where } from '../lib/contactSources';
 import { hint } from '../lib/shortcuts';
@@ -60,7 +61,7 @@ const dirty = () => !!form() && key(form()) !== saved();
  *  nothing in it yet.) */
 const unfinished = () => {
   const f = form();
-  return !!f && dirty() && (f.id !== 0 || [f.name, f.company, f.notes, ...f.emails, ...f.phones].some((x) => x.trim()));
+  return !!f && dirty() && (f.id !== 0 || [f.first, f.last, f.company, f.notes, ...f.emails, ...f.phones].some((x) => x.trim()));
 };
 /** A card as the form holds it: a copy, with a line to type an address in. */
 const forForm = (c: Card): Card => ({ ...c, emails: c.emails.length ? [...c.emails] : [''], phones: [...c.phones] });
@@ -96,7 +97,8 @@ const lastPlace = () => {
   return googleStatus()?.links.some((l) => l.accountId === g) ? g : null;
 };
 function startNew(name = '', email = '') {
-  choose({ ...emptyCard(), name, emails: [email], google: lastPlace() });
+  const [first, last] = splitName(name);
+  choose({ ...emptyCard(), first, last, emails: [email], google: lastPlace() });
   setSaved('');
   queueMicrotask(() => nameInput?.focus());
 }
@@ -198,7 +200,7 @@ const googleHref = (href: string) => {
 function write() {
   const f = form();
   if (!f || !addresses().length) return;
-  newMessageTo([{ name: f.name || null, addr: addresses()[0]! }]);
+  newMessageTo([{ name: f.name || joinName(f.first, f.last) || null, addr: addresses()[0]! }]);
 }
 function showMail() {
   const a = addresses()[0];
@@ -338,15 +340,25 @@ export function ContactCard() {
             <div class="ct-head" classList={{ 'has-photo': !!details()?.photo }}>
               <Show when={details()?.photo}>{(src) => <img class="ct-photo" src={src()} alt="" />}</Show>
               <div class="ct-head-text">
-                <input
-                  ref={(el) => (nameInput = el)}
-                  class="ct-big"
-                  type="text"
-                  placeholder={t('addressBook.name')}
-                  aria-label={t('addressBook.name')}
-                  value={f().name}
-                  onInput={(e) => set({ name: e.currentTarget.value })}
-                />
+                <div class="ct-names">
+                  <input
+                    ref={(el) => (nameInput = el)}
+                    class="ct-big ct-first"
+                    type="text"
+                    placeholder={t('addressBook.firstName')}
+                    aria-label={t('addressBook.firstName')}
+                    value={f().first}
+                    onInput={(e) => set({ first: e.currentTarget.value })}
+                  />
+                  <input
+                    class="ct-big ct-last"
+                    type="text"
+                    placeholder={t('addressBook.lastName')}
+                    aria-label={t('addressBook.lastName')}
+                    value={f().last}
+                    onInput={(e) => set({ last: e.currentTarget.value })}
+                  />
+                </div>
                 <Show when={role() || details()?.nicknames.length}>
                   <div class="ct-role">
                     {role()}

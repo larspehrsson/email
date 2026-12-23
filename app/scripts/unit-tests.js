@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { switchRecipients } from '../src/lib/recipients.ts';
 import { accountMarks, hash } from '../src/lib/accountMarks.ts';
 import { parseMailto } from '../src/lib/mailto.ts';
+import { joinName, splitName } from '../src/lib/contactNames.ts';
 import { monthGrid, parseTime, stepTime } from '../src/lib/clock.ts';
 import { inviteMoment, invitePast, inviteWhen } from '../src/lib/inviteTime.ts';
 import { declaredSize, rescueHttpImages } from '../src/lib/images.ts';
@@ -999,4 +1000,15 @@ test('an invitation’s times: the moment in a named zone, whole days, and a zon
   assert.equal(invitePast(day('2026-12-24'), day('2026-12-24'), at('2026-12-25T00:00')), true);
   assert.equal(invitePast(t({ at: 100 }), t({ at: 200 }), 150_000), false, 'still on');
   assert.equal(invitePast(odd, null, at('2030-01-01T00:00')), false, 'not known');
+});
+
+test('a name taken apart and put together (as the core does it)', () => {
+  assert.deepEqual(splitName('Jane Q. Doe'), ['Jane Q.', 'Doe']);
+  assert.deepEqual(splitName(' Doe, Jane '), ['Jane', 'Doe']);
+  assert.deepEqual(splitName('John Doe Jr.'), ['John', 'Doe Jr.']);
+  assert.deepEqual(splitName('Jane Doe, Ph.D.'), ['Jane', 'Doe, Ph.D.']);
+  assert.deepEqual(splitName('Jane'), ['Jane', '']);
+  assert.deepEqual(splitName(''), ['', '']);
+  assert.equal(joinName(' Jane ', 'van der Doe'), 'Jane van der Doe');
+  assert.equal(joinName('小明', '王'), '王小明');
 });

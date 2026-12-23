@@ -4,6 +4,7 @@
 // Append `?auth` to simulate the server rejecting the second account's saved password,
 // or `?limited` for a connection-limit refusal.
 
+import { joinName, splitName } from './lib/contactNames';
 import type {
   Addr,
   SenderCheck,
@@ -3751,17 +3752,29 @@ export function createMockBackend(): Backend {
     },
     async list_cards() {
       await sleep(3);
-      return cardsLoad().sort((a, b) => (a.name || a.company || a.emails[0] || '').localeCompare(b.name || b.company || b.emails[0] || ''));
+      return cardsLoad()
+        // (One the tests put there may have only a whole name.)
+        .map((c) => {
+          const [first, last] = splitName(c.name);
+          return { ...c, first: c.first ?? first, last: c.last ?? last };
+        })
+        .sort((a, b) => (a.name || a.company || a.emails[0] || '').localeCompare(b.name || b.company || b.emails[0] || ''));
     },
     async save_card({ card }) {
       await sleep(3);
       const c = {
         ...card,
         name: card.name.trim(),
+        first: card.first.trim(),
+        last: card.last.trim(),
         company: card.company.trim(),
         emails: card.emails.map((e) => e.trim()).filter(Boolean),
         phones: card.phones.map((p) => p.trim()).filter(Boolean),
       };
+      // As Card::with_name: the first and last name say what the whole name is.
+      const named = cardsLoad().find((x) => x.id === c.id);
+      const [first, last] = named ? [named.first ?? splitName(named.name)[0], named.last ?? splitName(named.name)[1]] : ['', ''];
+      if (!named || first !== c.first || last !== c.last) c.name = joinName(c.first, c.last);
       if (!c.name && !c.company && !c.emails.length) throw 'Give the contact a name, a company or an address.';
       if (c.emails.length > 3 && googleLoad().links.some((l) => l.accountId === c.google && l.kind === 'outlook')) throw 'Outlook has room for three email addresses in a contact. Remove one, or save it on this computer instead.';
       const all = cardsLoad();

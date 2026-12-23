@@ -2002,7 +2002,8 @@ export const en = {
     /** {key} opens the Sender panel (⌘2). */
     none: 'No contacts yet. Add one with +, or from the Sender panel ({key}) while reading.',
     chooseSomeone: 'Choose someone, or add a contact with +.',
-    name: 'Name',
+    firstName: 'First name',
+    lastName: 'Last name',
     savedIn: 'Saved in',
     saveIn: 'Save in',
     thisComputer: 'This computer',

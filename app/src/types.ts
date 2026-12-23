@@ -312,7 +312,10 @@ export interface ListFilter {
 /** A person in the address book (id 0: not saved yet). */
 export interface Card {
   id: number;
+  /** the whole name; the core works it out when `first` or `last` changes */
   name: string;
+  first: string;
+  last: string;
   emails: string[];
   phones: string[];
   company: string;

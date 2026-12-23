@@ -11,7 +11,13 @@ use crate::model::Addr;
 pub struct Card {
     /// 0 for one not saved yet.
     pub id: i64,
+    /// The whole name, as it's shown: `first` and `last`, with what a service has around them
+    /// ("Dr.", "Jr."). Worked out from them when they change (`with_name`).
     pub name: String,
+    #[serde(default)]
+    pub first: String,
+    #[serde(default)]
+    pub last: String,
     pub emails: Vec<String>,
     pub phones: Vec<String>,
     pub company: String,
@@ -30,6 +36,8 @@ impl Card {
     /// Trimmed, empty entries and repeated addresses (any case) dropped.
     pub fn cleaned(mut self) -> Card {
         self.name = self.name.trim().to_string();
+        self.first = self.first.trim().to_string();
+        self.last = self.last.trim().to_string();
         self.company = self.company.trim().to_string();
         self.notes = self.notes.trim().to_string();
         let mut seen = std::collections::HashSet::new();
@@ -43,6 +51,28 @@ impl Card {
         self
     }
 
+    /// Its whole name and its two parts made to agree, for saving over `was` (None: a new
+    /// one): the parts say, unless only the whole name was given or changed.
+    pub fn with_name(self, was: Option<&Card>) -> Card {
+        let mut c = self.cleaned();
+        let no_parts = c.first.is_empty() && c.last.is_empty();
+        let whole_only = match was {
+            None => no_parts,
+            Some(w) => c.name != w.name && (no_parts || (c.first == w.first && c.last == w.last)),
+        };
+        if whole_only {
+            (c.first, c.last) = split_name(&c.name);
+        } else {
+            match was {
+                Some(w) if (&c.first, &c.last) != (&w.first, &w.last) && c.name == w.name => c.name = renamed(w, &c.first, &c.last),
+                None if c.name.is_empty() => c.name = join_name(&c.first, &c.last),
+                // (All of it given, as a service has it.)
+                _ => {}
+            }
+        }
+        c
+    }
+
     /// What it's listed as: the name, else the company, else the first address.
     pub fn title(&self) -> &str {
         [self.name.as_str(), self.company.as_str()]
@@ -51,6 +81,51 @@ impl Card {
             .or_else(|| self.emails.first().map(String::as_str))
             .unwrap_or("")
     }
+}
+
+/// Follows a name without being one: "Jane Doe, PhD", "John Doe Jr.".
+fn is_suffix(word: &str) -> bool {
+    ["jr", "sr", "ii", "iii", "iv", "phd", "md", "dds", "esq", "cpa", "mba"].contains(&word.replace('.', "").to_lowercase().as_str())
+}
+
+/// Written in Chinese, Japanese or Korean: the last name first, with no space.
+fn is_cjk(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'))
+}
+
+/// A whole name as (first, last), as near as can be told: "Jane Q. Doe", or "Doe, Jane".
+pub fn split_name(name: &str) -> (String, String) {
+    let name = name.trim();
+    if let Some((last, first)) = name.split_once(',')
+        && !is_suffix(first.trim())
+    {
+        return (first.trim().to_string(), last.trim().to_string());
+    }
+    // (Its suffix stays with the last name.)
+    let mut end = name.len();
+    while let Some(at) = name[..end].trim_end().rfind(' ') {
+        if !is_suffix(name[at..end].trim()) {
+            return (name[..at].trim().to_string(), name[at..].trim().to_string());
+        }
+        end = at;
+    }
+    (name.to_string(), String::new())
+}
+
+pub fn join_name(first: &str, last: &str) -> String {
+    if is_cjk(first) && is_cjk(last) {
+        return format!("{last}{first}");
+    }
+    [first, last].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// `was`'s whole name with other parts: what's around them ("Dr.", "Jr.") stays.
+fn renamed(was: &Card, first: &str, last: &str) -> String {
+    let (old, new) = (join_name(&was.first, &was.last), join_name(first, last));
+    if old.is_empty() || new.is_empty() || !was.name.contains(&old) {
+        return new;
+    }
+    was.name.replacen(&old, &new, 1)
 }
 
 /// The cards' addresses matching what's typed (the start of a name word, the company, or an
@@ -95,6 +170,32 @@ mod tests {
         assert_eq!(got("bob"), ["bob@acme.example"]);
         assert!(got("zed").is_empty() && got(" ").is_empty());
         assert_eq!(suggest(&cards, "bob", 1)[0].name.as_deref(), Some("Bob Ek"));
+    }
+
+    #[test]
+    fn first_and_last_names() {
+        let split = |n: &str| split_name(n);
+        let two = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(split("Jane Q. Doe"), two("Jane Q.", "Doe"));
+        assert_eq!(split(" Doe, Jane "), two("Jane", "Doe"));
+        assert_eq!(split("John Doe Jr."), two("John", "Doe Jr."));
+        assert_eq!(split("Jane Doe, Ph.D."), two("Jane", "Doe, Ph.D."));
+        assert_eq!(split("Jane"), two("Jane", ""));
+        assert_eq!(split(""), two("", ""));
+        assert_eq!(join_name("小明", "王"), "王小明");
+
+        let named = |name: &str, first: &str, last: &str| Card { name: name.into(), first: first.into(), last: last.into(), ..Default::default() };
+        let of = |c: Card| (c.name, c.first, c.last);
+        let three = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        // New: from its parts, or only a whole name.
+        assert_eq!(of(named("", "Jane", "van der Doe").with_name(None)), three("Jane van der Doe", "Jane", "van der Doe"));
+        assert_eq!(of(named("Jane Doe", "", "").with_name(None)), three("Jane Doe", "Jane", "Doe"));
+        // Changed: what a service has around them stays; the same parts leave it alone.
+        let was = named("Dr. Jane Doe Jr.", "Jane", "Doe");
+        assert_eq!(of(named("Dr. Jane Doe Jr.", "Jane", "Roe").with_name(Some(&was))), three("Dr. Jane Roe Jr.", "Jane", "Roe"));
+        assert_eq!(of(was.clone().with_name(Some(&was))), three("Dr. Jane Doe Jr.", "Jane", "Doe"));
+        assert_eq!(of(named("Ann Roe", "Jane", "Doe").with_name(Some(&was))), three("Ann Roe", "Ann", "Roe"), "only the whole name changed");
+        assert_eq!(of(named("Dr. Jane Doe Jr.", "", "").with_name(Some(&was))), three("", "", ""), "both emptied");
     }
 
     #[test]

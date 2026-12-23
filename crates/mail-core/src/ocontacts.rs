@@ -84,9 +84,13 @@ fn phones(c: &Value) -> Vec<(Kind, String)> {
 }
 
 pub fn card_from_contact(c: &Value, account_id: i64) -> Card {
+    let name = name_of(c);
+    let (first, last) = crate::gcontacts::name_parts(&name, [text(c, "givenName"), text(c, "middleName")], text(c, "surname"));
     Card {
         id: 0,
-        name: name_of(c),
+        name,
+        first,
+        last,
         emails: emails(c),
         phones: phones(c).into_iter().map(|(_, p)| p).collect(),
         company: text(c, "companyName"),
@@ -95,17 +99,6 @@ pub fn card_from_contact(c: &Value, account_id: i64) -> Card {
         groups: crate::gcontacts::groups_of(c),
     }
     .cleaned()
-}
-
-/// `name` as (given, surname): "Jane Doe", or "Doe, Jane".
-fn split_name(name: &str) -> (String, String) {
-    if let Some((surname, given)) = name.split_once(',') {
-        return (given.trim().to_string(), surname.trim().to_string());
-    }
-    match name.rsplit_once(' ') {
-        Some((given, surname)) => (given.trim().to_string(), surname.to_string()),
-        None => (name.to_string(), String::new()),
-    }
 }
 
 /// The kind each number gets: its own, else that of a number it takes the place of, else the
@@ -147,16 +140,18 @@ pub fn contact_from_card(raw: &Value, card: &Card) -> Value {
     let mut out = serde_json::Map::new();
     // (Null empties a field.)
     let or_null = |s: &str| if s.is_empty() { Value::Null } else { json!(s) };
-    if card.name != was.name {
-        let (given, surname) = split_name(&card.name);
+    if (&card.name, &card.first, &card.last) != (&was.name, &was.first, &was.last) {
         // How Outlook sorts it, or it stays under the old name.
-        let file_as = if given.is_empty() || surname.is_empty() { card.name.clone() } else { format!("{surname}, {given}") };
+        let file_as = if card.first.is_empty() || card.last.is_empty() { card.name.clone() } else { format!("{}, {}", card.last, card.first) };
         out.insert("displayName".into(), or_null(&card.name));
-        out.insert("givenName".into(), or_null(&given));
-        out.insert("surname".into(), or_null(&surname));
+        out.insert("surname".into(), or_null(&card.last));
         out.insert("fileAs".into(), or_null(&file_as));
-        if !text(raw, "middleName").is_empty() {
-            out.insert("middleName".into(), Value::Null);
+        // The first name as Outlook has it, and its middle name, unless it was changed.
+        if card.first != was.first || text(raw, "givenName").is_empty() {
+            out.insert("givenName".into(), or_null(&card.first));
+            if !text(raw, "middleName").is_empty() {
+                out.insert("middleName".into(), Value::Null);
+            }
         }
     }
     if card.emails != was.emails {

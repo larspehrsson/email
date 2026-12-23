@@ -355,6 +355,17 @@ CREATE TABLE IF NOT EXISTS contact_groups (
     name       TEXT NOT NULL,
     PRIMARY KEY (account_id, resource)
 );
+-- A card's first and last name. `name`: the whole name they're for; a build from before this
+-- table changes only that one, and then they're worked out again.
+CREATE TABLE IF NOT EXISTS card_names (
+    card_id INTEGER PRIMARY KEY,
+    name    TEXT NOT NULL,
+    first   TEXT NOT NULL,
+    last    TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS card_names_del AFTER DELETE ON address_book BEGIN
+    DELETE FROM card_names WHERE card_id = OLD.id;
+END;
 -- Google contacts deleted here, still to delete there.
 CREATE TABLE IF NOT EXISTS card_tombstones (
     account_id INTEGER NOT NULL,
@@ -1439,17 +1450,25 @@ pub struct OutgoingRow {
 
 /// Save a card (new when its id is 0) on `db`; returns its id.
 fn write_card(db: &Connection, card: crate::addressbook::Card) -> Result<i64> {
-    let c = card.cleaned();
+    let mut c = card.cleaned();
     if c.title().is_empty() {
         anyhow::bail!("Give the contact a name, a company or an address.");
     }
+    if c.first.is_empty() && c.last.is_empty() {
+        (c.first, c.last) = crate::addressbook::split_name(&c.name);
+    }
+    let names = |id: i64| {
+        db.execute("INSERT OR REPLACE INTO card_names (card_id, name, first, last) VALUES (?1,?2,?3,?4)", params![id, c.name, c.first, c.last])
+    };
     let (emails, phones) = (serde_json::to_string(&c.emails)?, serde_json::to_string(&c.phones)?);
     if c.id == 0 {
         db.execute(
             "INSERT INTO address_book (name, emails, phones, company, notes) VALUES (?1,?2,?3,?4,?5)",
             params![c.name, emails, phones, c.company, c.notes],
         )?;
-        return Ok(db.last_insert_rowid());
+        let id = db.last_insert_rowid();
+        names(id)?;
+        return Ok(id);
     }
     let n = db.execute(
         "UPDATE address_book SET name=?2, emails=?3, phones=?4, company=?5, notes=?6, updated=unixepoch() WHERE id=?1",
@@ -1458,6 +1477,7 @@ fn write_card(db: &Connection, card: crate::addressbook::Card) -> Result<i64> {
     if n == 0 {
         anyhow::bail!("That contact no longer exists.");
     }
+    names(c.id)?;
     Ok(c.id)
 }
 
@@ -6426,15 +6446,33 @@ impl Store {
                        FROM json_each(l.raw, '$.memberships') m
                        UNION ALL
                        SELECT 'category/' || c.value FROM json_each(l.raw, '$.categories') c)
-                     WHERE g IS NOT NULL)
+                     WHERE g IS NOT NULL),
+                    n.first, n.last,
+                    -- Not split yet: as Google or Outlook has it, unless changed here since
+                    l.resource IS NOT NULL AND l.dirty = 0,
+                    coalesce(json_extract(l.raw, '$.names[0].givenName'), json_extract(l.raw, '$.givenName'), ''),
+                    coalesce(json_extract(l.raw, '$.names[0].middleName'), json_extract(l.raw, '$.middleName'), ''),
+                    coalesce(json_extract(l.raw, '$.names[0].familyName'), json_extract(l.raw, '$.surname'), '')
              FROM address_book b LEFT JOIN card_links l ON l.card_id = b.id
+                  LEFT JOIN card_names n ON n.card_id = b.id AND n.name = b.name
              WHERE ?1 IS NULL OR b.id = ?1",
         )?;
         let cards: Vec<crate::addressbook::Card> = stmt
             .query_map([id], |r| {
+                let name: String = r.get(1)?;
+                let (first, last) = match (r.get::<_, Option<String>>(8)?, r.get::<_, Option<String>>(9)?) {
+                    (Some(first), Some(last)) => (first, last),
+                    _ if r.get(10)? => {
+                        let part = |i| r.get::<_, String>(i).map(|s| s.trim().to_string());
+                        crate::gcontacts::name_parts(&name, [part(11)?, part(12)?], part(13)?)
+                    }
+                    _ => crate::addressbook::split_name(&name),
+                };
                 Ok(crate::addressbook::Card {
                     id: r.get(0)?,
-                    name: r.get(1)?,
+                    name,
+                    first,
+                    last,
                     emails: serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(),
                     phones: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(),
                     company: r.get(4)?,
@@ -6449,7 +6487,8 @@ impl Store {
 
     /// Save a card (new when its id is 0); returns its id.
     pub fn save_card(&self, card: crate::addressbook::Card) -> Result<i64> {
-        write_card(&self.db(), card)
+        let was = if card.id == 0 { None } else { self.card(card.id)? };
+        write_card(&self.db(), card.with_name(was.as_ref()))
     }
     pub fn delete_card(&self, id: i64) -> Result<()> {
         let db = self.db();
@@ -8505,8 +8544,23 @@ mod tests {
         store.save_card(Card { id: asa, company: "Acme".into(), phones: vec!["+46 70".into()], ..card("Åsa B", &["asa@x.example"]) }).unwrap();
         let a = store.cards().unwrap().into_iter().find(|c| c.id == asa).unwrap();
         assert_eq!((a.name.as_str(), a.company.as_str(), a.phones.len()), ("Åsa B", "Acme", 1));
+        // First and last names, kept apart.
+        assert_eq!((a.first.as_str(), a.last.as_str()), ("Åsa", "B"));
+        store.save_card(Card { last: "van der Berg".into(), ..a.clone() }).unwrap();
+        let named = || store.card(asa).unwrap().map(|c| (c.name, c.first, c.last)).unwrap();
+        let three = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(named(), three("Åsa van der Berg", "Åsa", "van der Berg"));
+        // From before they were kept, or renamed by a build that doesn't: worked out.
+        store.db().execute("UPDATE address_book SET name='Åsa Q. Berg' WHERE id=?1", [asa]).unwrap();
+        assert_eq!(named(), three("Åsa Q. Berg", "Åsa Q.", "Berg"));
+        // A Google contact's from before: as Google has it.
+        let acct = store.insert_account("x@example.com", "x", Provider::Imap, "h", 993).unwrap();
+        let raw = r#"{"names":[{"displayName":"Åsa Q. Berg","familyName":"Q. Berg","givenName":"Åsa"}]}"#;
+        store.save_card_link(&crate::gcontacts::CardLink { card_id: asa, account_id: acct.id, resource: Some("people/1".into()), etag: None, raw: Some(raw.into()), dirty: false }).unwrap();
+        assert_eq!(named(), three("Åsa Q. Berg", "Åsa", "Q. Berg"));
         store.delete_card(bob).unwrap();
         assert_eq!(store.cards().unwrap().len(), 1);
+        assert_eq!(store.db().query_row("SELECT count(*) FROM card_names WHERE card_id=?1", [bob], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert!(store.save_card(Card { id: bob, ..card("x", &[]) }).is_err(), "gone");
         let _ = std::fs::remove_dir_all(&dir);
     }
