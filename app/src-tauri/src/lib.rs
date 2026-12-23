@@ -297,6 +297,12 @@ async fn set_chat(core: State<'_, Arc<Core>>, thread_id: i64, on: bool) -> Res<(
     core.set_chat(thread_id, on).map_err(err)
 }
 
+/// The user's own name for a chat, kept on this computer; empty: its subject again.
+#[tauri::command]
+async fn set_chat_name(core: State<'_, Arc<Core>>, thread_id: i64, name: String) -> Res<()> {
+    core.set_chat_name(thread_id, &name).map_err(err)
+}
+
 #[tauri::command]
 async fn update_password(core: State<'_, Arc<Core>>, account_id: i64, password: String) -> Res<()> {
     core.update_password(account_id, password).await.map_err(err)
@@ -2486,6 +2492,7 @@ pub fn run() {
             get_thread,
             list_chats,
             set_chat,
+            set_chat_name,
             update_password,
             change_smtp_server,
             set_keep_attachments,

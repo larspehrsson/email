@@ -10324,6 +10324,100 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a chat renamed: from the list or by its title, for the user only; its mail keeps the subject; emptied, the subject again', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      const title = page.locator('.conv-head .reader-subject');
+      const pencil = page.locator('.conv-head .chat-rename');
+      const dialog = page.locator('.modal.prompt');
+      await page.locator('.row', { hasText: 'Saturday' }).first().click();
+      await page.locator('.conv-cards .card-msg').first().waitFor();
+      assert.equal(await pencil.count(), 0, 'chats only');
+      await openChat(page, 'Saturday');
+      await page.locator('.row', { hasText: 'Hike on Sunday?' }).first().click();
+      await page.locator('.conv-head .reader-subject', { hasText: 'Hike on Sunday?' }).waitFor();
+      await openChat(page, 'Hike on Sunday?');
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
+      const row = (text) => page.locator('.chat-list-row', { hasText: text });
+      await row('Hike on Sunday?').click();
+      await row('Saturday').waitFor();
+
+      // From the list, one that isn't open: what's open stays, and the field starts with the subject.
+      await row('Saturday').click({ button: 'right' });
+      await page.locator('.ctx-menu [role="menuitem"]', { hasText: 'Rename chat…' }).click();
+      const field = dialog.locator('input');
+      assert.equal(await field.inputValue(), 'Saturday');
+      await field.fill('  Farmers market ');
+      await page.keyboard.press('Enter');
+      await dialog.waitFor({ state: 'detached' });
+      await row('Farmers market').waitFor();
+      assert.equal(await row('Saturday').count(), 0);
+      assert.equal(await row('Farmers market').locator('.chat-list-subject').getAttribute('title'), 'Subject: Saturday');
+      assert.equal((await title.innerText()).trim(), 'Hike on Sunday?');
+      assert.ok(await row('Hike on Sunday?').evaluate((e) => e.classList.contains('selected')));
+
+      // Its title too, never the subject first; the folder's list has the subject.
+      await page.evaluate(() => {
+        window.__titles = [];
+        new MutationObserver(() => {
+          const s = document.querySelector('.conv-head .reader-subject')?.textContent.trim();
+          if (s && window.__titles.at(-1) !== s) window.__titles.push(s);
+        }).observe(document.body, { subtree: true, childList: true, characterData: true });
+      });
+      await row('Farmers market').click();
+      await page.locator('.conv-head .reader-subject', { hasText: 'Farmers market' }).waitFor();
+      await page.locator('.chat .chat-row').first().waitFor();
+      assert.deepEqual((await page.evaluate(() => window.__titles)).filter((s) => s !== 'Hike on Sunday?'), ['Farmers market']);
+      assert.match(await title.getAttribute('title'), /^Subject: .*Saturday$/);
+
+      // By the title: the button comes with the pointer, and moves nothing.
+      await page.mouse.move(5, 5);
+      await page.waitForTimeout(200);
+      const sw = page.locator('.conv-head .chat-switch');
+      const at = await sw.boundingBox();
+      assert.equal(await pencil.evaluate((e) => getComputedStyle(e).opacity), '0');
+      await title.hover();
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.chat-rename')).opacity === '1');
+      assert.deepEqual(await sw.boundingBox(), at);
+      await pencil.click();
+      assert.equal(await field.inputValue(), 'Farmers market');
+      await field.fill('Market with Jane');
+      await dialog.locator('.btn.primary').click();
+      await dialog.waitFor({ state: 'detached' });
+      await page.locator('.conv-head .reader-subject', { hasText: 'Market with Jane' }).waitFor();
+      await row('Market with Jane').waitFor();
+
+      // Kept after a restart; the folder's list, and the conversation not shown as a chat, have the subject.
+      await page.reload();
+      await row('Market with Jane').waitFor();
+      await page.locator('.conv-head .reader-subject', { hasText: 'Market with Jane' }).waitFor();
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await page.locator('.folder-layer .row', { hasText: 'Saturday' }).first().click();
+      await page.locator('.conv-head .reader-subject', { hasText: 'Market with Jane' }).waitFor();
+      assert.equal(await page.locator('.folder-layer .row', { hasText: 'Market with Jane' }).count(), 0);
+      await page.waitForFunction(() => document.querySelector('.conv-head .chat-switch')?.getAttribute('aria-checked') === 'true');
+      await sw.click();
+      await page.locator('.conv-head .reader-subject', { hasText: 'Saturday' }).waitFor();
+      await sw.click();
+      await page.locator('.conv-head .reader-subject', { hasText: 'Market with Jane' }).waitFor();
+
+      // Emptied: the subject, which the empty field shows.
+      await title.hover();
+      await pencil.click();
+      await field.fill('');
+      assert.equal(await field.getAttribute('placeholder'), 'Saturday');
+      await page.keyboard.press('Enter');
+      await dialog.waitFor({ state: 'detached' });
+      await page.locator('.conv-head .reader-subject', { hasText: 'Saturday' }).waitFor();
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
+      await row('Saturday').waitFor();
+      assert.equal(await row('Market with Jane').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Chats: a chat turned off there stays listed while it is open, so it can be turned back on; when the account chosen has none left, all chats again', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {

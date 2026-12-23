@@ -2028,6 +2028,11 @@ impl Core {
         self.store.list_chats(account_id, extra, offset, limit)
     }
 
+    /// The user's own name for a chat (see `Store::set_chat_name`).
+    pub fn set_chat_name(&self, thread_id: i64, name: &str) -> Result<()> {
+        self.store.set_chat_name(thread_id, name)
+    }
+
     /// A new message's chat, for a notification that says it's one: None when its
     /// conversation isn't shown as a chat (or only on this computer, `chat.threads`).
     pub fn chat_note(&self, message_id: i64) -> Result<Option<ChatNote>> {

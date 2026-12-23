@@ -210,6 +210,17 @@ CREATE TABLE IF NOT EXISTS msgrefs (
 CREATE INDEX IF NOT EXISTS msgrefs_ref ON msgrefs(account_id, ref_msgid);
 CREATE INDEX IF NOT EXISTS msgrefs_msg ON msgrefs(message_id);
 
+-- The user's own names for chats, on this computer only (`set_chat_name`). By a message's
+-- Message-ID (the chat's first when it was named), not the thread's id: that changes when two
+-- conversations turn out to be one, or the mail is downloaded anew. The newest has the highest id.
+CREATE TABLE IF NOT EXISTS chat_names (
+    id         INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    UNIQUE (account_id, message_id)
+);
+
 -- Server operations for user actions (archive, delete, move, flags), applied locally at once
 -- and sent from here: survives restarts and offline periods. `snapshot` restores the local
 -- state on undo or permanent failure; ops with `started = 0` can still be cancelled.
@@ -529,8 +540,8 @@ const BASE_VERSION: i64 = 4;
 /// first, and do nothing to a database that already has its change (`add_column`, or check
 /// first). A change that only adds tables (or indexes) needs no step: `SCHEMA` (all `IF NOT
 /// EXISTS`) runs at every open and adds them, and an older build still opens the database (it
-/// ignores tables it doesn't know). Signatures (`signatures`, `signature_defaults`) and the
-/// address book (`address_book`) came that way.
+/// ignores tables it doesn't know). Signatures (`signatures`, `signature_defaults`), the
+/// address book (`address_book`) and chats' names (`chat_names`) came that way.
 const MIGRATIONS: &[(&str, fn(&Connection) -> Result<()>)] = &[
     // an account can keep its attachments for offline use
     ("accounts keep attachments", |db| add_column(db, "accounts", "keep_attachments", "INTEGER NOT NULL DEFAULT 0")),
@@ -1329,6 +1340,7 @@ fn thread_summary(
         id: thread_id,
         folder_id,
         subject: first.1.clone(),
+        chat_name: None,
         participants,
         members,
         latest_from: Addr { name: (!latest.2.is_empty()).then(|| latest.2.clone()), addr: latest.3.clone() },
@@ -1363,6 +1375,25 @@ fn thread_summary(
             None => None,
         },
     }))
+}
+
+/// The names given to chats (`chat_names`), each with the conversation it's for (`?1`, or all):
+/// the one with the message it's kept by, or with one that refers to it (that message may have
+/// been deleted since), the newest last. From the few names to their messages, by the indexes.
+const CHAT_NAMES: &str = "SELECT m.thread_id, n.id, n.name FROM chat_names n
+                      CROSS JOIN messages m ON m.account_id = n.account_id AND m.message_id = n.message_id
+                    WHERE m.thread_id IS NOT NULL AND (?1 IS NULL OR m.thread_id = ?1)
+                    UNION
+                    SELECT m.thread_id, n.id, n.name FROM chat_names n
+                      CROSS JOIN msgrefs r ON r.account_id = n.account_id AND r.ref_msgid = n.message_id
+                      CROSS JOIN messages m ON m.id = r.message_id
+                    WHERE m.thread_id IS NOT NULL AND (?1 IS NULL OR m.thread_id = ?1)
+                    ORDER BY 2";
+
+/// Each named chat's name, by conversation (see `CHAT_NAMES`): of two, the one given last.
+fn chat_names(db: &Connection, thread_id: Option<i64>) -> Result<std::collections::HashMap<i64, String>> {
+    let mut stmt = db.prepare_cached(CHAT_NAMES)?;
+    Ok(stmt.query_map([thread_id], |r| Ok((r.get(0)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
 }
 
 /// A message `{m}` is somewhere outside Trash and Spam.
@@ -2833,14 +2864,45 @@ impl Store {
             NOT_EDIT.replace("{m}", "m"),
         ))?;
         let scope = ThreadScope { all_folders: true, include_trash: false };
+        let mut names = chat_names(&db, None)?;
         let mut threads = Vec::with_capacity(page.len());
         for (thread_id, date) in page {
             let Some((folder_id, me)) = place.query_row([thread_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).optional()? else { continue };
-            if let Some(t) = thread_summary(&mut members, None, thread_id, date, folder_id, scope, &me)? {
+            if let Some(mut t) = thread_summary(&mut members, None, thread_id, date, folder_id, scope, &me)? {
+                t.chat_name = names.remove(&thread_id);
                 threads.push(t);
             }
         }
         Ok(ThreadPage { total, threads })
+    }
+
+    /// Name a chat, for the user only and on this computer: shown instead of its subject, which
+    /// its mail keeps. Empty: its subject again.
+    pub fn set_chat_name(&self, thread_id: i64, name: &str) -> Result<()> {
+        let name = name.trim();
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let first: Option<(i64, String)> = tx
+            .query_row(
+                &format!(
+                    "SELECT m.account_id, m.message_id FROM messages m
+                     WHERE m.thread_id = ?1 AND coalesce(m.message_id, '') <> '' AND {} ORDER BY m.date, m.id LIMIT 1",
+                    NOT_DRAFT.replace("{m}", "m"),
+                ),
+                [thread_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        // Every name it has: two, when two named chats turned out to be one.
+        tx.execute(&format!("DELETE FROM chat_names WHERE id IN (SELECT id FROM ({CHAT_NAMES}))"), [thread_id])?;
+        if !name.is_empty() {
+            let Some((account_id, message_id)) = first else {
+                anyhow::bail!("This chat can't be renamed: a name is kept by a message's Message-ID, and none of its messages has one, or they're no longer on this computer.");
+            };
+            tx.execute("INSERT INTO chat_names (account_id, message_id, name) VALUES (?1, ?2, ?3)", params![account_id, message_id, name])?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// The conversation's messages marked as a chat (`tags::CHAT_KEYWORD`) outside Trash and
@@ -2860,20 +2922,23 @@ impl Store {
     /// one (has a `$chat` message outside Trash and Spam).
     pub fn chat_note(&self, message_id: i64) -> Result<Option<ChatNote>> {
         let db = self.rdb();
-        Ok(db
+        let note = db
             .query_row(
                 &format!(
                     "SELECT (SELECT f.subject FROM messages f WHERE f.thread_id = m.thread_id ORDER BY f.date, f.id LIMIT 1), m.snippet,
-                            nullif(m.reaction, '')
+                            nullif(m.reaction, ''), m.thread_id
                      FROM messages m WHERE m.id = ?1
                        AND EXISTS (SELECT 1 FROM messages c WHERE c.thread_id = m.thread_id AND c.keywords LIKE '% {} %' AND {})",
                     crate::tags::CHAT_KEYWORD,
                     LIVE.replace("{m}", "c"),
                 ),
                 [message_id],
-                |r| Ok(ChatNote { subject: r.get(0)?, text: r.get(1)?, reaction: r.get(2)? }),
+                |r| Ok((ChatNote { subject: r.get(0)?, name: None, text: r.get(1)?, reaction: r.get(2)? }, r.get::<_, i64>(3)?)),
             )
-            .optional()?)
+            .optional()?;
+        let Some((mut note, thread_id)) = note else { return Ok(None) };
+        note.name = chat_names(&db, Some(thread_id))?.remove(&thread_id);
+        Ok(Some(note))
     }
 
     /// The message of the conversation to mark as a chat, and a folder it's in: its newest
@@ -7705,6 +7770,92 @@ mod tests {
         let t = &store.list_threads(inbox, ThreadScope::default(), 0, 10).unwrap().threads[0];
         assert_eq!(t.message_count, 3);
         assert_eq!(t.participants, vec!["Jane M. Doe", "Jim Doe"], "Jane once, by the name she last wrote under");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_chats_own_name_stays_with_it_and_its_mail_keeps_the_subject() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let mk = |uid: u32, mid: &str, refs: &[&str]| HeaderRecord {
+            uid,
+            subject: "Quick question".into(),
+            from_addr: "jane.doe@example.net".into(),
+            message_id: Some(format!("{mid}@example.net")),
+            refs: (!refs.is_empty()).then(|| refs.iter().map(|r| format!("<{r}@example.net>")).collect::<Vec<_>>().join(" ")),
+            date: 1_700_000_000 + uid as i64,
+            keywords: vec![crate::tags::CHAT_KEYWORD.into()],
+            ..Default::default()
+        };
+        let add = |recs: &[HeaderRecord]| store.upsert_headers(acct.id, inbox, recs, &HashMap::new()).unwrap();
+        let thread = |uid: u32| store.message_thread_id(store.message_ids_for_uids(inbox, &[uid]).unwrap()[0]).unwrap().unwrap();
+        let names = || -> Vec<Option<String>> { store.list_chats(None, &[], 0, 10).unwrap().threads.into_iter().map(|t| t.chat_name).collect() };
+        let named = |s: &str| Some(s.to_string());
+        add(&[mk(1, "a", &[]), mk(2, "b", &["a"]), mk(3, "x", &[]), mk(4, "y", &["x"])]);
+        assert_eq!(names(), [None, None]);
+
+        // Named: only that one, its subject and its row in the folder as they were.
+        store.set_chat_name(thread(1), "  Summer house ").unwrap();
+        assert_eq!(names(), [None, named("Summer house")]);
+        assert_eq!(store.list_chats(None, &[], 0, 10).unwrap().threads[1].subject, "Quick question");
+        assert!(store.list_threads(inbox, ThreadScope::default(), 0, 10).unwrap().threads.iter().all(|t| t.subject == "Quick question" && t.chat_name.is_none()));
+        let note = store.chat_note(store.message_ids_for_uids(inbox, &[2]).unwrap()[0]).unwrap().unwrap();
+        assert_eq!((note.name, note.subject.as_str()), (named("Summer house"), "Quick question"), "a notification has both");
+        // Another name replaces it.
+        store.set_chat_name(thread(2), "Cabin").unwrap();
+        assert_eq!(names(), [None, named("Cabin")]);
+
+        // The message it's kept by gone (deleted for good): the replies refer to it still.
+        store.db().execute("DELETE FROM messages WHERE message_id='a@example.net'", []).unwrap();
+        assert_eq!(names(), [None, named("Cabin")]);
+        // Everything downloaded anew, the other way round, so with other ids: still that chat's.
+        store.db().execute("DELETE FROM messages", []).unwrap();
+        assert!(names().is_empty());
+        add(&[mk(13, "x", &[]), mk(14, "y", &["x"]), mk(12, "b", &["a"]), mk(11, "a", &[])]);
+        assert_eq!(names(), [None, named("Cabin")]);
+
+        // Read with every list of chats: from the names, by the indexes, never through all mail.
+        let plan: Vec<String> = store
+            .db()
+            .prepare(&format!("EXPLAIN QUERY PLAN {CHAT_NAMES}"))
+            .unwrap()
+            .query_map([None::<i64>], |r| r.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(!plan.iter().any(|s| s.starts_with("SCAN m") || s.starts_with("SCAN r")), "{plan:?}");
+
+        // Two named chats turn out to be one (a message refers to both): the name given last,
+        // though the other's conversation is the older.
+        store.set_chat_name(thread(13), "Boat").unwrap();
+        store.set_chat_name(thread(11), "Cabin").unwrap();
+        add(&[mk(15, "z", &["b", "y"])]);
+        assert_eq!(names(), [named("Cabin")]);
+        // Emptied: the subject again, not the other name.
+        store.set_chat_name(thread(15), " ").unwrap();
+        assert_eq!(names(), [None]);
+
+        // Gone with its account.
+        store.set_chat_name(thread(15), "Cabin").unwrap();
+        store.db().execute("DELETE FROM accounts WHERE id=?1", [acct.id]).unwrap();
+        assert_eq!(store.db().query_row("SELECT count(*) FROM chat_names", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_chat_with_no_message_id_says_why_it_has_no_name() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-no-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let err = store.set_chat_name(1, "Cabin").unwrap_err().to_string();
+        assert!(err.contains("Message-ID") && err.contains("no longer on this computer"), "{err}");
+        store.set_chat_name(1, "").unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

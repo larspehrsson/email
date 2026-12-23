@@ -595,6 +595,37 @@ const SCENES = [
     },
   },
   {
+    // Chats with the user's own names, one of them open, and Rename chat… on another's menu.
+    name: 'chat-rename',
+    query: '&chat',
+    async run({ page, shot }) {
+      for (const subject of ['Hike on Sunday?', 'Seed library', 'Saturday']) {
+        await page.click(`.row:has-text("${subject}")`);
+        await page.locator('.conv-head .reader-subject', { hasText: subject }).waitFor();
+        await page.locator('.chat-switch').click();
+        await page.locator('.chat-row').first().waitFor();
+      }
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 3);
+      const rename = async (subject, name) => {
+        await page.click(`.chat-list-row:has-text("${subject}")`, { button: 'right' });
+        await page.click('.ctx-menu [role="menuitem"]:has-text("Rename chat")');
+        await page.fill('.modal.prompt input', name);
+        await page.keyboard.press('Enter');
+        await page.locator('.chat-list-row', { hasText: name }).waitFor();
+      };
+      await rename('Hike on Sunday?', 'Hiking group');
+      await rename('Saturday', 'Farmers market');
+      await page.click('.chat-list-row:has-text("Farmers market")');
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.waitForTimeout(700);
+      await page.click('.chat-list-row:has-text("Seed library")', { button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      await shot(page);
+    },
+  },
+  {
     // A chat's picture, clicked: over the window.
     name: 'chat-picture',
     query: '&chat',

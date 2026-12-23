@@ -1115,6 +1115,8 @@ export function createMockBackend(): Backend {
   /** The messages marked as a chat (the core's `$chat` keyword, not a tag): one per chat (#131).
    *  Kept as the server keeps them: across reloads. */
   const chatMarks = new Set<number>(JSON.parse(localStorage.getItem('mock.chatMarks') ?? '[]') as number[]);
+  /** The user's names for chats: by the first message's id (the core: its Message-ID). */
+  const chatNames = new Map<number, string>(JSON.parse(localStorage.getItem('mock.chatNames') ?? '[]') as [number, string][]);
   const saveChatMarks = () => localStorage.setItem('mock.chatMarks', JSON.stringify([...chatMarks]));
   const live = (m: MessageSummary) => !['trash', 'junk'].includes(folders.get(m.folderId)?.role ?? '');
   /** As the core's NOT_DRAFT: a chat's order, newest message and mark leave drafts out (#164). */
@@ -3036,7 +3038,7 @@ export function createMockBackend(): Backend {
         .sort((a, b) => b.newest.date - a.newest.date || b.tid - a.tid);
       return {
         total: rows.length,
-        threads: rows.slice(offset, offset + limit).map((r) => ({ ...threadSummary(r.tid, r.folderId, r.newest, 'all', false, said), date: r.newest.date })),
+        threads: rows.slice(offset, offset + limit).map((r) => ({ ...threadSummary(r.tid, r.folderId, r.newest, 'all', false, said), date: r.newest.date, chatName: chatNames.get(threadMembers(r.tid)[0]!.id) ?? null })),
       };
     },
     async set_chat({ threadId, on }) {
@@ -3050,6 +3052,14 @@ export function createMockBackend(): Backend {
       } else members.forEach((m) => chatMarks.delete(m.id));
       saveChatMarks();
       emit('messages-changed', { folderIds: [...new Set(members.map((m) => m.folderId))] });
+    },
+    async set_chat_name({ threadId, name }) {
+      await sleep(4);
+      const first = threadMembers(threadId)[0];
+      if (!first) throw "This chat can't be renamed: a name is kept by a message's Message-ID, and none of its messages has one, or they're no longer on this computer.";
+      if (name.trim()) chatNames.set(first.id, name.trim());
+      else chatNames.delete(first.id);
+      localStorage.setItem('mock.chatNames', JSON.stringify([...chatNames]));
     },
     async get_message({ id, allowRemote }) {
       bodiesRead.add(id);

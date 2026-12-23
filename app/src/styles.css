@@ -1832,6 +1832,21 @@ body.resizing iframe {
   outline: none;
   box-shadow: var(--focus-ring);
 }
+/* Rename, by the name: its room always kept, itself there with the pointer or the keyboard. */
+.chat-rename {
+  flex: none;
+  margin-right: -8px;
+  opacity: 0;
+}
+.conv-title:hover .chat-rename,
+.chat-rename:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .chat-rename {
+    opacity: 1;
+  }
+}
 /* It reads like a chat: offered, quietly (the label at full strength; blue only when on). */
 .chat-switch.suggest {
   color: var(--text);
@@ -2837,7 +2852,8 @@ body.resizing iframe {
   color: var(--rs-text, var(--text));
   cursor: default;
 }
-.chat-list-row:hover {
+.chat-list-row:hover,
+.chat-list-row.menu-target {
   background: var(--row-bg, var(--bg-subtle));
 }
 .chat-list-text {
