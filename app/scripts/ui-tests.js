@@ -12317,7 +12317,8 @@ describe('on a phone', () => {
       await page.waitForSelector('.phone-back');
       assert.equal((await reader(page).textContent()).trim(), subject);
       const { width } = await page.locator('.reader').first().boundingBox();
-      assert.equal(width, PHONE.width, 'the message has the whole width');
+      // (Rounded: while it slides in, Chrome gives it a millionth more or less.)
+      assert.equal(Math.round(width), PHONE.width, 'the message has the whole width');
       // The phone's own Back, then the arrow.
       await page.goBack();
       await listOnTop(page);
