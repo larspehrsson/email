@@ -7423,6 +7423,33 @@ describe('outlook contacts', () => {
     }
   });
 
+  test('Sync now in the Settings window: a category added in Outlook shows in the main window\'s address book', async () => {
+    const { page, errors, context, close } = await start();
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      const field = await services(page);
+      await field.getByRole('button', { name: 'Connect…' }).click();
+      await field.locator('.gc-linked').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      await page.locator('.sidebar .ct-source', { hasText: 'Customers' }).waitFor();
+      const other = await context.newPage();
+      other.on('pageerror', (e) => errors.push(e.message));
+      await other.goto(base + '?demo&shared');
+      await other.locator('.sidebar .ct-source').first().waitFor();
+      await other.waitForTimeout(500); // (its own sync on starting)
+      await other.keyboard.press('ControlOrMeta+,');
+      const there = await services(other);
+      await page.evaluate(() => localStorage.setItem('mock.categoryThere', JSON.stringify({ name: 'Jim Doe', category: 'Favorites' })));
+      await there.getByRole('button', { name: 'Sync now' }).click();
+      await page.locator('.sidebar .ct-source', { hasText: 'Favorites' }).waitFor({ timeout: 5000 });
+      assert.deepEqual(await page.locator('.ct-row', { hasText: 'Jim Doe' }).locator('.ct-chip').allTextContents(), ['Favorites']);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('refused (an organization that needs an administrator): says so on the account, and nothing is linked', async () => {
     const { page, errors, close } = await start();
     try {

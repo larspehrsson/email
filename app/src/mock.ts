@@ -3272,6 +3272,17 @@ export function createMockBackend(): Backend {
           sent = true;
         }
       }
+      // For the tests: a category given to a contact in Outlook since the last sync.
+      const there = JSON.parse(localStorage.getItem('mock.categoryThere') ?? 'null') as { name: string; category: string } | null;
+      const theirs = there && all.find((c) => c.name === there.name);
+      if (there && theirs) {
+        localStorage.removeItem('mock.categoryThere');
+        const resource = `category/${there.category}`;
+        theirs.groups = [...(theirs.groups ?? []), resource];
+        const l = st.links.find((x) => x.accountId === theirs.google);
+        if (l) l.groups = [...l.groups, { resource, name: there.category }];
+        sent = true;
+      }
       if (sent) localStorage.setItem('mock.cards', JSON.stringify(all));
       for (const l of st.links) {
         l.synced = Math.floor(Date.now() / 1000);

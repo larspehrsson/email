@@ -36,7 +36,8 @@ export function syncGoogle(accountId?: number): Promise<void> {
     if (!s || s.links.length === 0) return;
     const changed = await api.googleSync(accountId ?? null).catch(() => false);
     if (changed) await reloadCards();
-    await reloadGoogleStatus(false);
+    // The other windows too: their groups, and when it was synced (Sync now is in Settings').
+    await reloadGoogleStatus();
   };
   const mine: Promise<void> = (running ?? Promise.resolve()).then(go, go).finally(() => {
     // Only the last one queued clears it: one still waiting behind this keeps its place.
