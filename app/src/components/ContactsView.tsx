@@ -56,6 +56,12 @@ const shown = createRoot(() =>
 
 const key = (c: Card | null) => JSON.stringify(c);
 const dirty = () => !!form() && key(form()) !== saved();
+/** Something written and not saved: kept while another view is open. (Not a new contact with
+ *  nothing in it yet.) */
+const unfinished = () => {
+  const f = form();
+  return !!f && dirty() && (f.id !== 0 || [f.name, f.company, f.notes, ...f.emails, ...f.phones].some((x) => x.trim()));
+};
 function choose(c: Card | null) {
   const copy = c ? { ...c, emails: c.emails.length ? [...c.emails] : [''], phones: [...c.phones] } : null;
   batch(() => {
@@ -188,13 +194,18 @@ export function ContactsSession() {
   onMount(() => {
     batch(() => {
       setQuery('');
-      choose(null);
+      if (!unfinished()) choose(null);
     });
     // Opening it brings in what changed in Google meanwhile.
     void reloadGoogleStatus(false).then(() => syncGoogle());
-    void loadCards().then(() => {
+    void loadCards().then(async () => {
       const o = opening();
       setOpening(null);
+      // Left with something unsaved: still there, unless someone else is asked for and it may go.
+      if (unfinished()) {
+        if (!o || ('id' in o && o.id === form()?.id)) return;
+        if (!(await confirmDialog(t('addressBook.leaveConfirm'), t('addressBook.leave')))) return;
+      }
       if (o && 'id' in o) choose(cards().find((c) => c.id === o.id) ?? null);
       else if (o) startNew(o.name, o.email);
       else if (cards().length) choose(cards()[0]!);

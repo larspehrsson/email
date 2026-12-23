@@ -9778,6 +9778,45 @@ describe('address book', () => {
     }
   });
 
+  test('a contact not saved yet is still there after going to Mail, and asked about before another is opened', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const go = (name) => page.locator(`.sidebar-top-btns button[aria-label="${name}"]`).click();
+      await page.locator('.folder-layer .row').first().click();
+      await page.keyboard.press('ControlOrMeta+2');
+      await page.locator('.sp-card', { hasText: 'Add to contacts' }).waitFor();
+      await go('Address book');
+      await page.locator('button[aria-label="New contact"]').click();
+      await page.locator('.ct-big').fill('Jane Doe');
+      await page.locator('input[aria-label="Email 1"]').fill('jane.doe@example.com');
+      await go('Mail');
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
+      await go('Address book');
+      await page.waitForTimeout(200);
+      assert.equal(await page.locator('.ct-big').inputValue(), 'Jane Doe');
+      assert.equal(await page.locator('input[aria-label="Email 1"]').inputValue(), 'jane.doe@example.com');
+      // Another one, from the Sender panel: asked first. Canceled, hers stays.
+      await go('Mail');
+      await page.locator('.sp-card', { hasText: 'Add to contacts' }).click();
+      const ask = page.locator('.modal.confirm');
+      await ask.getByText('Leave without saving your changes?').waitFor();
+      await ask.getByRole('button', { name: 'Cancel' }).click();
+      assert.equal(await page.locator('.ct-big').inputValue(), 'Jane Doe');
+      // Saved, it's an ordinary contact.
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.locator('.ct-row', { hasText: 'Jane Doe' }).waitFor();
+      await go('Mail');
+      await page.locator('.sp-card', { hasText: 'Add to contacts' }).click();
+      await page.locator('.ct-big').waitFor();
+      await page.waitForTimeout(200);
+      assert.equal(await ask.count(), 0);
+      assert.notEqual(await page.locator('.ct-big').inputValue(), 'Jane Doe');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Esc stays in the address book, with what was being written', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
