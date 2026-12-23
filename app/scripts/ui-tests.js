@@ -11462,6 +11462,8 @@ describe('a conversation as a chat', () => {
     page.locator('.chat-row').evaluateAll((rows) => rows.map((r) => [r.classList.contains('mine') ? 'me' : 'them', r.querySelector('.chat-bubble').innerText.trim()]));
   const openChat = async (page, subject) => {
     await page.locator('.row', { hasText: subject }).first().click();
+    // (Its own switch, not that of the one open before it.)
+    await page.locator('.conv-head .reader-subject', { hasText: subject }).waitFor();
     await page.locator('.conv-head .chat-switch').click();
     await page.locator('.chat-row').first().waitFor();
     await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
