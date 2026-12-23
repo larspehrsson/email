@@ -1099,6 +1099,13 @@ function AccountPage(props: { d: AccountDetails }) {
                 </Field>
               )}
             </Show>
+            <Show when={account()?.auth === 'microsoft' && account()?.sharedOf == null ? account() : undefined}>
+              {(a) => (
+                <Field label={t('settings.account.outlookContacts')}>
+                  <GoogleContactsField account={a()} />
+                </Field>
+              )}
+            </Show>
             <Show when={account()?.auth === 'microsoft' ? account() : undefined}>
               {(a) => <GraphField account={a()} onMessage={setMsg} />}
             </Show>

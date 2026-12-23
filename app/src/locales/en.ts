@@ -149,6 +149,7 @@ export const en = {
         about: 'about {size}',
       },
       googleContacts: 'Google Contacts',
+      outlookContacts: 'Outlook contacts',
       mailWay: {
         label: 'Mail through',
         graph: 'Microsoft Graph',
@@ -222,7 +223,7 @@ export const en = {
       senderPictures: 'Sender pictures',
       pictures: {
         off: { label: 'Off', note: 'Initials only.' },
-        contacts: { label: 'Your contacts’ photos', note: 'Your Google contacts’ own photos. No sender’s website is contacted.' },
+        contacts: { label: 'Your contacts’ photos', note: 'Your Google and Outlook contacts’ own photos. No sender’s website is contacted.' },
         known: {
           label: 'And companies you write to',
           note: 'Also the logos of companies where you’ve written to someone, or have someone in your address book, from their own website, once.',
@@ -1755,7 +1756,7 @@ export const en = {
     asks: '{client} asks:',
     dont: "Don't",
   },
-  /** Settings › Accounts: an account's Google Contacts row, and the user's own Google OAuth client. */
+  /** Settings › Accounts: an account's Google Contacts or Outlook contacts row, and the user's own Google OAuth client. */
   googleContacts: {
     /** How long ago the contacts were synced ("· synced {when}"). */
     ago: {
@@ -1778,9 +1779,16 @@ export const en = {
     },
     waiting: 'Waiting for the sign-in in your browser…',
     syncing: 'Syncing…',
+    /** Under `waiting`, for Outlook contacts: some organizations allow it only with approval. */
+    outlookApproval: 'If Microsoft says an administrator has to approve this, ask yours, or cancel: your mail isn’t affected.',
     /** Signed in to Google with another address than the account's. */
     connectedAs: 'Connected as {email}, not {account}.',
     disconnectConfirm: { other: "Stop syncing {email}'s contacts? Its {count} contacts leave this address book; nothing changes in Google." },
+    /** Outlook's, for a Microsoft account. */
+    disconnectOutlook: {
+      one: "Stop syncing {email}'s contacts? Its {count} contact leaves this address book; nothing changes in Outlook.",
+      other: "Stop syncing {email}'s contacts? Its {count} contacts leave this address book; nothing changes in Outlook.",
+    },
     disconnect: 'Disconnect',
     notConnected: 'Not connected',
     connect: 'Connect…',
@@ -1995,18 +2003,23 @@ export const en = {
     saveIn: 'Save in',
     thisComputer: 'This computer',
     googleContacts: 'Google Contacts · {email}',
+    outlookContacts: 'Outlook contacts · {email}',
     company: 'Company',
     email: 'Email',
     /** The contact's first, second… address, for screen readers. */
     emailN: 'Email {n}',
     removeEmail: 'Remove email {n}',
     addAddress: '+ Add an address',
+    /** In `addAddress`'s place, once an Outlook contact has them all. */
+    outlookEmails: 'Outlook keeps up to {count} addresses.',
     phone: 'Phone',
     phoneN: 'Phone {n}',
     removePhone: 'Remove phone {n}',
     addPhone: '+ Add a phone number',
-    /** What Google has beyond these fields, shown only. */
+    outlookPhones: 'Outlook keeps up to {count} phone numbers.',
+    /** What Google (or Outlook) has beyond these fields, shown only. */
     fromGoogle: 'From Google Contacts',
+    fromOutlook: 'From Outlook',
     address: 'Address',
     birthday: 'Birthday',
     /** A date without Google's own name for it (an anniversary has one). */
@@ -2015,6 +2028,7 @@ export const en = {
     website: 'Website',
     chat: 'Chat',
     editInGoogle: 'Edit more in Google Contacts ↗',
+    editInOutlook: 'Edit more in Outlook ↗',
     notes: 'Notes',
     write: 'Write',
     showMail: 'Show mail',
@@ -2028,8 +2042,9 @@ export const en = {
     /** In `deleteConfirm`'s place of a name, for a contact without one. */
     thisContact: 'this contact',
     deleteConfirm: 'Delete {name} from the address book?',
-    /** {account} is the Google account it's in. */
+    /** {account} is the account it's in. */
     deleteGoogle: "Delete {name}? They're deleted from Google Contacts ({account}) too.",
+    deleteOutlook: "Delete {name}? They're deleted from Outlook ({account}) too.",
     /** Whose contacts: in the sidebar, or a column of the address book. */
     sources: {
       label: 'Contact groups',

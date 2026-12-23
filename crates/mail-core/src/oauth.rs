@@ -18,6 +18,10 @@ use tokio::net::{TcpListener, TcpStream};
 /// The app's registration in Microsoft Entra (multitenant + personal accounts, public client,
 /// redirect `http://localhost`). Not a secret: it only names the app on the consent screen.
 pub const MICROSOFT_CLIENT_ID: &str = "63148c30-ac9b-4082-a4c8-9f9f0624564b";
+/// A Microsoft account's contacts (`ocontacts`): a sign-in of their own, asked for when they're
+/// connected, so an organization that keeps this for its administrator doesn't stop the mail.
+pub const MICROSOFT_CONTACTS_SCOPES: &str = "https://graph.microsoft.com/Contacts.ReadWrite offline_access openid email";
+
 const MICROSOFT_AUTHORIZE: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
 const MICROSOFT_TOKEN_HOST: &str = "login.microsoftonline.com";
 const MICROSOFT_TOKEN_PATH: &str = "/common/oauth2/v2.0/token";
@@ -284,13 +288,18 @@ fn page(outcome: Outcome, heading: &str, text: &str) -> String {
 
 /// Trade the browser's code for tokens.
 pub async fn microsoft_exchange(code: &str, verifier: &str, redirect: &str) -> Result<Tokens> {
+    microsoft_exchange_for(code, verifier, redirect, MICROSOFT_SCOPES).await
+}
+
+/// [`microsoft_exchange`], for an access token for these `scopes` (one resource).
+pub async fn microsoft_exchange_for(code: &str, verifier: &str, redirect: &str, scopes: &str) -> Result<Tokens> {
     token_request(&[
         ("client_id", MICROSOFT_CLIENT_ID),
         ("grant_type", "authorization_code"),
         ("code", code),
         ("redirect_uri", redirect),
         ("code_verifier", verifier),
-        ("scope", MICROSOFT_SCOPES),
+        ("scope", scopes),
     ])
     .await
 }
@@ -613,6 +622,11 @@ pub fn graph_key(email: &str) -> String {
     format!("{email}#graph")
 }
 
+/// Where the refresh token of an account's Outlook contacts is kept (`MICROSOFT_CONTACTS_SCOPES`).
+pub fn contacts_key(email: &str) -> String {
+    format!("{email}#contacts")
+}
+
 /// Where an account signed in with Google keeps the client it signed in with: its refresh token
 /// works only with that one, whatever client Settings has later.
 pub fn google_client_key(email: &str) -> String {
@@ -660,6 +674,11 @@ impl Session {
     /// (`graph_key`; an account set up before there was one starts from the mail one, once).
     pub fn graph(email: &str, store: Arc<dyn TokenStore>) -> Session {
         Self::with(email, graph_key(email), store, Issuer::Microsoft(GRAPH_SCOPES))
+    }
+
+    /// A Microsoft account's contacts, from the refresh token of their own sign-in.
+    pub fn contacts(email: &str, store: Arc<dyn TokenStore>) -> Session {
+        Self::with(email, contacts_key(email), store, Issuer::Microsoft(MICROSOFT_CONTACTS_SCOPES))
     }
 
     /// A session from the same refresh token for other Microsoft `scopes` (Graph's, for

@@ -9,15 +9,15 @@ import { intlLocale, t } from '../locales';
 import { accounts, setMainView, setSearchQuery, setSearchScope } from '../state';
 import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
-import { googleStatus, reloadGoogleStatus, syncGoogle, syncGoogleSoon } from '../lib/googleContacts';
+import { googleStatus, isOutlook, OUTLOOK_MAX, reloadGoogleStatus, syncGoogle, syncGoogleSoon } from '../lib/googleContacts';
 import { confirmDialog } from './Actions';
 import { CloseIcon, PeopleIcon, PlusIcon } from './Icons';
 import { focusSearch } from './SearchBar';
 
 // The address book, a view of its own: everyone kept, searchable, in the list pane
 // (`ContactList`); the one chosen in the reader pane (`ContactCard`), to change, write to, or
-// see their mail. With Google Contacts linked, the sidebar chooses whose
-// (lib/contactSources): everyone, one account's, one of its groups (as in Google Contacts), or
+// see their mail. With Google or Outlook contacts linked, the sidebar chooses whose
+// (lib/contactSources): everyone, one account's, one of its groups (Outlook's categories), or
 // the contacts kept only on this computer.
 
 /** A contact to show when the view opens (e.g. "In contacts" in the sender panel), or a new one
@@ -89,8 +89,8 @@ async function pick(c: Card) {
 
 const set = (patch: Partial<Card>) => form() && setForm({ ...form()!, ...patch });
 
-// What Google has beyond these fields (photo, title, addresses, birthday…), for a Google
-// contact: shown, and edited in Google. Fetched again only when another contact is chosen.
+// What Google or Outlook has beyond these fields (photo, title, addresses, birthday…), for a
+// contact of theirs: shown, and edited there. Fetched again only when another contact is chosen.
 // A resource keeps its last value while it has nothing to fetch (a new contact) or is
 // fetching another's: shown only when it's this contact's.
 const [fetched] = createRoot(() =>
@@ -103,7 +103,7 @@ const details = () => {
   const f = fetched();
   return f && form()?.google != null && f.id === form()?.id ? f.d : null;
 };
-/** Google's kind ("Mobile", "Work") for an address or number as typed here. */
+/** Google's or Outlook's kind ("Mobile", "Work") for an address or number as typed here. */
 const kindOf = (list: Labeled[] | undefined, value: string) => {
   const v = value.trim().toLowerCase();
   const plain = (s: string) => s.replace(/[^\d+]/g, '');
@@ -143,7 +143,7 @@ async function remove() {
   if (!f) return;
   const who = f.name || f.company || f.emails[0] || t('addressBook.thisContact');
   const there = f.google != null ? googleEmail(f.google) : null;
-  const text = there ? t('addressBook.deleteGoogle', { name: who, account: there }) : t('addressBook.deleteConfirm', { name: who });
+  const text = there ? t(isOutlook(f.google) ? 'addressBook.deleteOutlook' : 'addressBook.deleteGoogle', { name: who, account: there }) : t('addressBook.deleteConfirm', { name: who });
   if (f.id && !(await confirmDialog(text, t('addressBook.delete')))) return;
   try {
     if (f.id) await api.deleteCard(f.id);
@@ -157,10 +157,14 @@ async function remove() {
 const addresses = () => (form()?.emails ?? []).map((e) => e.trim()).filter(Boolean);
 const googleEmail = (accountId: number) =>
   googleStatus()?.links.find((l) => l.accountId === accountId)?.googleEmail ?? accounts()?.find((a) => a.id === accountId)?.email ?? 'Google';
+/** Where a linked account's contacts are kept: "Google Contacts · john.doe@example.com". */
+const keptIn = (accountId: number) => t(isOutlook(accountId) ? 'addressBook.outlookContacts' : 'addressBook.googleContacts', { email: googleEmail(accountId) });
+/** Whether the contact has room for another address or phone number (Outlook's have a few places). */
+const roomFor = (what: 'emails' | 'phones') => !isOutlook(form()?.google) || form()![what].length < OUTLOOK_MAX[what];
 // The browser may be signed in to several Google accounts: open the contact in the one it's in.
 const googleHref = (href: string) => {
   const g = form()?.google;
-  if (g == null) return href;
+  if (g == null || isOutlook(g)) return href;
   const email = googleEmail(g);
   return email.includes('@') ? `${href}?authuser=${encodeURIComponent(email)}` : href;
 };
@@ -330,7 +334,7 @@ export function ContactCard() {
               <span>{t('addressBook.savedIn')}</span>
               <Show
                 when={f().id === 0 && (googleStatus()?.links.length ?? 0) > 0}
-                fallback={<span class="ct-where-text">{f().google != null ? t('addressBook.googleContacts', { email: googleEmail(f().google!) }) : t('addressBook.thisComputer')}</span>}
+                fallback={<span class="ct-where-text">{f().google != null ? keptIn(f().google!) : t('addressBook.thisComputer')}</span>}
               >
                 <Select
                   class="ct-save-in"
@@ -338,7 +342,7 @@ export function ContactCard() {
                   value={f().google ?? null}
                   options={[
                     { value: null, label: t('addressBook.thisComputer') },
-                    ...(googleStatus()?.links ?? []).map((l) => ({ value: l.accountId as number | null, label: t('addressBook.googleContacts', { email: l.googleEmail }) })),
+                    ...(googleStatus()?.links ?? []).map((l) => ({ value: l.accountId as number | null, label: keptIn(l.accountId) })),
                   ]}
                   onChange={(google) => set({ google })}
                 />
@@ -370,9 +374,11 @@ export function ContactCard() {
                     </div>
                   )}
                 </Index>
-                <button class="link-btn ct-add" onClick={() => set({ emails: [...f().emails, ''] })}>
-                  {t('addressBook.addAddress')}
-                </button>
+                <Show when={roomFor('emails')} fallback={<span class="ct-add ct-full">{t('addressBook.outlookEmails', { count: OUTLOOK_MAX.emails })}</span>}>
+                  <button class="link-btn ct-add" onClick={() => set({ emails: [...f().emails, ''] })}>
+                    {t('addressBook.addAddress')}
+                  </button>
+                </Show>
               </div>
             </div>
             <div class="ct-field">
@@ -395,14 +401,16 @@ export function ContactCard() {
                     </div>
                   )}
                 </Index>
-                <button class="link-btn ct-add" onClick={() => set({ phones: [...f().phones, ''] })}>
-                  {t('addressBook.addPhone')}
-                </button>
+                <Show when={roomFor('phones')} fallback={<span class="ct-add ct-full">{t('addressBook.outlookPhones', { count: OUTLOOK_MAX.phones })}</span>}>
+                  <button class="link-btn ct-add" onClick={() => set({ phones: [...f().phones, ''] })}>
+                    {t('addressBook.addPhone')}
+                  </button>
+                </Show>
               </div>
             </div>
             <Show when={googleExtras() && details()}>
               {(d) => (
-                <div class="ct-google-more" aria-label={t('addressBook.fromGoogle')}>
+                <div class="ct-google-more" aria-label={t(isOutlook(f().google) ? 'addressBook.fromOutlook' : 'addressBook.fromGoogle')}>
                   <For each={d().addresses}>
                     {(a) => (
                       <div class="ct-field ct-ro">
@@ -473,7 +481,7 @@ export function ContactCard() {
                 <div class="ct-field ct-ro">
                   <span />
                   <a class="ct-google-link" href={googleHref(href())} target="_blank" rel="noopener noreferrer">
-                    {t('addressBook.editInGoogle')}
+                    {t(isOutlook(f().google) ? 'addressBook.editInOutlook' : 'addressBook.editInGoogle')}
                   </a>
                 </div>
               )}

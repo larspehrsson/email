@@ -317,7 +317,7 @@ CREATE TABLE IF NOT EXISTS address_book (
     updated INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
--- Google Contacts linked to an account (crate::gcontacts): who signed in, where the last sync
+-- Google Contacts linked to an account (crate::gcontacts; a Microsoft account: Outlook's): who signed in, where the last sync
 -- left off, when, and what went wrong.
 CREATE TABLE IF NOT EXISTS google_links (
     account_id   INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
@@ -6420,9 +6420,13 @@ impl Store {
         let db = self.rdb();
         let mut stmt = db.prepare_cached(
             "SELECT b.id, b.name, b.emails, b.phones, b.company, b.notes, l.account_id,
-                    (SELECT json_group_array(json_extract(m.value, '$.contactGroupMembership.contactGroupResourceName'))
-                     FROM json_each(l.raw, '$.memberships') m
-                     WHERE json_extract(m.value, '$.contactGroupMembership.contactGroupResourceName') IS NOT NULL)
+                    -- As gcontacts::groups_of: Google's memberships, Outlook's categories
+                    (SELECT json_group_array(g) FROM (
+                       SELECT json_extract(m.value, '$.contactGroupMembership.contactGroupResourceName') AS g
+                       FROM json_each(l.raw, '$.memberships') m
+                       UNION ALL
+                       SELECT 'category/' || c.value FROM json_each(l.raw, '$.categories') c)
+                     WHERE g IS NOT NULL)
              FROM address_book b LEFT JOIN card_links l ON l.card_id = b.id
              WHERE ?1 IS NULL OR b.id = ?1",
         )?;
@@ -6466,7 +6470,7 @@ impl Store {
         Ok(self.cards_where(Some(id))?.into_iter().next())
     }
 
-    // ---- Google Contacts (crate::gcontacts) --------------------------------------------------
+    // ---- Google Contacts, and Outlook's (crate::gcontacts, crate::ocontacts) --------------------------------------------------
 
     pub fn google_links(&self) -> Result<Vec<crate::gcontacts::GoogleLink>> {
         let links = self.google_links_only()?;
@@ -6483,13 +6487,15 @@ impl Store {
         let db = self.rdb();
         let mut stmt = db.prepare_cached(
             "SELECT g.account_id, g.google_email, g.sync_token, g.synced, g.error,
-                    (SELECT count(*) FROM card_links l WHERE l.account_id = g.account_id)
+                    (SELECT count(*) FROM card_links l WHERE l.account_id = g.account_id),
+                    (SELECT a.auth FROM accounts a WHERE a.id = g.account_id) = 'microsoft'
              FROM google_links g ORDER BY g.account_id",
         )?;
         Ok(stmt
             .query_map([], |r| {
                 Ok(crate::gcontacts::GoogleLink {
                     account_id: r.get(0)?,
+                    kind: if r.get::<_, Option<bool>>(6)?.unwrap_or(false) { crate::gcontacts::LinkKind::Outlook } else { crate::gcontacts::LinkKind::Google },
                     google_email: r.get(1)?,
                     sync_token: r.get(2)?,
                     synced: r.get(3)?,

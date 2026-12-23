@@ -1,7 +1,7 @@
-// Whose contacts the address book lists: everyone, a linked Google account's, one of its
-// groups (as in Google Contacts), or the ones kept only on this computer. Chosen in the
+// Whose contacts the address book lists: everyone, a linked Google or Microsoft account's,
+// one of its groups (as in Google Contacts; Outlook's categories), or the ones kept only on this computer. Chosen in the
 // sidebar while the address book is open (or, with the sidebar as a rail, on the rail), and
-// kept between visits. With no Google account linked there's nothing to choose: the sidebar
+// kept between visits. With no account linked there's nothing to choose: the sidebar
 // holds the address book's list instead, and the rail nothing.
 
 import { createMemo, createRoot, createSignal } from 'solid-js';
@@ -45,12 +45,12 @@ export function setSource(s: Source): void {
   }
 }
 
-/** The Google accounts linked to their contacts (with their groups). */
+/** The accounts linked to their Google or Outlook contacts (with their groups). */
 export const contactLinks = () => googleStatus()?.links ?? [];
 /** Whether there's more than everyone to choose from. */
 export const sourcesToChoose = () => contactLinks().length > 0;
 
-/** The source chosen, if it's still there (an account unlinked, a group deleted in Google: all). */
+/** The source chosen, if it's still there (an account unlinked, a group deleted there: all). */
 export const where = createRoot(() =>
   createMemo<Source>(() => {
     const s = source();

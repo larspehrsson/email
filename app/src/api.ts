@@ -177,10 +177,13 @@ export const api = {
   setGoogleClient: (id: string | null, secret: string | null): Promise<void> => call('set_google_client', { id, secret }),
   /** Browser sign-in, then a first sync; the Google address signed in with. */
   googleConnect: (accountId: number): Promise<string> => call('google_connect', { accountId }),
+  /** Stop syncing an account's contacts, Google's or Outlook's: they leave the address book. */
   googleDisconnect: (accountId: number): Promise<void> => call('google_disconnect', { accountId }),
-  /** Sync one account's Google contacts (null: all); whether anything changed here. */
+  /** A Microsoft account's Outlook contacts: browser sign-in for them alone, then a first sync. */
+  outlookContactsConnect: (accountId: number): Promise<void> => call('outlook_contacts_connect', { accountId }),
+  /** Sync one account's Google or Outlook contacts (null: all); whether anything changed here. */
   googleSync: (accountId: number | null): Promise<boolean> => call('google_sync', { accountId }),
-  /** A Google contact's photo, title, addresses, birthday…; null for one kept only here. */
+  /** A Google or Outlook contact's photo, title, addresses, birthday…; null for one kept only here. */
   contactDetails: (cardId: number): Promise<ContactDetails | null> => call('contact_details', { cardId }),
   setAccountLogo: (accountId: number, dataUrl: string | null): Promise<void> => call('set_account_logo', { accountId, dataUrl }),
   /** A sender's picture (data: URL) from their domain; null when there's none. */

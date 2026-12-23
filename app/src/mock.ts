@@ -796,9 +796,9 @@ export function createMockBackend(): Backend {
       return { clientId: null, builtIn: false, links: [] };
     }
   };
-  /** The made-up photo Google has of one contact (Olivia Hart): a coloured circle. */
+  /** The made-up photo Google has of one contact (Olivia Hart), and Outlook of another: a coloured circle. */
   const contactPhoto = (c: Card): string | null =>
-    c.google != null && c.name === 'Olivia Hart'
+    c.google != null && (c.name === 'Olivia Hart' || c.name === 'Mary Major')
       ? 'data:image/svg+xml;base64,' +
         btoa('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="#c2410c"/><circle cx="48" cy="38" r="18" fill="#fde7d9"/><rect x="20" y="62" width="56" height="40" rx="28" fill="#fde7d9"/></svg>')
       : null;
@@ -3189,9 +3189,30 @@ export function createMockBackend(): Backend {
       ];
       const added = people.map(([name, email, company, groups]) => ({ id: next++, name, emails: [email], phones: [], company, notes: '', google: accountId, groups }));
       localStorage.setItem('mock.cards', JSON.stringify([...all, ...added]));
-      st.links = [...st.links.filter((l) => l.accountId !== accountId), { accountId, googleEmail: email, synced: Math.floor(Date.now() / 1000), error: null, count: added.length, groups }];
+      st.links = [...st.links.filter((l) => l.accountId !== accountId), { accountId, kind: 'google', googleEmail: email, synced: Math.floor(Date.now() / 1000), error: null, count: added.length, groups }];
       localStorage.setItem('mock.google', JSON.stringify(st));
       return email;
+    },
+    async outlook_contacts_connect({ accountId }) {
+      await sleep(300); // the browser sign-in
+      const acc = accounts.find((a) => a.id === accountId);
+      if (acc?.auth !== 'microsoft' || acc.sharedOf != null) throw 'Only an account signed in with Microsoft has Outlook contacts to connect.';
+      if (localStorage.getItem('mock.outlookRefused'))
+        throw "Outlook contacts aren't connected: Microsoft: access_denied. If you didn't turn it down yourself, your organization may need its administrator to approve Email's access to contacts (Microsoft Graph's Contacts.ReadWrite). Your mail isn't affected.";
+      const st = googleLoad();
+      // Made up: Outlook's, in its categories.
+      const all = cardsLoad().filter((c) => c.google !== accountId);
+      let next = Math.max(0, ...all.map((c) => c.id)) + 1;
+      const groups = ['Customers', 'Suppliers'].map((name) => ({ resource: `category/${name}`, name }));
+      const people: [string, string[], string, string[]][] = [
+        ['Mary Major', ['mary.major@example.com', 'mary@example.org'], 'Example Tools', ['category/Customers']],
+        ['Richard Roe', ['richard.roe@example.net'], 'Example Freight', ['category/Suppliers']],
+        ['Jim Doe', ['jim.doe@example.org'], '', []],
+      ];
+      const added = people.map(([name, emails, company, groups]) => ({ id: next++, name, emails, phones: [], company, notes: '', google: accountId, groups }));
+      localStorage.setItem('mock.cards', JSON.stringify([...all, ...added]));
+      st.links = [...st.links.filter((l) => l.accountId !== accountId), { accountId, kind: 'outlook', googleEmail: acc.email, synced: Math.floor(Date.now() / 1000), error: null, count: added.length, groups }];
+      localStorage.setItem('mock.google', JSON.stringify(st));
     },
     async google_disconnect({ accountId }) {
       await sleep(3);
@@ -3205,6 +3226,20 @@ export function createMockBackend(): Backend {
       const c = cardsLoad().find((x) => x.id === cardId);
       if (!c || c.google == null) return null;
       const none = { photo: null, title: '', department: '', nicknames: [], emails: [], phones: [], addresses: [], birthday: null, events: [], websites: [], relations: [], chat: [], link: null };
+      if (googleLoad().links.some((l) => l.accountId === c.google && l.kind === 'outlook')) {
+        const link = 'https://outlook.office.com/people/';
+        if (c.name !== 'Mary Major') return { ...none, link };
+        return {
+          ...none,
+          photo: contactPhoto(c),
+          title: 'Purchasing',
+          department: 'Operations',
+          phones: [{ value: '+1 503 555 0171', label: 'Mobile' }],
+          addresses: [{ value: '4 Sample Rd\nPortland, ME 04101\nUSA', label: 'Business' }],
+          birthday: { year: 1980, month: 3, day: 9 },
+          link,
+        };
+      }
       if (c.name !== 'Olivia Hart') return { ...none, link: `https://contacts.google.com/person/c${cardId}` };
       // A made-up photo, and the rest of what Google might have.
       return {
@@ -3232,7 +3267,7 @@ export function createMockBackend(): Backend {
       const all = cardsLoad();
       let sent = false;
       for (const c of all) {
-        if (c.google != null && st.links.some((l) => l.accountId === c.google) && !(c.groups ?? []).includes('contactGroups/myContacts')) {
+        if (c.google != null && st.links.some((l) => l.accountId === c.google && l.kind !== 'outlook') && !(c.groups ?? []).includes('contactGroups/myContacts')) {
           c.groups = ['contactGroups/myContacts', ...(c.groups ?? [])];
           sent = true;
         }
@@ -3704,15 +3739,16 @@ export function createMockBackend(): Backend {
         phones: card.phones.map((p) => p.trim()).filter(Boolean),
       };
       if (!c.name && !c.company && !c.emails.length) throw 'Give the contact a name, a company or an address.';
+      if (c.emails.length > 3 && googleLoad().links.some((l) => l.accountId === c.google && l.kind === 'outlook')) throw 'Outlook has room for three email addresses in a contact. Remove one, or save it on this computer instead.';
       const all = cardsLoad();
       if (c.id === 0) {
         c.id = Math.max(0, ...all.map((x) => x.id)) + 1;
-        // As Core::save_card: a new Google contact in the group it was made in; others none.
+        // As Core::save_card: a new Google or Outlook contact in the group it was made in; others none.
         c.groups = c.google != null ? (card.groups ?? []) : [];
       } else {
         const was = all.find((x) => x.id === c.id);
         if (!was) throw 'That contact no longer exists.';
-        // Groups change in Google, not here.
+        // Groups change in Google or Outlook, not here.
         c.groups = was.groups ?? [];
       }
       localStorage.setItem('mock.cards', JSON.stringify([...all.filter((x) => x.id !== c.id), c]));

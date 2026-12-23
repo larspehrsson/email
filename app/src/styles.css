@@ -7982,6 +7982,9 @@ body.dragging-message * {
   align-self: flex-start;
   font-size: 12.5px;
 }
+.ct-full {
+  color: var(--text-3);
+}
 .ct-notes {
   height: auto;
   padding: 7px 10px;

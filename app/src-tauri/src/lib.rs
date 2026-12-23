@@ -581,6 +581,15 @@ async fn google_connect(app: tauri::AppHandle, core: State<'_, Arc<Core>>, accou
     Ok(email)
 }
 
+/// Connect a Microsoft account's Outlook contacts (browser sign-in), then a first sync.
+#[tauri::command]
+async fn outlook_contacts_connect(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
+    let core = core.inner().clone();
+    core.outlook_connect(account_id, |url| open_sign_in(&app, &url)).await.map_err(err)?;
+    let _ = core.google_sync(account_id).await;
+    Ok(())
+}
+
 #[tauri::command]
 async fn google_disconnect(core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
     core.google_disconnect(account_id).map_err(err)
@@ -2466,6 +2475,7 @@ pub fn run() {
             set_google_client,
             google_connect,
             google_disconnect,
+            outlook_contacts_connect,
             google_sync,
             contact_details,
             set_account_logo,

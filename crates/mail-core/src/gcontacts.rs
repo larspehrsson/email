@@ -19,6 +19,8 @@
 //!   deleted here: only then, and never ones changed here.
 //! - The first sync only reads. Cards already in the address book stay local.
 //! - Disconnecting (or removing the account) removes its cards here and changes nothing there.
+//!
+//! The sync itself is also Outlook's (`ocontacts`): what differs is in `PeopleApi`.
 
 use std::collections::HashSet;
 
@@ -38,11 +40,11 @@ pub const UPDATE_FIELDS: &str = "names,emailAddresses,phoneNumbers,organizations
 /// Google's sync token only works with the fields it was made for, so it's kept tagged with
 /// them: after `PERSON_FIELDS` changes, the next sync reads everything again (and so has the
 /// new fields for every contact).
-fn tag_token(t: &str) -> String {
-    format!("{PERSON_FIELDS}|{t}")
+fn tag_token(fields: &str, t: &str) -> String {
+    format!("{fields}|{t}")
 }
-fn untag_token(t: &str) -> Option<&str> {
-    t.strip_prefix(PERSON_FIELDS)?.strip_prefix('|')
+fn untag_token<'a>(fields: &str, t: &'a str) -> Option<&'a str> {
+    t.strip_prefix(fields)?.strip_prefix('|')
 }
 
 // ------------------------------------------------------------- what else Google has
@@ -158,12 +160,22 @@ pub fn photo_url(p: &Value) -> Option<String> {
     })
 }
 
-/// An account linked to its Google contacts.
+/// Whose contacts a linked account's are.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkKind {
+    Google,
+    /// A Microsoft account's (`ocontacts`).
+    Outlook,
+}
+
+/// An account linked to its Google (or Outlook) contacts.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoogleLink {
     pub account_id: i64,
-    /// The Google account signed in with.
+    pub kind: LinkKind,
+    /// The Google (or Microsoft) account signed in with.
     pub google_email: String,
     #[serde(skip)]
     pub sync_token: Option<String>,
@@ -183,7 +195,7 @@ pub struct GoogleLink {
 /// Google Contacts itself does.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ContactGroup {
-    /// `contactGroups/…`, as in `Card::groups`.
+    /// `contactGroups/…` (Outlook: `category/…`), as in `Card::groups`.
     pub resource: String,
     pub name: String,
 }
@@ -210,14 +222,16 @@ pub fn groups_from(list: &[Value]) -> Vec<ContactGroup> {
     system
 }
 
-/// The groups a person is in (`contactGroups/…`).
+/// What a group's `resource` starts with when it's a category of Outlook's.
+pub const CATEGORY: &str = "category/";
+
+/// The groups a person is in (`contactGroups/…`; an Outlook contact, its categories).
 pub fn groups_of(p: &Value) -> Vec<String> {
-    p.get("memberships")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    let list = |key: &str| p.get(key).and_then(Value::as_array).into_iter().flatten();
+    list("memberships")
         .filter_map(|m| m.pointer("/contactGroupMembership/contactGroupResourceName").and_then(Value::as_str))
         .map(str::to_string)
+        .chain(list("categories").filter_map(Value::as_str).map(|c| format!("{CATEGORY}{c}")))
         .collect()
 }
 
@@ -252,8 +266,8 @@ impl std::fmt::Display for PeopleError {
         match self {
             PeopleError::ExpiredSyncToken => write!(f, "the sync token expired"),
             PeopleError::NotFound => write!(f, "no such contact"),
-            PeopleError::Conflict => write!(f, "the contact changed in Google meanwhile"),
-            PeopleError::SignIn(why) => write!(f, "Google needs you to connect again ({why})"),
+            PeopleError::Conflict => write!(f, "the contact changed there meanwhile"),
+            PeopleError::SignIn(why) => write!(f, "you need to connect again ({why})"),
             PeopleError::Other(e) => write!(f, "{e:#}"),
         }
     }
@@ -283,7 +297,43 @@ pub trait PeopleApi {
     async fn update(&self, resource: &str, person: &Value) -> Result<Value, PeopleError>;
     async fn delete(&self, resource: &str) -> Result<(), PeopleError>;
     /// Every contact group (Google's `contactGroups` list, as JSON).
-    async fn groups(&self) -> Result<Vec<Value>, PeopleError>;
+    async fn groups(&self) -> Result<Vec<Value>, PeopleError> {
+        Ok(Vec::new())
+    }
+
+    // What a contact is there: Google's person, unless another service says otherwise.
+    fn service(&self) -> &'static str {
+        "Google"
+    }
+    fn fields(&self) -> &'static str {
+        PERSON_FIELDS
+    }
+    fn card(&self, p: &Value, account_id: i64) -> Card {
+        card_from_person(p, account_id)
+    }
+    fn to_create(&self, raw: &Value, card: &Card) -> Value {
+        person_to_create(raw, card)
+    }
+    fn to_update(&self, raw: &Value, card: &Card) -> Value {
+        person_from_card(raw, card)
+    }
+    fn resource(&self, p: &Value) -> Option<String> {
+        resource_of(p)
+    }
+    fn etag(&self, p: &Value) -> Option<String> {
+        etag_of(p)
+    }
+    fn deleted(&self, p: &Value) -> bool {
+        p.pointer("/metadata/deleted").and_then(Value::as_bool).unwrap_or(false)
+    }
+    /// A changed contact as the list brought it (`new`), with what was known of it (`old`).
+    fn merged(&self, _old: &Value, new: &Value) -> Value {
+        new.clone()
+    }
+    /// The account's groups to show, once its contacts are in.
+    async fn contact_groups(&self, _store: &Store, _account_id: i64) -> Result<Vec<ContactGroup>, PeopleError> {
+        Ok(groups_from(&self.groups().await?))
+    }
 }
 
 // ------------------------------------------------------------- mapping
@@ -438,7 +488,12 @@ pub fn new_link(card_id: i64, account_id: i64, groups: &[String]) -> CardLink {
         .filter(|g| g.starts_with("contactGroups/"))
         .map(|g| json!({ "contactGroupMembership": { "contactGroupResourceName": g } }))
         .collect();
-    let raw = (!memberships.is_empty()).then(|| json!({ "memberships": memberships }).to_string());
+    let categories: Vec<&str> = groups.iter().filter_map(|g| g.strip_prefix(CATEGORY)).collect();
+    let raw = if !memberships.is_empty() {
+        Some(json!({ "memberships": memberships }).to_string())
+    } else {
+        (!categories.is_empty()).then(|| json!({ "categories": categories }).to_string())
+    };
     CardLink { card_id, account_id, resource: None, etag: None, raw, dirty: true }
 }
 
@@ -460,8 +515,8 @@ fn person_to_create(raw: &Value, card: &Card) -> Value {
     p
 }
 
-fn link_with(card_id: i64, account_id: i64, p: &Value) -> CardLink {
-    CardLink { card_id, account_id, resource: resource_of(p), etag: etag_of(p), raw: Some(p.to_string()), dirty: false }
+fn link_with<A: PeopleApi>(api: &A, card_id: i64, account_id: i64, p: &Value) -> CardLink {
+    CardLink { card_id, account_id, resource: api.resource(p), etag: api.etag(p), raw: Some(p.to_string()), dirty: false }
 }
 
 // ------------------------------------------------------------- the sync
@@ -487,9 +542,9 @@ fn other(e: PeopleError) -> anyhow::Error {
     anyhow::Error::new(e)
 }
 
-/// Sync account `account_id`'s Google contacts with the address book (see the module doc).
+/// Sync account `account_id`'s contacts there (Google's, or Outlook's) with the address book (see the module doc).
 pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i64) -> Result<SyncReport> {
-    let link = store.google_link(account_id)?.ok_or_else(|| anyhow!("Google Contacts isn't connected for this account."))?;
+    let link = store.google_link(account_id)?.ok_or_else(|| anyhow!("{}'s contacts aren't connected for this account.", api.service()))?;
     let mut report = SyncReport::default();
     // Sent in this run: what the read brings back of them may be from before.
     let mut pushed: HashSet<String> = HashSet::new();
@@ -511,8 +566,8 @@ pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i6
         };
         let raw: Value = l.raw.as_deref().and_then(|r| serde_json::from_str(r).ok()).unwrap_or(json!({}));
         let sent = match &l.resource {
-            None => api.create(&person_to_create(&raw, &card)).await.map_err(other)?,
-            Some(res) => match api.update(res, &person_from_card(&raw, &card)).await {
+            None => api.create(&api.to_create(&raw, &card)).await.map_err(other)?,
+            Some(res) => match api.update(res, &api.to_update(&raw, &card)).await {
                 Ok(p) => p,
                 Err(PeopleError::Conflict) => {
                     // Changed there meanwhile: ours on top of theirs, once.
@@ -524,7 +579,7 @@ pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i6
                         }
                         Err(e) => return Err(other(e)),
                     };
-                    api.update(res, &person_from_card(&fresh, &card)).await.map_err(other)?
+                    api.update(res, &api.to_update(&fresh, &card)).await.map_err(other)?
                 }
                 Err(PeopleError::NotFound) => {
                     // Gone there: kept here, as a card of this computer's.
@@ -534,16 +589,16 @@ pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i6
                 Err(e) => return Err(other(e)),
             },
         };
-        if let Some(r) = resource_of(&sent) {
+        if let Some(r) = api.resource(&sent) {
             pushed.insert(r);
         }
-        store.settle_card_link(&link_with(l.card_id, account_id, &sent), edits)?;
+        store.settle_card_link(&link_with(api, l.card_id, account_id, &sent), edits)?;
         report.sent += 1;
     }
 
     // ---- read: every page first, then apply.
     // A token from another set of fields (an older version of the app) can't be used.
-    let mut token = link.sync_token.as_deref().and_then(untag_token).map(str::to_string);
+    let mut token = link.sync_token.as_deref().and_then(|t| untag_token(api.fields(), t)).map(str::to_string);
     let (people, next_token, full) = 'read: loop {
         let full = token.is_none();
         let mut people = Vec::new();
@@ -569,14 +624,22 @@ pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i6
     let links = store.card_links(account_id)?;
     let by_resource = |r: &str| links.iter().find(|l| l.resource.as_deref() == Some(r));
     let mut seen: HashSet<String> = HashSet::new();
+    // Moved to another folder (Outlook), it's gone from one list and new in the other.
+    let there: HashSet<String> = people.iter().filter(|p| !api.deleted(p)).filter_map(|p| api.resource(p)).collect();
     for p in &people {
-        let Some(res) = resource_of(p) else { continue };
+        let Some(res) = api.resource(p) else { continue };
         seen.insert(res.clone());
         if pushed.contains(&res) {
             continue;
         }
-        let deleted = p.pointer("/metadata/deleted").and_then(Value::as_bool).unwrap_or(false);
-        match by_resource(&res) {
+        let deleted = api.deleted(p);
+        if deleted && there.contains(&res) {
+            continue;
+        }
+        let known = by_resource(&res);
+        let was: Value = known.and_then(|l| l.raw.as_deref()).and_then(|r| serde_json::from_str(r).ok()).unwrap_or(json!({}));
+        let p = &api.merged(&was, p);
+        match known {
             Some(l) if deleted => {
                 // Not if edited here (now, or since the sync looked): it's made there again.
                 if !l.dirty && store.delete_card_if_unedited(l.card_id)? {
@@ -586,10 +649,10 @@ pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i6
             None if deleted => {}
             Some(l) if l.dirty => {
                 // Changed on both sides: ours goes next time, on top of this version.
-                store.apply_google_person(None, &link_with(l.card_id, account_id, p))?;
+                store.apply_google_person(None, &link_with(api, l.card_id, account_id, p))?;
             }
             Some(l) => {
-                let card = card_from_person(p, account_id);
+                let card = api.card(p, account_id);
                 if card.title().is_empty() {
                     continue;
                 }
@@ -597,18 +660,18 @@ pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i6
                 let differs = before.as_ref().is_none_or(|b| !same(b, &card) || b.groups != card.groups);
                 // Applied only if the user hasn't edited it since the sync looked (then theirs
                 // goes next time, on top of this version).
-                if store.apply_google_person(differs.then_some(card), &link_with(l.card_id, account_id, p))? {
+                if store.apply_google_person(differs.then_some(card), &link_with(api, l.card_id, account_id, p))? {
                     report.changed += 1;
                 }
             }
             None => {
-                let card = card_from_person(p, account_id);
+                let card = api.card(p, account_id);
                 // Nothing to show it by (a phone number alone): left out.
                 if card.title().is_empty() {
                     continue;
                 }
                 let id = store.save_card(card)?;
-                store.save_card_link(&link_with(id, account_id, p))?;
+                store.save_card_link(&link_with(api, id, account_id, p))?;
                 report.added += 1;
             }
         }
@@ -628,8 +691,8 @@ pub async fn sync<A: PeopleApi>(store: &Store, account_id: i64, api: &A, now: i6
         }
     }
     // The groups' names (new ones, renamed ones): a short list, read whole every time.
-    store.set_contact_groups(account_id, &groups_from(&api.groups().await.map_err(other)?))?;
-    store.set_google_sync(account_id, next_token.as_deref().map(tag_token).as_deref(), Some(now), None)?;
+    store.set_contact_groups(account_id, &api.contact_groups(store, account_id).await.map_err(other)?)?;
+    store.set_google_sync(account_id, next_token.as_deref().map(|t| tag_token(api.fields(), t)).as_deref(), Some(now), None)?;
     Ok(report)
 }
 

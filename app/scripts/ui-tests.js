@@ -7305,6 +7305,109 @@ describe('google contacts', () => {
   });
 });
 
+describe('outlook contacts', () => {
+  /** A Microsoft account of the mock's own, in Settings › its page › Services. */
+  const services = async (page) => (await accountCard(page, 'john@example.net', 'Services')).locator('.gc');
+  const start = () =>
+    open({
+      threaded: false,
+      query: '&shared',
+      init: () => {
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+      },
+    });
+
+  test('connect, their categories as groups, what Outlook has beyond the fields, room for three addresses, disconnect', async () => {
+    const { page, errors, close } = await start();
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      // Not on a shared mailbox's page: its contacts would be the account's.
+      const team = page.locator('.st-nav-acct', { hasText: 'team@example.net' });
+      await team.click();
+      await page.locator('.st-acct .st-tab').first().waitFor();
+      if (await page.locator('.st-acct .st-tab', { hasText: 'Services' }).count()) {
+        await accountCard(page, 'team@example.net', 'Services');
+        assert.equal(await page.locator('.st-acct .gc').count(), 0);
+      }
+      const field = await services(page);
+      await field.getByRole('button', { name: 'Connect…' }).click();
+      // While the browser has the question: what to do when it says an administrator has to approve.
+      await field.getByText('an administrator has to approve this').waitFor();
+      // No client of the user's own is asked for, as Google's needs.
+      await field.locator('.gc-linked').waitFor();
+      assert.equal(await field.locator('.gc-client').count(), 0);
+      assert.match(await field.locator('.gc-linked').textContent(), /3 contacts/);
+      await page.keyboard.press('Escape');
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      // Under the account in the sidebar, by category.
+      const sources = page.locator('.sidebar .ct-source');
+      await sources.filter({ hasText: 'john@example.net' }).waitFor();
+      assert.equal(await sources.filter({ hasText: 'Starred' }).count(), 0, 'Outlook has none');
+      await sources.filter({ hasText: 'Customers' }).click();
+      const row = page.locator('.ct-row');
+      assert.deepEqual(await row.locator('.ct-name').allTextContents().then((l) => l.map((x) => x.trim())), ['Mary Major']);
+      assert.deepEqual(await row.locator('.ct-chip').allTextContents(), ['Customers']);
+      await row.click();
+      assert.equal(await page.locator('.ct-where-text').textContent(), 'Outlook contacts · john@example.net');
+      await page.locator('.ct-photo').waitFor();
+      assert.equal(await page.locator('.ct-role').textContent(), 'Purchasing · Operations');
+      assert.match(await page.locator('.ct-google-more[aria-label="From Outlook"]').textContent(), /4 Sample Rd/);
+      const link = page.locator('.ct-google-link');
+      assert.equal(await link.textContent(), 'Edit more in Outlook ↗');
+      assert.equal(await link.getAttribute('href'), 'https://outlook.office.com/people/', 'no Google account named in it');
+      // She has two addresses; after a third there's no room, and it says so.
+      await page.getByRole('button', { name: '+ Add an address' }).click();
+      assert.equal(await page.getByRole('button', { name: '+ Add an address' }).count(), 0);
+      await page.getByText('Outlook keeps up to 3 addresses.').waitFor();
+      await page.locator('input[aria-label="Email 3"]').fill('mary.major@example.net');
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.locator('.ct-msg', { hasText: 'Saved.' }).waitFor();
+      // A new one made in a category is in it, and no Google group comes with it.
+      await page.locator('[aria-label="New contact"]').click();
+      await page.locator('input[aria-label="Name"]').fill('Jane Doe');
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await row.filter({ hasText: 'Jane Doe' }).waitFor();
+      await page.waitForTimeout(300);
+      const groups = await page.evaluate(() => JSON.parse(localStorage.getItem('mock.cards')).find((c) => c.name === 'Jane Doe').groups);
+      assert.deepEqual(groups, ['category/Customers']);
+      // Deleting says where from.
+      await page.locator('.ct-delete').click();
+      await page.locator('.confirm-backdrop', { hasText: "They're deleted from Outlook (john@example.net) too." }).waitFor();
+      await page.locator('.confirm-backdrop .btn', { hasText: 'Delete' }).click();
+      await row.filter({ hasText: 'Jane Doe' }).waitFor({ state: 'detached' });
+      // Disconnect: they leave the address book.
+      await page.keyboard.press('ControlOrMeta+,');
+      await (await services(page)).getByRole('button', { name: 'Disconnect' }).click();
+      await page.locator('.confirm-backdrop', { hasText: 'nothing changes in Outlook' }).waitFor();
+      await page.locator('.confirm-backdrop .btn', { hasText: 'Disconnect' }).click();
+      await (await services(page)).getByRole('button', { name: 'Connect…' }).waitFor();
+      assert.ok(!(await page.evaluate(() => JSON.parse(localStorage.getItem('mock.cards') ?? '[]'))).some((c) => c.google != null), 'their cards went');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('refused (an organization that needs an administrator): says so on the account, and nothing is linked', async () => {
+    const { page, errors, close } = await start();
+    try {
+      await page.evaluate(() => localStorage.setItem('mock.outlookRefused', '1'));
+      await page.keyboard.press('ControlOrMeta+,');
+      const field = await services(page);
+      await field.getByRole('button', { name: 'Connect…' }).click();
+      const said = field.locator('.st-status.error');
+      await said.waitFor();
+      assert.match(await said.textContent(), /administrator to approve.*Your mail isn't affected/);
+      assert.equal(await field.locator('.gc-linked').count(), 0);
+      await field.getByRole('button', { name: 'Connect…' }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('contact groups', () => {
   test('a new contact: without the last one\'s photo, in the group being looked at, and in My Contacts once Google has it', async () => {
     const { page, errors, close } = await open({ threaded: false });

@@ -317,9 +317,9 @@ export interface Card {
   phones: string[];
   company: string;
   notes: string;
-  /** a Google contact of this account (null: kept only here); for a new card, where to make it */
+  /** a Google or Outlook contact of this account (null: kept only here); for a new card, where to make it */
   google?: number | null;
-  /** a Google contact's groups (`contactGroups/…`, see GoogleLink.groups); changed in Google */
+  /** its groups there (Google's `contactGroups/…`, Outlook's `category/…`, see GoogleLink.groups); changed there */
   groups?: string[];
 }
 
@@ -362,15 +362,17 @@ export interface McpLogEntry {
   ok: boolean;
 }
 
-/** A group in Google Contacts ("label" there): My Contacts, Starred, or one of the user's. */
+/** A group in Google Contacts ("label" there): My Contacts, Starred, or one of the user's. Or
+ *  an Outlook category. */
 export interface ContactGroup {
-  /** `contactGroups/…` */
+  /** `contactGroups/…`, `category/…` */
   resource: string;
   name: string;
 }
-/** An account linked to its Google contacts. */
+/** An account linked to its Google contacts, or (`kind`) its Outlook ones. */
 export interface GoogleLink {
   accountId: number;
+  kind: 'google' | 'outlook';
   googleEmail: string;
   /** last good sync, Unix seconds */
   synced: number | null;
@@ -390,7 +392,7 @@ export interface ContactDay {
   month: number;
   day: number;
 }
-/** What Google has for a contact beyond what the address book edits (shown, edited there). */
+/** What Google or Outlook has for a contact beyond what the address book edits (shown, edited there). */
 export interface ContactDetails {
   /** data: URL */
   photo: string | null;
@@ -406,7 +408,7 @@ export interface ContactDetails {
   websites: Labeled[];
   relations: Labeled[];
   chat: Labeled[];
-  /** The contact in Google Contacts. */
+  /** The contact in Google Contacts or Outlook on the web. */
   link: string | null;
 }
 export interface GoogleStatus {
@@ -1002,6 +1004,7 @@ export interface CommandMap {
   set_google_client: { args: { id: string | null; secret: string | null }; ret: void };
   google_connect: { args: { accountId: number }; ret: string };
   google_disconnect: { args: { accountId: number }; ret: void };
+  outlook_contacts_connect: { args: { accountId: number }; ret: void };
   google_sync: { args: { accountId: number | null }; ret: boolean };
   set_account_logo: { args: { accountId: number; dataUrl: string | null }; ret: void };
   list_tags: { args: undefined; ret: TagDef[] };

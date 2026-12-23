@@ -15,6 +15,7 @@ pub mod graph;
 pub mod mime;
 pub mod net;
 pub mod oauth;
+pub mod ocontacts;
 pub mod model;
 pub mod partial;
 pub mod pdf_helper;
@@ -466,6 +467,8 @@ const DRAFT_UPLOAD_MAX: usize = 30 * 1024 * 1024;
 pub struct Core {
     /// One Google Contacts sync per account at a time.
     google_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
+    /// The sign-in of each account's Outlook contacts, kept for its access token.
+    outlook_sessions: Mutex<HashMap<i64, Arc<oauth::Session>>>,
     /// Sender pictures being looked up (one lookup per domain), and at most a few at a time.
     icon_lookups: Mutex<HashMap<String, Arc<tokio::sync::OnceCell<Option<String>>>>>,
     icon_slots: tokio::sync::Semaphore,
@@ -541,6 +544,7 @@ impl Core {
         Self::mark_list_ids(store.clone());
         Ok(Core {
             google_locks: Mutex::new(HashMap::new()),
+            outlook_sessions: Mutex::new(HashMap::new()),
             icon_lookups: Mutex::new(HashMap::new()),
             icon_slots: tokio::sync::Semaphore::new(4),
             store,
@@ -1232,7 +1236,12 @@ impl Core {
             code = redirect.code() => code?,
             _ = self.sign_in_cancel.notified() => bail!("Sign-in canceled."),
         };
-        let tokens = oauth::microsoft_exchange(&code, &pkce.verifier, &uri).await?;
+        // A code is traded for one resource's token: the mail's, unless only contacts were asked for.
+        let tokens = if scopes == oauth::MICROSOFT_CONTACTS_SCOPES {
+            oauth::microsoft_exchange_for(&code, &pkce.verifier, &uri, scopes).await?
+        } else {
+            oauth::microsoft_exchange(&code, &pkce.verifier, &uri).await?
+        };
         let email = tokens
             .id_token
             .as_deref()
@@ -1395,6 +1404,7 @@ impl Core {
         self.store.remove_google_link(account_id)?;
         self.secrets.delete(&google_key(account_id));
         self.secrets.delete(&google_contacts_client_key(account_id));
+        self.forget_outlook_contacts(account_id);
         self.store.delete_account(account_id)?;
         tracing::info!(account_id, "account removed");
         // Its space is free inside the databases; the app offers to compact (`compact_storage`).
@@ -2865,7 +2875,14 @@ impl Core {
         if let Some(acct) = new_in
             && self.store.google_link(acct)?.is_none()
         {
-            bail!("Google Contacts isn't connected for that account.");
+            bail!("Contacts aren't connected for that account.");
+        }
+        let account = match new_in {
+            Some(a) => Some(a),
+            None => self.store.card_link(card.id)?.map(|l| l.account_id),
+        };
+        if let Some(why) = account.filter(|a| self.is_outlook(*a)).and_then(|_| ocontacts::too_many(&card)) {
+            bail!("{why}");
         }
         let groups = card.groups.clone();
         let id = self.store.save_card(card)?;
@@ -2953,25 +2970,107 @@ impl Core {
         self.store.remove_google_link(account_id)?;
         self.secrets.delete(&google_key(account_id));
         self.secrets.delete(&google_contacts_client_key(account_id));
+        self.forget_outlook_contacts(account_id);
         Ok(())
     }
 
-    /// What Google has for a contact beyond what the address book edits (None: not a Google
-    /// contact, or not synced yet). Its picture is fetched the first time (and again when it
+    // ---- Outlook contacts (`ocontacts`) ------------------------------------------------------
+
+    fn is_outlook(&self, account_id: i64) -> bool {
+        self.account(account_id).is_ok_and(|a| a.auth == AuthKind::Microsoft)
+    }
+
+    fn outlook_contacts(&self, account_id: i64) -> Result<graph::Graph> {
+        let email = self.account(account_id)?.email;
+        let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
+        let session = self.outlook_sessions.lock().unwrap().entry(account_id).or_insert_with(|| Arc::new(oauth::Session::contacts(&email, store))).clone();
+        Ok(graph::Graph::new(session))
+    }
+
+    fn forget_outlook_contacts(&self, account_id: i64) {
+        self.outlook_sessions.lock().unwrap().remove(&account_id);
+        if let Ok(a) = self.account(account_id) {
+            self.secrets.delete(&oauth::contacts_key(&a.email));
+        }
+    }
+
+    /// Connect a Microsoft account to its Outlook contacts: a browser sign-in of their own (the
+    /// mail's stays as it is, whatever comes of it).
+    pub async fn outlook_connect(&self, account_id: i64, open: impl FnOnce(String)) -> Result<()> {
+        let account = self.account(account_id)?;
+        if account.auth != AuthKind::Microsoft || account.shared_of.is_some() {
+            bail!("Only an account signed in with Microsoft has Outlook contacts to connect.");
+        }
+        let signed_in = self.microsoft_browser_for(Some(&account.email), open, oauth::MICROSOFT_CONTACTS_SCOPES).await;
+        let (email, refresh, _) = signed_in.map_err(|e| match e.to_string() {
+            why if why == "Sign-in canceled." => e,
+            why => anyhow!(
+                "Outlook contacts aren't connected: {why} If you didn't turn it down yourself, your organization may need its \
+                 administrator to approve Email's access to contacts (Microsoft Graph's Contacts.ReadWrite). Your mail isn't affected."
+            ),
+        })?;
+        if !email.eq_ignore_ascii_case(&account.email) {
+            bail!("You signed in as {email}, not {}. Sign in with that account instead.", account.email);
+        }
+        self.secrets.set(&oauth::contacts_key(&account.email), &refresh)?;
+        self.outlook_sessions.lock().unwrap().remove(&account_id);
+        self.store.set_google_link(account_id, &account.email)
+    }
+
+    /// An Outlook contact's picture: asked for once for each version of the contact, and that
+    /// there is none kept too (`card_photos` with no data).
+    async fn outlook_photo(&self, l: &gcontacts::CardLink, contact: &serde_json::Value) -> Result<Option<icons::Icon>> {
+        let (Some(resource), Some(version)) = (&l.resource, ocontacts::photo_version(contact)) else { return Ok(None) };
+        if let Some((v, mime, data)) = self.store.card_photo(l.card_id)?
+            && v == version
+        {
+            return Ok((!data.is_empty()).then_some(icons::Icon { mime, data }));
+        }
+        let graph = self.outlook_contacts(l.account_id)?;
+        let _slot = self.icon_slots.acquire().await.ok();
+        let (path, activity) = (ocontacts::photo_path(resource), Default::default());
+        let asked = tokio::time::timeout(std::time::Duration::from_secs(25), graph.request("GET", &path, None, &activity)).await;
+        let data = match asked {
+            Ok(Ok(data)) => data,
+            Ok(Err(e)) if e.downcast_ref::<graph::GraphGone>().is_some() => Vec::new(),
+            Ok(Err(e)) => {
+                tracing::warn!(card_id = l.card_id, "contact photo: {e:#}");
+                return Ok(None);
+            }
+            Err(_) => {
+                tracing::warn!(card_id = l.card_id, "contact photo: timed out");
+                return Ok(None);
+            }
+        };
+        let icon = icons::sniff(&data).map(|mime| icons::Icon { mime: mime.to_string(), data });
+        let (mime, data) = icon.as_ref().map_or(("", &[][..]), |i| (i.mime.as_str(), i.data.as_slice()));
+        self.store.save_card_photo(l.card_id, &version, mime, data)?;
+        Ok(icon)
+    }
+
+    /// What Google (or Outlook) has for a contact beyond what the address book edits (None: not
+    /// one of theirs, or not synced yet). Its picture is fetched the first time (and again when it
     /// changes there), then kept.
     pub async fn contact_details(&self, card_id: i64) -> Result<Option<gcontacts::Details>> {
-        let Some(raw) = self.store.card_link(card_id)?.and_then(|l| l.raw) else {
-            return Ok(None);
+        let Some(l) = self.store.card_link(card_id)? else { return Ok(None) };
+        let Some(raw) = &l.raw else { return Ok(None) };
+        let person: serde_json::Value = serde_json::from_str(raw)?;
+        let mut d = if self.is_outlook(l.account_id) {
+            ocontacts::details(&person, oauth::personal_address(&self.account(l.account_id)?.email))
+        } else {
+            gcontacts::details(&person)
         };
-        let person: serde_json::Value = serde_json::from_str(&raw)?;
-        let mut d = gcontacts::details(&person);
-        d.photo = self.card_photo(card_id, &person).await?.map(|i| i.data_url());
+        d.photo = self.card_photo(&l, &person).await?.map(|i| i.data_url());
         Ok(Some(d))
     }
 
     /// A Google contact's own picture: kept once fetched (`card_photos`), fetched again when
     /// Google's address for it changes. None: no picture of their own, or it can't be had now.
-    async fn card_photo(&self, card_id: i64, person: &serde_json::Value) -> Result<Option<icons::Icon>> {
+    async fn card_photo(&self, l: &gcontacts::CardLink, person: &serde_json::Value) -> Result<Option<icons::Icon>> {
+        if self.is_outlook(l.account_id) {
+            return self.outlook_photo(l, person).await;
+        }
+        let card_id = l.card_id;
         let Some(url) = gcontacts::photo_url(person) else { return Ok(None) };
         if let Some((u, mime, data)) = self.store.card_photo(card_id)?
             && u == url
@@ -2995,12 +3094,13 @@ impl Core {
         }
     }
 
-    /// The picture of the Google contact with this address, if they have one of their own.
+    /// The picture of the Google (or Outlook) contact with this address, if they have one of their own.
     async fn contact_photo(&self, addr: &str) -> Result<Option<String>> {
         for card_id in self.store.google_cards_with_email(addr)? {
-            let Some(raw) = self.store.card_link(card_id)?.and_then(|l| l.raw) else { continue };
-            let person: serde_json::Value = serde_json::from_str(&raw)?;
-            if let Some(icon) = self.card_photo(card_id, &person).await? {
+            let Some(l) = self.store.card_link(card_id)? else { continue };
+            let Some(raw) = &l.raw else { continue };
+            let person: serde_json::Value = serde_json::from_str(raw)?;
+            if let Some(icon) = self.card_photo(&l, &person).await? {
                 return Ok(Some(icon.data_url()));
             }
         }
@@ -3021,25 +3121,29 @@ impl Core {
         Some(c)
     }
 
-    /// Sync one account's Google contacts (one sync per account at a time); what it did.
+    /// Sync one account's Google (or Outlook) contacts (one sync per account at a time); what it did.
     pub async fn google_sync(&self, account_id: i64) -> Result<gcontacts::SyncReport> {
         let lock = self.google_locks.lock().unwrap().entry(account_id).or_default().clone();
         let _held = lock.lock().await;
+        let service = if self.is_outlook(account_id) { "Outlook" } else { "Google" };
         let result = async {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+            if self.is_outlook(account_id) {
+                return gcontacts::sync(&self.store, account_id, &ocontacts::OutlookApi(self.outlook_contacts(account_id)?), now).await;
+            }
             let client = self.google_contacts_client(account_id).ok_or_else(|| anyhow!("Add your Google client ID and secret first."))?;
             let refresh = self.secrets.get(&google_key(account_id)).map_err(|_| anyhow!(gcontacts::PeopleError::SignIn("no saved sign-in".into())))?;
             let tokens = oauth::google_refresh(&client, &refresh).await?;
             let api = gcontacts::GoogleApi { access_token: tokens.access_token };
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
             gcontacts::sync(&self.store, account_id, &api, now).await
         }
         .await;
         match &result {
-            Ok(r) => tracing::info!(account_id, sent = r.sent, added = r.added, changed = r.changed, removed = r.removed, "google contacts synced"),
+            Ok(r) => tracing::info!(account_id, sent = r.sent, added = r.added, changed = r.changed, removed = r.removed, service, "contacts synced"),
             Err(e) => {
-                tracing::warn!(account_id, "google contacts: {e:#}");
+                tracing::warn!(account_id, service, "contacts: {e:#}");
                 let why = if e.downcast_ref::<gcontacts::PeopleError>().is_some_and(|p| matches!(p, gcontacts::PeopleError::SignIn(_))) {
-                    "Google needs you to connect again.".to_string()
+                    format!("{service} needs you to connect again.")
                 } else {
                     format!("{e:#}")
                 };

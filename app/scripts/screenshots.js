@@ -335,23 +335,56 @@ const SCENES = [
     },
   },
   {
-    // The address book (the people icon, or Ctrl/⌘+Shift+B).
+    // The address book (the people icon, or Ctrl/⌘+Shift+B), with Google and Outlook contacts.
     name: 'contacts',
+    query: '&shared',
     async run({ page, shot }) {
-      await page.evaluate(() =>
+      await page.evaluate(() => {
+        // (tags and snooze already asked about: no offer over the shot)
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+        const [google, outlook] = [1, 3]; // john.doe@example.com, john@example.net
+        const g = (r) => `contactGroups/${r}`;
+        const link = (accountId, kind, googleEmail, count, groups) => ({ accountId, kind, googleEmail, synced: 1, error: null, count, groups });
+        localStorage.setItem(
+          'mock.google',
+          JSON.stringify({
+            clientId: null,
+            builtIn: true,
+            links: [
+              link(google, 'google', 'john.doe@example.com', 3, [
+                { resource: g('myContacts'), name: 'My Contacts' },
+                { resource: g('starred'), name: 'Starred' },
+                { resource: g('family1'), name: 'Family' },
+              ]),
+              link(outlook, 'outlook', 'john@example.net', 3, [
+                { resource: 'category/Customers', name: 'Customers' },
+                { resource: 'category/Suppliers', name: 'Suppliers' },
+              ]),
+            ],
+          }),
+        );
+        const card = (id, name, email, google, groups, more) => ({ id, name, emails: [email], phones: [], company: '', notes: '', google, groups, ...more });
         localStorage.setItem(
           'mock.cards',
           JSON.stringify([
-            { id: 1, name: 'Hannah Müller', emails: ['hannah@example.com'], phones: ['+49 30 1234 5678'], company: 'Northwind', notes: 'Hiking group. Prefers Signal.' },
-            { id: 2, name: 'Sarah Chen', emails: ['sarah@example.com', 'sarah.chen@gmail.com'], phones: [], company: 'Northwind', notes: '' },
-            { id: 3, name: 'Priya Raman', emails: ['priya@example.com'], phones: ['+44 20 7946 0000'], company: 'Fabrikam', notes: '' },
-            { id: 4, name: 'Ben Carter', emails: ['ben@example.com'], phones: [], company: '', notes: '' },
+            card(1, 'Jane Doe', 'jane.doe@example.com', google, [g('myContacts'), g('starred'), g('family1')]),
+            card(2, 'Jim Doe', 'jim.doe@example.com', google, [g('myContacts'), g('family1')]),
+            card(3, 'Joan Roe', 'joan.roe@example.org', google, [g('myContacts')]),
+            card(4, 'Mary Major', 'mary.major@example.org', outlook, ['category/Customers'], { emails: ['mary.major@example.org', 'orders@example.org'], phones: ['+1 503 555 0171'], company: 'Example Tools' }),
+            card(5, 'Paul Poe', 'paul.poe@example.net', outlook, ['category/Customers']),
+            card(6, 'Richard Roe', 'richard.roe@example.net', outlook, ['category/Suppliers'], { company: 'Example Freight' }),
+            card(7, 'Sam Sample', 'sam.sample@example.com', null, []),
           ]),
-        ),
-      );
+        );
+      });
+      await page.reload();
+      await page.waitForSelector('.row');
       await page.click('[aria-label="Address book"]');
       await page.waitForSelector('.ct-row');
-      await page.click('.ct-row:has-text("Hannah")');
+      await page.click('.ct-row:has-text("Mary Major")');
+      await page.waitForSelector('.ct-photo');
+      await page.waitForTimeout(300);
       await shot(page);
     },
   },
