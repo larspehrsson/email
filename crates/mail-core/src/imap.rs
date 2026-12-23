@@ -92,6 +92,11 @@ pub fn wake_watch() -> tokio::sync::watch::Receiver<u64> {
     wake_signal().subscribe()
 }
 
+/// The computer woke: every connection made before is given up on.
+pub fn woke() {
+    wake_signal().send_modify(|g| *g += 1);
+}
+
 /// Watch for sleep: the wall clock keeps running while the computer sleeps, the monotonic
 /// clock doesn't (macOS and Linux alike), so a sleep shows up as the wall clock jumping ahead.
 /// Call from inside the runtime; only the first call starts the watcher.
@@ -107,7 +112,7 @@ pub fn spawn_wake_detector() {
                 let (dw, dm) = (w.duration_since(wall).unwrap_or_default(), m - mono);
                 if dw > dm + Duration::from_secs(20) {
                     tracing::info!(slept_s = (dw - dm).as_secs(), "woke from sleep; reconnecting");
-                    wake_signal().send_modify(|g| *g += 1);
+                    woke();
                 }
                 (wall, mono) = (w, m);
             }

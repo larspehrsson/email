@@ -1233,6 +1233,8 @@ async fn idle_task(shared: Arc<Shared>, follow_focus: bool) -> Result<()> {
     // catch-up didn't settle isn't retried until the server's side changes.
     let mut caught_up: Option<(i64, u32, Option<u64>)> = None;
     let mut check = shared.check.subscribe();
+    // One for the whole task, so a wake at any moment since the connection was made counts.
+    let mut woke = imap::wake_watch();
     loop {
         let inbox = shared
             .store
@@ -1261,7 +1263,10 @@ async fn idle_task(shared: Arc<Shared>, follow_focus: bool) -> Result<()> {
 
         let (mut c, fresh) = match conn.take() {
             Some(c) => (c, false),
-            None => (shared.connect().await?, true),
+            None => {
+                woke.mark_unchanged();
+                (shared.connect().await?, true)
+            }
         };
         if !c.pushes() {
             tracing::info!("server has no IDLE; relying on polling");
@@ -1305,7 +1310,6 @@ async fn idle_task(shared: Arc<Shared>, follow_focus: bool) -> Result<()> {
         } else {
             Box::pin(std::future::pending())
         };
-        let mut woke = imap::wake_watch();
         let pushed = tokio::select! {
             r = c.watch(stop, watching) => r?,
             // IDLE is silent by design, so it has no stall timeout: after sleep, start over.
@@ -1323,7 +1327,11 @@ async fn idle_task(shared: Arc<Shared>, follow_focus: bool) -> Result<()> {
             let t = std::time::Instant::now();
             // Handle the push right here (new mail, expunges, flag changes, counts) rather than
             // waiting for the headers task, which may be busy with a long step elsewhere.
-            sync_pushed_folder(&shared, c.as_mut(), folder_id).await?;
+            tokio::select! {
+                r = sync_pushed_folder(&shared, c.as_mut(), folder_id) => r?,
+                // It can wait for the outbox a while first. The new connection catches up.
+                _ = woke.changed() => return Err(imap::disconnected(format!("woke from sleep while handling a push for {raw}; reconnecting"))),
+            }
             tracing::info!(folder = raw, ms = t.elapsed().as_millis() as u64, "IDLE push handled");
         }
         conn = Some(c);

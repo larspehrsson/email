@@ -781,6 +781,54 @@ async fn a_change_made_after_the_connection_went_quiet_goes_on_a_new_one() {
     eprintln!("flag on the server after {:?}", asked.elapsed());
 }
 
+/// Whether this is test `name`'s own process. If not, runs it in one (and fails if it does): for
+/// a test that wakes the computer, which every connection in the process takes as its own wake,
+/// those of the tests running alongside too.
+async fn in_own_process(name: &str) -> bool {
+    if std::env::var_os("MAIL_TEST_OWN_PROCESS").is_some() {
+        return true;
+    }
+    let mut test = std::process::Command::new(std::env::current_exe().unwrap());
+    test.args(["--exact", name, "--nocapture"]).env("MAIL_TEST_OWN_PROCESS", "1");
+    let out = tokio::task::spawn_blocking(move || test.output()).await.unwrap().unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && said.contains("1 passed"), "in its own process:\n{said}");
+    false
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_mail_being_handled_when_the_computer_sleeps_comes_on_a_new_connection() {
+    let Some(mut s) = servers() else { return };
+    if !in_own_process("new_mail_being_handled_when_the_computer_sleeps_comes_on_a_new_connection").await {
+        return;
+    }
+    let user = new_user("slept");
+    let mut other = other_client(&s, &user).await;
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Delete me", 1), None).await;
+    let relay = Relay::start(s.imap.clone()).await;
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    until("the message", 30, || a.messages(FolderRole::Inbox).len() == 1).await;
+    // Past the first pass, watching the Inbox.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    // New mail is pushed, and waits to be handled until the delete's undo window is over…
+    let id = a.messages(FolderRole::Inbox)[0].id;
+    a.core.apply_action(Action::Trash, &[id], a.folder(FolderRole::Inbox).id).unwrap();
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Lunch?", 2), None).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    // …and meanwhile the computer sleeps: its connections are dead when it wakes.
+    relay.freeze();
+    imap::woke();
+    let woke = Instant::now();
+    // Waiting out the dead connection's stall (a minute) would take longer than this.
+    until("the new mail", 25, || a.subjects(FolderRole::Inbox) == ["Lunch?"]).await;
+    // And the watcher is on a connection that works: what comes next is pushed too.
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Dinner?", 3), None).await;
+    until("the next mail by IDLE", 10, || a.subjects(FolderRole::Inbox).first().map(String::as_str) == Some("Dinner?")).await;
+    eprintln!("both here {:?} after waking", woke.elapsed());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_opened_after_the_connection_went_quiet_comes_on_a_new_one() {
     let Some(mut s) = servers() else { return };
