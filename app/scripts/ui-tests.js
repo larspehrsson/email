@@ -7627,7 +7627,7 @@ describe('contact groups', () => {
       await source('Kolleger').click();
       await page.locator('[aria-label="New contact"]').click();
       assert.match(await page.locator('.sel.ct-save-in .sel-text').textContent(), /^Google Contacts/);
-      await page.keyboard.press('Escape');
+      await page.locator('.sidebar [aria-label="Mail"]').click();
       // Kept for next time.
       await page.reload();
       await openContacts();
@@ -9737,6 +9737,24 @@ describe('address book', () => {
     }
   });
 
+  test('Esc stays in the address book, with what was being written', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('.sidebar button[aria-label="Address book"]').click();
+      await page.locator('.ct-list').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('button[aria-label="New contact"]').click();
+      await page.locator('.ct-big').fill('Jane Doe');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+      assert.equal(await page.locator('.sidebar button[aria-label="Address book"]').getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('.ct-big').inputValue(), 'Jane Doe');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a sender added from the panel is kept, suggested first, and can be written to', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
@@ -9750,7 +9768,7 @@ describe('address book', () => {
       await page.locator('.ct-field', { hasText: 'Company' }).locator('input').fill('Acme');
       await page.locator('.ct-actions button', { hasText: 'Save' }).click();
       await hasText(page.locator('.ct-row .ct-name').first(), `${from} (work)`, 'listed');
-      await page.keyboard.press('Escape');
+      await page.locator('.sidebar button[aria-label="Mail"]').click();
       await page.locator('.ct-list').waitFor({ state: 'detached' });
       await hasText(page.locator('.sp-card'), 'In contacts', 'the panel knows them now');
 

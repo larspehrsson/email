@@ -1,5 +1,5 @@
 import { Select } from './Select';
-import { batch, createEffect, createMemo, createResource, createRoot, createSignal, For, Index, on, onCleanup, onMount, Show } from 'solid-js';
+import { batch, createEffect, createMemo, createResource, createRoot, createSignal, For, Index, on, onMount, Show } from 'solid-js';
 import { api, errorMessage, type Card, type ContactDay, type Labeled } from '../api';
 import { cards, emptyCard, loadCards, reloadCards } from '../lib/addressBook';
 import { newMessageTo } from '../lib/compose';
@@ -182,8 +182,8 @@ function showMail() {
   queueMicrotask(() => focusSearch());
 }
 
-/** While the address book is open, wherever its list is: what opening it shows, Esc back to
- *  Mail, and the choice following the source and changes made elsewhere. */
+/** While the address book is open, wherever its list is: what opening it shows, and the
+ *  choice following the source and changes made elsewhere. */
 export function ContactsSession() {
   onMount(() => {
     batch(() => {
@@ -200,14 +200,6 @@ export function ContactsSession() {
       else if (cards().length) choose(cards()[0]!);
       else queueMicrotask(() => search?.focus());
     });
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.modal-backdrop')) {
-        e.preventDefault();
-        setMainView('mail');
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    onCleanup(() => window.removeEventListener('keydown', onKey));
   });
 
   // Another source: the first of its contacts, unless the one chosen is in it (or being edited).
