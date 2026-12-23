@@ -3833,13 +3833,14 @@ body.resizing iframe {
   border-radius: 6px;
   color: var(--text);
 }
-.vm-item:hover,
+/* (One lit at a time: `lib/menuHighlight.ts`.) */
+:where(:root:not([data-menu-keys])) .vm-item:hover,
 .vm-item:focus-visible {
   background: var(--accent);
   color: var(--on-accent);
   box-shadow: none;
 }
-.vm-item:hover kbd,
+:where(:root:not([data-menu-keys])) .vm-item:hover kbd,
 .vm-item:focus-visible kbd {
   color: var(--on-accent);
   border-color: rgba(255, 255, 255, 0.5);
@@ -3861,7 +3862,8 @@ body.resizing iframe {
   place-items: center;
   color: var(--accent);
 }
-.vm-item:hover .vm-check {
+:where(:root:not([data-menu-keys])) .vm-item:hover .vm-check,
+.vm-item:focus-visible .vm-check {
   color: var(--on-accent);
 }
 .vm-dot {
@@ -3885,11 +3887,11 @@ body.resizing iframe {
   color: var(--text-3);
   cursor: default;
 }
-.vm-item.disabled:hover {
+:where(:root:not([data-menu-keys])) .vm-item.disabled:hover {
   background: none;
   color: var(--text-3);
 }
-.vm-item.disabled:hover kbd {
+:where(:root:not([data-menu-keys])) .vm-item.disabled:hover kbd {
   color: inherit;
   border-color: var(--sep);
 }
@@ -5370,7 +5372,7 @@ html.macos .app.rail-mode .ct-list > .ct-head {
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
-.vm-item:hover .snooze-when,
+:where(:root:not([data-menu-keys])) .vm-item:hover .snooze-when,
 .vm-item:focus-visible .snooze-when {
   color: var(--on-accent);
 }
@@ -5507,12 +5509,12 @@ html.macos .app.rail-mode .ct-list > .ct-head {
   border-color: var(--accent);
   background: var(--accent);
 }
-.match-menu .vm-item:hover .vm-check {
+:where(:root:not([data-menu-keys])) .match-menu .vm-item:hover .vm-check {
   border-color: var(--on-accent);
 }
 /* Grayed out (Trash and Spam, for a search of one folder): its box too, and it doesn't light up. */
 .match-menu .vm-item.disabled .vm-check,
-.match-menu .vm-item.disabled:hover .vm-check {
+:where(:root:not([data-menu-keys])) .match-menu .vm-item.disabled:hover .vm-check {
   border-color: var(--sep-strong);
 }
 .match-menu .vm-item.disabled .vm-check.on {
@@ -5530,7 +5532,7 @@ html.macos .app.rail-mode .ct-list > .ct-head {
 .tag-menu .vm-check {
   font-weight: 700;
 }
-.vm-item:hover .tag-dot {
+:where(:root:not([data-menu-keys])) .vm-item:hover .tag-dot {
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.8);
 }
 
@@ -8091,6 +8093,9 @@ body.dragging-message * {
 .ctx-menu {
   min-width: 180px;
   transform-origin: top left;
+}
+.ctx-menu:focus-visible {
+  box-shadow: var(--shadow-card);
 }
 
 /* pictures in a signature: drag a corner to size (TipTap's resizable image) */

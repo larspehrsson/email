@@ -9339,6 +9339,50 @@ describe("a row's menu", () => {
     }
   });
 
+  test('one entry lit at a time: none as the menu opens after a key was used, then the pointer’s or the arrow keys’', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const lit = () =>
+        page.locator('.ctx-menu .vm-item').evaluateAll((all) => {
+          const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+          const probe = document.body.appendChild(document.createElement('i'));
+          probe.style.background = accent;
+          const color = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return all.flatMap((e, i) => (getComputedStyle(e).backgroundColor === color ? [i] : []));
+        });
+      await page.locator('.folder-layer .row').first().click();
+      await page.keyboard.press('ArrowDown');
+      await page.locator('.folder-layer .row').nth(3).click({ button: 'right' });
+      const items = page.locator('.ctx-menu .vm-item');
+      await items.nth(3).waitFor();
+      await page.waitForTimeout(200);
+      assert.deepEqual(await lit(), [], 'none yet');
+      await items.nth(2).hover();
+      assert.deepEqual(await lit(), [2]);
+      await items.nth(4).hover();
+      assert.deepEqual(await lit(), [4]);
+      // The keys go on from the pointer's, which stays where it is.
+      await page.keyboard.press('ArrowDown');
+      assert.deepEqual(await lit(), [5]);
+      await items.nth(1).hover();
+      assert.deepEqual(await lit(), [1]);
+      await page.keyboard.press('Escape');
+      await page.locator('.ctx-menu').waitFor({ state: 'detached' });
+      // By the keys alone: the first, or the last.
+      await page.locator('.folder-layer .row').nth(3).click({ button: 'right' });
+      await items.nth(3).waitFor();
+      await page.waitForTimeout(100);
+      await page.keyboard.press('ArrowUp');
+      assert.deepEqual(await lit(), [(await items.count()) - 1]);
+      await page.keyboard.press('ArrowDown');
+      assert.deepEqual(await lit(), [0]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the menu opens at once, the core asked meanwhile; what is chosen waits for its answer', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
