@@ -27,12 +27,14 @@ export function placeNear(anchor: HTMLElement, w: number, h: number) {
   return { left, top: up ? Math.max(8, r.top - 6 - h) : r.bottom + 6, up };
 }
 
-/** Close on outside mousedown / a scroll that moves the anchor / resize while mounted. */
+/** Close on outside mousedown / a scroll that moves the anchor / resize while mounted. A press on
+ *  the anchor is left to it, as the button that opened it closes it too; but not on a message
+ *  (a list row, a chat's bubble), whose right-click menu opened it by it: that's outside. */
 export function useDismiss(el: () => HTMLElement | undefined, anchor: HTMLElement, close: () => void, reposition: () => void) {
   onMount(() => {
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
-      if (el()?.contains(t) || anchor.contains(t)) return;
+      if (el()?.contains(t) || (anchor.contains(t) && !anchor.matches('.row, .chat-bubble'))) return;
       if ((t as Element).closest?.('.modal-backdrop')) return;
       close();
     };
@@ -630,8 +632,7 @@ function useActions(target: () => ActionTarget | null) {
       />
     );
   };
-  /** Move to…, Tag… and Snooze… closed, as when a list row's menu opens again over the row
-   *  they're by (a press on that row doesn't close them: it's their anchor). */
+  /** Move to…, Tag… and Snooze… closed, as when a list row's menu opens (from the keyboard too). */
   const closePickers = () => {
     setPicker(null);
     setTagMenu(null);

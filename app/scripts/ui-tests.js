@@ -5972,6 +5972,30 @@ describe('moving mail to another account (#107)', () => {
     }
   });
 
+  test('Move to…, Copy to…, Tag… and Snooze… from a row’s menu close with a click on that row, as anywhere outside', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const { id } = await openFirst(page, 1);
+      const row = page.locator(`.folder-layer .row[data-id="${id}"]`);
+      for (const [item, picker] of [
+        ['Move to…', '.move-picker'],
+        ['Copy to…', '.move-picker'],
+        ['Tag…', '.tag-menu'],
+        ['Snooze…', '.snooze-menu'],
+      ]) {
+        await row.click({ button: 'right' });
+        await page.locator('.ctx-menu .vm-item', { hasText: item }).click();
+        await page.locator(picker).waitFor();
+        await row.click({ position: { x: 40, y: 10 } });
+        await page.locator(picker).waitFor({ state: 'detached', timeout: 3000 });
+        assert.equal(await row.count(), 1, `${item}: nothing done to it`);
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   // Microsoft Graph takes no mail from another account, but gives it (#178).
   for (const [address, offered, what] of [
     ['john.doe@example.com', false, 'isn’t offered when the only other account’s'],
