@@ -5969,18 +5969,23 @@ describe('moving mail to another account (#107)', () => {
     }
   });
 
-  for (const [init, what] of [
-    [() => localStorage.setItem('mock.mailGraph', JSON.stringify(['john.doe@example.com'])), 'the only other account’s'],
-    [() => localStorage.setItem('mock.mailGraph', JSON.stringify(['john@example.org'])), 'its own account’s'],
+  // Microsoft Graph takes no mail from another account, but gives it (#178).
+  for (const [address, offered, what] of [
+    ['john.doe@example.com', false, 'isn’t offered when the only other account’s'],
+    ['john@example.org', true, 'is offered when its own account’s'],
   ]) {
-    test(`Copy to… isn’t offered when ${what} mail goes through Microsoft Graph`, async () => {
-      const { page, errors, close } = await open({ threaded: false, init });
+    test(`Copy to… ${what} mail goes through Microsoft Graph`, async () => {
+      const { page, errors, close } = await open({ threaded: false });
       try {
+        await page.evaluate((a) => localStorage.setItem('mock.mailGraph', JSON.stringify([a])), address);
+        await page.reload();
+        await page.locator('.folder-layer .row').first().waitFor();
         await openFirst(page, 1);
         await page.locator('.folder-layer .row').first().click({ button: 'right' });
         await page.locator('.ctx-menu').waitFor();
         const items = (await page.locator('.ctx-menu .vm-item .vm-label').allTextContents()).map((t) => t.trim());
-        assert.ok(items.includes('Move to…') && !items.includes('Copy to…'), items.join(' | '));
+        assert.ok(items.includes('Move to…'), items.join(' | '));
+        assert.equal(items.includes('Copy to…'), offered, items.join(' | '));
         assert.deepEqual(errors, []);
       } finally {
         await close();
@@ -9758,7 +9763,7 @@ describe('drag to folder', () => {
     }
   });
 
-  test('mail of an account whose mail goes through Microsoft Graph goes to no other account: not in Move to…, no drop there', async () => {
+  test('mail of an account whose mail goes through Microsoft Graph goes to another account: in Move to…, and by a drop there', async () => {
     const { page, errors, close } = await open({ threaded: false, init: () => localStorage.setItem('mock.mailGraph', JSON.stringify(['john.doe@example.com'])) });
     try {
       const id = await rows(page).first().getAttribute('data-id');
@@ -9766,16 +9771,21 @@ describe('drag to folder', () => {
       await page.locator('.reader h1').waitFor();
       await page.keyboard.press('v');
       await page.locator('.move-picker .mp-row').first().waitFor();
-      assert.equal(await page.locator('.move-picker .mp-account').count(), 0, 'no other account listed');
-      assert.ok(await page.locator('.move-picker .mp-row', { hasText: 'Receipts' }).count(), 'its own folders still are');
+      assert.equal(await page.locator('.move-picker .mp-account').count(), 1, 'the other account listed');
       await page.keyboard.press('Escape');
+      const subject = (await rows(page).first().locator('.row-subject').innerText()).trim();
       const other = page.locator('.sidebar .account').nth(1).locator('.folder', { hasText: 'Inbox' }).first();
       await drag(page, rows(page).first(), other);
-      assert.equal(await page.locator('.drag-ghost.ok').count(), 0, 'no drop offered');
+      await page.locator('.drag-ghost.ok').waitFor();
       await page.mouse.up();
-      await page.waitForTimeout(300);
-      assert.equal(await page.locator('.toast', { hasText: 'Moved' }).count(), 0, 'nothing moved');
-      assert.equal(await rows(page).first().getAttribute('data-id'), id, 'the row stays');
+      // (The mock's account is Gmail's too, which asks first.)
+      await page.locator('.modal.confirm button', { hasText: 'Move' }).click();
+      await page.locator('.toast', { hasText: 'Moved to Inbox (john@example.org)' }).waitFor();
+      assert.equal(await page.locator(`.folder-layer .row[data-id="${id}"]`).count(), 0, 'gone from here');
+      // There after the undo window.
+      await page.waitForTimeout(5300);
+      await other.click();
+      await page.locator('.folder-layer .row', { hasText: subject }).first().waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await close();

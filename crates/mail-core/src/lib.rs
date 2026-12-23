@@ -1820,9 +1820,6 @@ impl Core {
     /// those kept so far are dropped.
     async fn transfers(&self, message_ids: &[i64], account: &Account, target: &Account, target_folder: &str, copy: bool) -> Result<(Vec<actions::ServerOp>, Vec<i64>)> {
         let (moved, verb, moving, mv) = if copy { ("copied", "Copy to", "Copying", "copy") } else { ("moved", "Move to", "Moving", "move") };
-        if account.mail_graph {
-            bail!("Mail can't be {moved} out of {} to another account yet: its mail goes through Microsoft Graph.", account.email);
-        }
         if target.mail_graph {
             bail!("Mail can't be {moved} to {} yet: its mail goes through Microsoft Graph, which only takes drafts.", target.email);
         }
@@ -5390,7 +5387,7 @@ mod transfer_tests {
     /// Moved to another account (#107): one action on its own account, the message added there
     /// first (whole, kept apart, with its flags, tags where that server is known to keep them,
     /// and its date), then taken out here; gone from here at once, and Undo puts it back. Not
-    /// into or out of a Graph account, and not more than a move takes at a time.
+    /// into a Graph account, and not more than a move takes at a time.
     #[tokio::test]
     async fn a_message_moved_to_another_account_is_added_there_before_it_leaves_here() {
         let dir = std::env::temp_dir().join(format!("mail-core-transfer-{}", std::process::id()));
@@ -5463,11 +5460,7 @@ mod transfer_tests {
         assert_eq!(core.store.message_folder_ids(big).unwrap(), [inbox], "still here");
         assert_eq!(core.store.ops_touching(main.id, &[inbox, trash]).unwrap(), queued, "nothing more queued");
 
-        // Not out of an account whose mail goes through Graph, nor into one.
-        core.store.set_mail_graph(main.id, true).unwrap();
-        let err = core.move_to_account(&[id], trash, old).await.unwrap_err();
-        assert!(format!("{err:#}").contains("moved out of john.doe@example.com"), "{err:#}");
-        core.store.set_mail_graph(main.id, false).unwrap();
+        // Not into an account whose mail goes through Graph (out of one: `tests/server.rs`).
         core.store.set_mail_graph(archive.id, true).unwrap();
         let err = core.move_to_account(&[id], trash, old).await.unwrap_err();
         assert!(format!("{err:#}").contains("Microsoft Graph, which only takes drafts"), "{err:#}");

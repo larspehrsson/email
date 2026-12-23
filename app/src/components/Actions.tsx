@@ -259,10 +259,7 @@ export function MovePicker(props: {
   /** The other accounts (#107), in the sidebar's order: not those whose mail goes through
    *  Microsoft Graph, which takes only drafts. */
   const others = createMemo(() => {
-    const all = accounts() ?? [];
-    // None out of an account whose mail goes through Graph either.
-    if (all.find((a) => a.id === props.accountId)?.mailGraph) return [];
-    return all.filter((a) => a.id !== props.accountId && !a.mailGraph);
+    return (accounts() ?? []).filter((a) => a.id !== props.accountId && !a.mailGraph);
   });
   const all = createMemo(() => {
     const targets = props.copy ? [] : moveTargets(props.accountId, props.excludeFolderId);
@@ -460,10 +457,7 @@ function useActions(target: () => ActionTarget | null) {
    *  Microsoft Graph). */
   const canCopy = () => {
     const f = folderById(target()?.folderId ?? -1);
-    const all = accounts() ?? [];
-    // Nor out of an account whose mail goes through Graph.
-    if (!f || all.find((a) => a.id === f.accountId)?.mailGraph) return false;
-    return all.some((a) => a.id !== f.accountId && !a.mailGraph);
+    return !!f && (accounts() ?? []).some((a) => a.id !== f.accountId && !a.mailGraph);
   };
 
   async function command(c: BarCommand, anchor?: HTMLElement) {

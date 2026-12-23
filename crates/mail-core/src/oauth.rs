@@ -362,6 +362,19 @@ pub(crate) async fn https(host: &str, method: &str, path: &str, headers: &[(&str
 /// How long an answer may go without data before it's given up.
 const QUIET_LIMIT: Duration = Duration::from_secs(60);
 
+/// Answers a request in place of the service it's for: `(host, method, path, body)`, to a status
+/// and the answer's body.
+pub type StandIn = Box<dyn Fn(&str, &str, &str, &[u8]) -> (u16, Vec<u8>) + Send + Sync>;
+static STAND_IN: std::sync::OnceLock<StandIn> = std::sync::OnceLock::new();
+
+/// For the tests: from now on `answer` answers every request made here ([`https_raw`]: Graph's
+/// and Microsoft's sign-in), and none goes out. Only code can ask for it, once: no setting or
+/// environment variable does, as these requests carry the accounts' tokens.
+#[doc(hidden)]
+pub fn stand_in(answer: StandIn) {
+    assert!(STAND_IN.set(answer).is_ok(), "one for the whole process");
+}
+
 /// [`https`] with the answer's head (status line and headers) and its body as bytes, recording
 /// on `activity` as data comes in. An answer gives up after `QUIET_LIMIT` without data, not
 /// after a total time: a large message on a slow link goes on as long as it's arriving.
@@ -373,6 +386,13 @@ pub(crate) async fn https_raw(
     body: &[u8],
     activity: Option<&crate::imap::Activity>,
 ) -> Result<(u16, String, Vec<u8>)> {
+    if let Some(answer) = STAND_IN.get() {
+        let (status, body) = answer(host, method, path, body);
+        if let Some(a) = activity {
+            a.touch();
+        }
+        return Ok((status, format!("HTTP/1.1 {status}\r\n"), body));
+    }
     let tcp = tokio::time::timeout(Duration::from_secs(20), crate::net::connect(host, 443))
         .await
         .map_err(|_| anyhow!("connecting to {host} timed out"))?
