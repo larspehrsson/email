@@ -226,7 +226,7 @@ export function Rail() {
           title={t('rail.addressBookKeys', { keys: hint('contacts') })}
           aria-label={t('sidebar.addressBook')}
           aria-pressed={contacts()}
-          onClick={() => setMainView(contacts() ? 'mail' : 'contacts')}
+          onClick={() => setMainView('contacts')}
         >
           <PeopleIcon size={17} />
         </button>

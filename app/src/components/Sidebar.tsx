@@ -951,7 +951,7 @@ export function Sidebar(props: { flyout?: boolean }) {
           <button
             class="icon-btn"
             classList={{ on: contacts() }}
-            onClick={() => setMainView(contacts() ? 'mail' : 'contacts')}
+            onClick={() => setMainView('contacts')}
             title={`${t('sidebar.addressBook')} (${hint('contacts')})`}
             aria-label={t('sidebar.addressBook')}
             aria-pressed={contacts()}
@@ -1004,7 +1004,7 @@ export function ChatsButton(props: { class: string; size?: number }) {
       <button
         class={props.class}
         classList={{ on: on() }}
-        onClick={() => setMainView(on() ? 'mail' : 'chats')}
+        onClick={() => setMainView('chats')}
         title={t('chat.chatsTitle')}
         aria-label={label()}
         aria-pressed={on()}

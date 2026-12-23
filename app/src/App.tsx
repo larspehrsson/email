@@ -31,6 +31,7 @@ import {
   setSenderPane,
   mainView,
   setMainView,
+  toggleContacts,
   selectThread,
   setViewSort,
   searchFilter,
@@ -169,6 +170,12 @@ export function App() {
         if (ready) printOpen();
         return;
       }
+      // The address book and back, from its own fields too (its search has the cursor at first).
+      if (ready && commandFor(e) === 'contacts' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        toggleContacts();
+        return;
+      }
       // ⌥⌘U / Ctrl+Alt+U: the message's source (by the key, not the character Option makes).
       if (ready && e.altKey && (platform === 'macos' ? e.metaKey : e.ctrlKey) && e.code === 'KeyU') {
         e.preventDefault();
@@ -198,7 +205,7 @@ export function App() {
           flyout: ready ? flyoutKey : undefined,
           goto: ready ? openFolderSwitcher : undefined,
           sender: ready ? () => setSenderPane(!senderPane()) : undefined,
-          contacts: ready ? () => setMainView(mainView() === 'contacts' ? 'mail' : 'contacts') : undefined,
+          contacts: ready ? toggleContacts : undefined,
           print: ready ? printOpen : undefined,
           source: ready ? () => openSource(readerMessageId() ?? selectedMessageId() ?? selectedThread()?.latestMessageId) : undefined,
           'mark-all-read': ready
@@ -274,7 +281,7 @@ export function App() {
           setSenderPane(!senderPane());
           break;
         case 'address-book':
-          if ((accounts()?.length ?? 0) > 0) setMainView(mainView() === 'contacts' ? 'mail' : 'contacts');
+          if ((accounts()?.length ?? 0) > 0) toggleContacts();
           break;
         case 'toggle-scope':
           setConversationScope(conversationScope() === 'all' ? 'folder' : 'all');

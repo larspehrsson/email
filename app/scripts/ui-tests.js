@@ -9737,6 +9737,47 @@ describe('address book', () => {
     }
   });
 
+  test('the views\' buttons go to their view and stay there; the address book\'s shortcut goes back to the view it was opened from', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      const pressed = (name) => page.locator(`.sidebar-top-btns button[aria-label^="${name}"], .rail button[aria-label^="${name}"]`);
+      const on = async (name) => {
+        await page.waitForTimeout(100);
+        assert.equal(await page.locator('.sidebar-top-btns [aria-pressed=true], .rail-top [aria-pressed=true]').getAttribute('aria-label').then((l) => l.split(',')[0]), name);
+      };
+      // (Chats' button is there once a conversation is shown as a chat.)
+      await page.locator('.row', { hasText: 'Saturday' }).first().click();
+      await page.locator('.conv-head .chat-switch').click();
+      await pressed('Chats').click();
+      await on('Chats');
+      await pressed('Chats').click();
+      await on('Chats');
+      await page.keyboard.press('ControlOrMeta+Shift+b');
+      await on('Address book');
+      await pressed('Address book').click();
+      await on('Address book');
+      await page.keyboard.press('ControlOrMeta+Shift+b');
+      await on('Chats');
+      await pressed('Mail').click();
+      await page.keyboard.press('ControlOrMeta+Shift+b');
+      await on('Address book');
+      await page.keyboard.press('ControlOrMeta+Shift+b');
+      await on('Mail');
+      // The same with the sidebar as a rail.
+      await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
+      await page.locator('.rail').waitFor();
+      await pressed('Address book').click();
+      await pressed('Address book').click();
+      await on('Address book');
+      await pressed('Chats').click();
+      await pressed('Chats').click();
+      await on('Chats');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Esc stays in the address book, with what was being written', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

@@ -148,9 +148,18 @@ const VIEW_KEY = 'ui.view';
 const [mainView, setMainViewSig] = createSignal<MainView>(
   ((v) => (v === 'contacts' || v === 'chats' ? v : 'mail'))(loadPref<string>(VIEW_KEY, 'mail')),
 );
+/** The view the address book was opened from, for its shortcut to go back to. */
+let beforeContacts: MainView = 'mail';
 function setMainView(v: MainView): void {
+  const from = untrack(mainView);
+  if (v === 'contacts' && from !== 'contacts') beforeContacts = from;
   setMainViewSig(v);
   savePref(VIEW_KEY, v);
+}
+/** The address book's shortcut (and menu item): to it, or back to the view it was opened from.
+ *  (The views' buttons only go to their view.) */
+export function toggleContacts(): void {
+  setMainView(untrack(mainView) === 'contacts' ? beforeContacts : 'contacts');
 }
 /** Mail's conversation while Chats is open (Chats has a selection of its own), for going back:
  *  the one selected on going there, or the folder's remembered one when the app opens on Chats. */
