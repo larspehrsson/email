@@ -5,6 +5,7 @@ pub mod invite;
 pub mod actions;
 pub mod addressbook;
 pub mod ai;
+pub mod directory;
 pub mod gcontacts;
 pub mod icons;
 pub mod identities;
@@ -453,6 +454,8 @@ pub struct GoogleStatus {
     /// sign-in works without one of the user's.
     pub built_in: bool,
     pub links: Vec<gcontacts::GoogleLink>,
+    /// The work accounts, and whether their company directory is searched.
+    pub directories: Vec<directory::Directory>,
     /// The groups of contacts kept only here (`local/…`).
     pub local_groups: Vec<gcontacts::ContactGroup>,
 }
@@ -471,6 +474,7 @@ pub struct Core {
     google_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
     /// The sign-in of each account's Outlook contacts, kept for its access token.
     outlook_sessions: Mutex<HashMap<i64, Arc<oauth::Session>>>,
+    directory_sessions: Mutex<HashMap<i64, Arc<oauth::Session>>>,
     /// Sender pictures being looked up (one lookup per domain), and at most a few at a time.
     icon_lookups: Mutex<HashMap<String, Arc<tokio::sync::OnceCell<Option<String>>>>>,
     icon_slots: tokio::sync::Semaphore,
@@ -547,6 +551,7 @@ impl Core {
         Ok(Core {
             google_locks: Mutex::new(HashMap::new()),
             outlook_sessions: Mutex::new(HashMap::new()),
+            directory_sessions: Mutex::new(HashMap::new()),
             icon_lookups: Mutex::new(HashMap::new()),
             icon_slots: tokio::sync::Semaphore::new(4),
             store,
@@ -1238,8 +1243,8 @@ impl Core {
             code = redirect.code() => code?,
             _ = self.sign_in_cancel.notified() => bail!("Sign-in canceled."),
         };
-        // A code is traded for one resource's token: the mail's, unless only contacts were asked for.
-        let tokens = if scopes == oauth::MICROSOFT_CONTACTS_SCOPES {
+        // A code is traded for one resource's token: the mail's, unless only contacts or the directory were asked for.
+        let tokens = if [oauth::MICROSOFT_CONTACTS_SCOPES, oauth::MICROSOFT_DIRECTORY_SCOPES].contains(&scopes) {
             oauth::microsoft_exchange_for(&code, &pkce.verifier, &uri, scopes).await?
         } else {
             oauth::microsoft_exchange(&code, &pkce.verifier, &uri).await?
@@ -1407,6 +1412,7 @@ impl Core {
         self.secrets.delete(&google_key(account_id));
         self.secrets.delete(&google_contacts_client_key(account_id));
         self.forget_outlook_contacts(account_id);
+        self.directory_disconnect(account_id);
         self.store.delete_account(account_id)?;
         tracing::info!(account_id, "account removed");
         // Its space is free inside the databases; the app offers to compact (`compact_storage`).
@@ -2962,6 +2968,7 @@ impl Core {
             client_id: self.own_google_client().map(|c| c.id),
             built_in: oauth::built_in_google_client().is_some(),
             links: self.store.google_links()?,
+            directories: self.directories()?,
             local_groups: self.store.local_groups()?,
         })
     }
@@ -3038,6 +3045,72 @@ impl Core {
         self.secrets.set(&oauth::contacts_key(&account.email), &refresh)?;
         self.outlook_sessions.lock().unwrap().remove(&account_id);
         self.store.set_google_link(account_id, &account.email)
+    }
+
+    // ---- The company directory (`directory`) -------------------------------------------------
+
+    fn directories(&self) -> Result<Vec<directory::Directory>> {
+        let work = |a: &model::Account| a.auth == AuthKind::Microsoft && a.shared_of.is_none() && !oauth::personal_address(&a.email);
+        let on = |a: &model::Account| self.secrets.get(&oauth::directory_key(&a.email)).is_ok();
+        Ok(self.store.accounts()?.iter().filter(|a| work(a)).map(|a| directory::Directory { account_id: a.id, on: on(a) }).collect())
+    }
+
+    fn directory(&self, account_id: i64) -> Result<graph::Graph> {
+        let email = self.account(account_id)?.email;
+        // (Without a sign-in of its own the session would try the mail's.)
+        if self.secrets.get(&oauth::directory_key(&email)).is_err() {
+            bail!("The company directory isn't turned on for {email}. Turn it on in Settings › Accounts, on the account's Services tab.");
+        }
+        let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
+        let session = self.directory_sessions.lock().unwrap().entry(account_id).or_insert_with(|| Arc::new(oauth::Session::directory(&email, store))).clone();
+        Ok(graph::Graph::new(session))
+    }
+
+    /// Turn on searching a work account's directory: a browser sign-in of its own, then a try.
+    pub async fn directory_connect(&self, account_id: i64, open: impl FnOnce(String)) -> Result<()> {
+        let account = self.account(account_id)?;
+        if !self.directories()?.iter().any(|d| d.account_id == account_id) {
+            bail!("Only a work or school account signed in with Microsoft has a company directory.");
+        }
+        let refused = |why: String| {
+            anyhow!(
+                "The company directory isn't turned on: {why} If you didn't turn it down yourself, your organization may need its \
+                 administrator to approve Email's access to it (Microsoft Graph's User.ReadBasic.All), or may keep its directory closed. \
+                 Your mail and contacts aren't affected."
+            )
+        };
+        let signed_in = self.microsoft_browser_for(Some(&account.email), open, oauth::MICROSOFT_DIRECTORY_SCOPES).await;
+        let (email, refresh, _) = signed_in.map_err(|e| match e.to_string() {
+            why if why == "Sign-in canceled." => e,
+            why => refused(why),
+        })?;
+        if !email.eq_ignore_ascii_case(&account.email) {
+            bail!("You signed in as {email}, not {}. Sign in with that account instead.", account.email);
+        }
+        // (Removed while signing in: nothing to keep it for.)
+        self.account(account_id)?;
+        self.secrets.set(&oauth::directory_key(&account.email), &refresh)?;
+        self.directory_sessions.lock().unwrap().remove(&account_id);
+        if let Err(e) = directory::check(&self.directory(account_id)?).await {
+            self.directory_disconnect(account_id);
+            return Err(refused(format!("{e:#}.")));
+        }
+        Ok(())
+    }
+
+    pub fn directory_disconnect(&self, account_id: i64) {
+        self.directory_sessions.lock().unwrap().remove(&account_id);
+        if let Ok(a) = self.account(account_id) {
+            self.secrets.delete(&oauth::directory_key(&a.email));
+        }
+    }
+
+    /// The coworkers matching what's typed, by name.
+    pub async fn directory_search(&self, account_id: i64, query: &str, limit: usize) -> Result<Vec<directory::Person>> {
+        directory::search(&self.directory(account_id)?, query, limit.clamp(1, 100)).await.map_err(|e| match e.downcast_ref::<oauth::SignInNeeded>() {
+            Some(why) => anyhow!("Microsoft wants you to sign in again ({}). Turn Company directory off and on in Settings › Accounts, on the account's Services tab.", why.0),
+            None => e,
+        })
     }
 
     /// An Outlook contact's picture: asked for once for each version of the contact, and that

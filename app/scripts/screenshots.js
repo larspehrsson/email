@@ -390,6 +390,26 @@ const SCENES = [
     },
   },
   {
+    // A work account's company directory, searched in the address book.
+    name: 'directory',
+    query: '&shared',
+    async run({ page, shot }) {
+      await page.evaluate(() => {
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('mock.directory', '[3]');
+      });
+      await page.reload();
+      await page.waitForSelector('.row');
+      await page.click('[aria-label="Address book"]');
+      await page.click('.ct-source:has-text("Directory")');
+      await page.fill('.ct-search', 'jan');
+      await page.click('.ct-row:has-text("Janet Roe")');
+      await page.waitForTimeout(300);
+      await shot(page);
+    },
+  },
+  {
     // Snooze: the times offered, and a day on the calendar with a time typed.
     name: 'snooze',
     async run({ page, shot }) {

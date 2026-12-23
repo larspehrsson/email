@@ -146,6 +146,7 @@ export const zhCN = {
       },
       googleContacts: 'Google 通讯录',
       outlookContacts: 'Outlook 联系人',
+      companyDirectory: '公司通讯录',
       graph: {
         label: '标签和稍后提醒',
         why: 'Outlook 不会通过 IMAP 保存其他程序的标签；经你允许后，它们会改为通过 Microsoft Graph 保存。工作账户可能需要管理员批准。',
@@ -1138,6 +1139,7 @@ export const zhCN = {
       suggestions: '建议',
       forget: '不再建议此地址（Shift+Delete）',
       forgetNamed: '不再建议 {addr}',
+      directory: '通讯录',
     },
     toolbar: {
       label: '格式',
@@ -1435,6 +1437,13 @@ export const zhCN = {
     asks: '{client} 询问：',
     dont: '不要',
   },
+  directory: {
+    on: '已开启：可在联系人中以及填写收件人时找到同事',
+    off: '已关闭',
+    turnOn: '开启…',
+    turnOff: '关闭',
+    about: '按姓名在你所在组织的通讯录中查找同事。你在那里或在此账户邮件的地址栏中输入的内容会发送给 Microsoft。',
+  },
   googleContacts: {
     ago: {
       justNow: '刚刚',
@@ -1590,6 +1599,14 @@ export const zhCN = {
     thisComputer: '这台电脑',
     googleContacts: 'Google 通讯录 · {email}',
     outlookContacts: 'Outlook 联系人 · {email}',
+    companyDirectory: '公司通讯录 · {email}',
+    searchDirectory: '搜索公司通讯录…',
+    directoryPrompt: '输入姓名，在公司通讯录中查找。',
+    searching: '正在搜索…',
+    directoryFailed: '无法搜索通讯录。{error}',
+    directoryMore: '只显示前 {count} 个。请输入更完整的姓名。',
+    addToContacts: '添加到联系人',
+    showContact: '显示联系人',
     starred: '已加星标',
     star: '为此联系人加星标',
     unstar: '移除星标',
@@ -1670,6 +1687,7 @@ export const zhCN = {
     sources: {
       label: '联系人分组',
       all: '所有联系人',
+      directory: '通讯录',
     },
   },
   /** An account marker's colors (Settings › an account › Marker), by their name in lib/accountMarks.ts. */

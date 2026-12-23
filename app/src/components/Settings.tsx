@@ -3,6 +3,8 @@ import { setShowRecipientAddresses, setShowSenderAddress, showRecipientAddresses
 import { Portal } from 'solid-js/web';
 import { AiAppsSection } from './AiApps';
 import { GoogleClientNote, GoogleContactsField } from './GoogleContacts';
+import { DirectoryField } from './DirectoryField';
+import { googleStatus } from '../lib/googleContacts';
 import { BrowserSignIn, SwitchToGoogle } from './AccountSignIn';
 import { attachmentSearch, domainRules, httpPictures, setAttachmentSearch, setDomainRules, setHttpPictures } from '../lib/privacy';
 import { chatEnter, setChatEnter, setUndoSeconds, undoSeconds, UNDO_SECONDS, type ChatEnter } from '../lib/compose';
@@ -1122,6 +1124,14 @@ function AccountPage(props: { d: AccountDetails }) {
               </Show>
               <Show when={account()?.auth === 'microsoft' ? account() : undefined}>
                 {(a) => <GraphField account={a()} onMessage={setMsg} />}
+              </Show>
+              {/* Last: which accounts have one is known a moment later, and nothing above moves. */}
+              <Show when={googleStatus()?.directories?.some((d) => d.accountId === props.d.id) ? account() : undefined}>
+                {(a) => (
+                  <Field label={t('settings.account.companyDirectory')}>
+                    <DirectoryField account={a()} />
+                  </Field>
+                )}
               </Show>
             </div>
           </Match>

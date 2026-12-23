@@ -9,7 +9,8 @@ import { openAccountServices } from './Settings';
 import { showToast } from './Toast';
 import { googleLink, syncGoogle } from '../lib/googleContacts';
 import { contactLinks, isStarred, localGroups, setSource, sourceCount, sourceKey, sourcesToChoose, where, type Source } from '../lib/contactSources';
-import { AlertIcon, ContactsIcon, FolderIcon, StarIcon, TagIcon } from './Icons';
+import { directories } from '../lib/directory';
+import { AlertIcon, ContactsIcon, FolderIcon, PeopleIcon, StarIcon, TagIcon } from './Icons';
 
 /** An account's contacts, synced now (its menu); says so, or why not. */
 async function syncNow(l: GoogleLink, name: string) {
@@ -19,7 +20,7 @@ async function syncNow(l: GoogleLink, name: string) {
 }
 
 /** Whose contacts the address book lists: all, each linked account (its marker and name as in
- *  Mail) and its groups, this computer's. In the sidebar while the address book is open, as the
+ *  Mail) and its groups and company directory, this computer's. In the sidebar while the address book is open, as the
  *  folders are there, and on the rail (`rail`: an icon each, its name and count in the tooltip). */
 export function ContactSources(props: { class?: string; rail?: boolean }) {
   const account = (l: GoogleLink) => accounts()?.find((a) => a.id === l.accountId);
@@ -30,7 +31,7 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
     /** The account (or this computer) whose contacts, or a group of them, are chosen: its name bold, as in Mail. */
     const current = () => {
       const [w, s] = [where(), p.s];
-      return !!p.heading && (on() || (w.kind === 'group' && w.id === ('id' in s ? s.id : null)));
+      return !!p.heading && (on() || ((w.kind === 'group' || w.kind === 'directory') && w.id === ('id' in s ? s.id : null)));
     };
     const error = () => p.link?.error;
     const menu = (e: MouseEvent) => {
@@ -47,7 +48,7 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
       );
     };
     if (props.rail) {
-      const tip = () => `${p.title ?? p.label} · ${t('rail.total', { count: sourceCount(p.s) })}${error() ? `\n${t('addressBook.notSynced', { error: error()! })}` : ''}`;
+      const tip = () => `${p.title ?? p.label}${p.s.kind === 'directory' ? '' : ` · ${t('rail.total', { count: sourceCount(p.s) })}`}${error() ? `\n${t('addressBook.notSynced', { error: error()! })}` : ''}`;
       return (
         <button
           class="rail-btn ct-source-rail"
@@ -90,10 +91,17 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
             </Show>
           </span>
         </Show>
-        <span class="ct-source-count">{sourceCount(p.s)}</span>
+        <Show when={p.s.kind !== 'directory'}>
+          <span class="ct-source-count">{sourceCount(p.s)}</span>
+        </Show>
       </button>
     );
   }
+  const email = (id: number) => accounts()?.find((a) => a.id === id)?.email ?? '';
+  /** Not contacts, so without a count: searched. */
+  const Directory = (p: { id: number; icon: JSX.Element; nested?: boolean }) => (
+    <Row label={t('addressBook.sources.directory')} title={t('addressBook.companyDirectory', { email: email(p.id) })} icon={p.icon} s={{ kind: 'directory', id: p.id }} nested={p.nested} heading={!p.nested} />
+  );
   return (
     <nav class={`ct-sources${props.rail ? ' ct-sources-rail' : ''}${props.class ? ` ${props.class}` : ''}`} aria-label={t('addressBook.sources.label')}>
       <Row label={t('addressBook.sources.all')} icon={<ContactsIcon size={props.rail ? 17 : 16} />} s={{ kind: 'all' }} />
@@ -118,8 +126,15 @@ export function ContactSources(props: { class?: string; rail?: boolean }) {
                 />
               )}
             </For>
+            <Show when={directories().includes(l.accountId)}>
+              <Directory id={l.accountId} icon={<PeopleIcon size={16} />} nested />
+            </Show>
           </>
         )}
+      </For>
+      {/* An account with a directory only: its marker says whose. */}
+      <For each={directories().filter((id) => !contactLinks().some((l) => l.accountId === id))}>
+        {(id) => <Directory id={id} icon={<Show when={accounts()?.find((a) => a.id === id)}>{(a) => <AccountDot account={a()} size={props.rail ? 20 : 16} />}</Show>} />}
       </For>
       <Show when={sourcesToChoose()}>
         <Row label={t('addressBook.thisComputer')} icon={<FolderIcon size={props.rail ? 17 : 16} />} s={{ kind: 'local' }} heading menu={() => groupMenu(null)} />

@@ -804,6 +804,8 @@ export function createMockBackend(): Backend {
   const noDetails: ContactDetails = { photo: null, title: '', department: '', nicknames: [], addresses: [], birthday: null, events: [], websites: [], relations: [], chat: [], link: null };
   /** The groups of contacts kept only here. */
   const localGroups = (): ContactGroup[] => JSON.parse(localStorage.getItem('mock.localGroups') ?? '[]');
+  /** The accounts whose company directory is searched. */
+  const directoryOn = (): number[] => JSON.parse(localStorage.getItem('mock.directory') ?? '[]');
   /** What Google or Outlook has for a contact. */
   async function googleDetails(cardId: number): Promise<ContactDetails | null> {
     await sleep(10);
@@ -3211,7 +3213,32 @@ export function createMockBackend(): Backend {
     },
     async google_status() {
       await sleep(3);
-      return { ...googleLoad(), localGroups: localGroups().sort((a, b) => a.name.localeCompare(b.name)) };
+      const on = directoryOn();
+      const directories = accounts.filter((a) => a.auth === 'microsoft' && a.sharedOf == null && !/@(outlook|hotmail|live|msn)\./.test(a.email)).map((a) => ({ accountId: a.id, on: on.includes(a.id) }));
+      return { ...googleLoad(), directories, localGroups: localGroups().sort((a, b) => a.name.localeCompare(b.name)) };
+    },
+    async directory_connect({ accountId }) {
+      await sleep(300); // the browser sign-in
+      if (localStorage.getItem('mock.directoryRefused'))
+        throw "The company directory isn't turned on: Microsoft: access_denied. If you didn't turn it down yourself, your organization may need its administrator to approve Email's access to it (Microsoft Graph's User.ReadBasic.All), or may keep its directory closed. Your mail and contacts aren't affected.";
+      localStorage.setItem('mock.directory', JSON.stringify([...directoryOn(), accountId]));
+    },
+    async directory_disconnect({ accountId }) {
+      await sleep(3);
+      localStorage.setItem('mock.directory', JSON.stringify(directoryOn().filter((id) => id !== accountId)));
+    },
+    async directory_search({ accountId, query, limit }) {
+      await sleep(60);
+      if (!directoryOn().includes(accountId)) throw "The company directory isn't turned on.";
+      const error = localStorage.getItem('mock.directoryError');
+      if (error) throw error;
+      // Made up: the company's staff.
+      const staff = ['Alice Example', 'Anna Sample', 'Bob Example', 'Jane Doe', 'Janet Roe', 'Janet Sample', 'Mary Major', 'Peter Poe'].map((name, i) => {
+        const [first, last] = name.split(' ') as [string, string];
+        return { id: `staff-${i}`, name, first, last, email: `${first}.${last}@example.net`.toLowerCase() };
+      });
+      const q = query.toLowerCase();
+      return staff.filter((p) => p.email.startsWith(q) || q.split(' ').every((w) => p.name.toLowerCase().split(' ').some((x) => x.startsWith(w)))).slice(0, limit);
     },
     async set_google_client({ id }) {
       await sleep(3);

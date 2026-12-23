@@ -26,6 +26,7 @@ import type {
   ListSort,
   ListFilter,
   SelectionInfo,
+  DirectoryPerson,
   GoogleStatus,
   ContactDetails,
   McpStatus,
@@ -181,6 +182,11 @@ export const api = {
   googleDisconnect: (accountId: number): Promise<void> => call('google_disconnect', { accountId }),
   /** A Microsoft account's Outlook contacts: browser sign-in for them alone, then a first sync. */
   outlookContactsConnect: (accountId: number): Promise<void> => call('outlook_contacts_connect', { accountId }),
+  /** Search a work account's company directory from now on: a browser sign-in of its own. */
+  directoryConnect: (accountId: number): Promise<void> => call('directory_connect', { accountId }),
+  directoryDisconnect: (accountId: number): Promise<void> => call('directory_disconnect', { accountId }),
+  /** The coworkers whose name or address starts with what's typed, by name. */
+  directorySearch: (accountId: number, query: string, limit: number): Promise<DirectoryPerson[]> => call('directory_search', { accountId, query, limit }),
   /** Sync one account's Google or Outlook contacts (null: all); whether anything changed here. */
   googleSync: (accountId: number | null): Promise<boolean> => call('google_sync', { accountId }),
   /** A Google or Outlook contact's photo, title, addresses, birthday…; null for one kept only here. */

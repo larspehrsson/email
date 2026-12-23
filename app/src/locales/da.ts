@@ -147,6 +147,7 @@ export const da = {
       },
       googleContacts: 'Google Kontakter',
       outlookContacts: 'Outlook-kontakter',
+      companyDirectory: 'Firmakartotek',
       graph: {
         label: 'Mærker og udsættelse',
         why: 'Outlook gemmer ikke andre programmers mærker over IMAP; med din tilladelse sendes de i stedet via Microsoft Graph. En arbejdskonto kan kræve godkendelse fra din administrator.',
@@ -1141,6 +1142,7 @@ export const da = {
       suggestions: 'Forslag',
       forget: 'Foreslå ikke denne adresse (Shift+Delete)',
       forgetNamed: 'Foreslå ikke {addr}',
+      directory: 'Kartotek',
     },
     toolbar: {
       label: 'Formatering',
@@ -1462,6 +1464,13 @@ export const da = {
     asks: '{client} spørger:',
     dont: 'Afvis',
   },
+  directory: {
+    on: 'Til: kolleger findes i Kontakter, og når du adresserer mail',
+    off: 'Fra',
+    turnOn: 'Slå til…',
+    turnOff: 'Slå fra',
+    about: 'Finder kolleger efter navn i din organisations kartotek. Det, du skriver der eller i adressefelterne i mail fra denne konto, sendes til Microsoft.',
+  },
   googleContacts: {
     ago: {
       justNow: 'lige nu',
@@ -1623,6 +1632,14 @@ export const da = {
     thisComputer: 'Denne computer',
     googleContacts: 'Google Kontakter · {email}',
     outlookContacts: 'Outlook-kontakter · {email}',
+    companyDirectory: 'Firmakartotek · {email}',
+    searchDirectory: 'Søg i firmakartoteket…',
+    directoryPrompt: 'Skriv et navn for at finde en person i firmaets kartotek.',
+    searching: 'Søger…',
+    directoryFailed: 'Der kunne ikke søges i kartoteket. {error}',
+    directoryMore: 'Kun de første {count} vises. Skriv mere af navnet.',
+    addToContacts: 'Føj til kontakter',
+    showContact: 'Vis kontakt',
     starred: 'Med stjerne',
     star: 'Giv kontakten en stjerne',
     unstar: 'Fjern stjernen',
@@ -1703,6 +1720,7 @@ export const da = {
     sources: {
       label: 'Kontaktgrupper',
       all: 'Alle kontakter',
+      directory: 'Kartotek',
     },
   },
   /** An account marker's colors (Settings › an account › Marker), by their name in lib/accountMarks.ts. */

@@ -424,8 +424,19 @@ export interface GoogleStatus {
   /** this build has the app's own client: Google sign-in works without the user's */
   builtIn: boolean;
   links: GoogleLink[];
+  /** the work accounts that have a company directory, and whether it's searched */
+  directories?: { accountId: number; on: boolean }[];
   /** the groups of contacts kept only here (`local/…`) */
   localGroups?: ContactGroup[];
+}
+
+/** Someone in a work account's company directory. */
+export interface DirectoryPerson {
+  id: string;
+  name: string;
+  first: string;
+  last: string;
+  email: string;
 }
 
 /** Writing help (Claude, with the user's own API key). */
@@ -1021,6 +1032,9 @@ export interface CommandMap {
   google_connect: { args: { accountId: number }; ret: string };
   google_disconnect: { args: { accountId: number }; ret: void };
   outlook_contacts_connect: { args: { accountId: number }; ret: void };
+  directory_connect: { args: { accountId: number }; ret: void };
+  directory_disconnect: { args: { accountId: number }; ret: void };
+  directory_search: { args: { accountId: number; query: string; limit: number }; ret: DirectoryPerson[] };
   google_sync: { args: { accountId: number | null }; ret: boolean };
   set_account_logo: { args: { accountId: number; dataUrl: string | null }; ret: void };
   list_tags: { args: undefined; ret: TagDef[] };

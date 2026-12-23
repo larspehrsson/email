@@ -150,6 +150,7 @@ export const en = {
       },
       googleContacts: 'Google Contacts',
       outlookContacts: 'Outlook contacts',
+      companyDirectory: 'Company directory',
       mailWay: {
         label: 'Mail through',
         graph: 'Microsoft Graph',
@@ -1404,6 +1405,8 @@ export const en = {
       suggestions: 'Suggestions',
       forget: "Don't suggest this address (Shift+Delete)",
       forgetNamed: "Don't suggest {addr}",
+      /** Beside a suggestion found in the company directory. */
+      directory: 'Directory',
     },
     /** The formatting bar; a button's tooltip has its key after it: "Bold (⌘B)". */
     toolbar: {
@@ -1768,6 +1771,14 @@ export const en = {
     asks: '{client} asks:',
     dont: "Don't",
   },
+  /** Settings › Accounts › an account's Services: its company directory. */
+  directory: {
+    on: 'On: coworkers are found in Contacts and as you address mail',
+    off: 'Off',
+    turnOn: 'Turn on…',
+    turnOff: 'Turn off',
+    about: 'Finds coworkers by name in your organization’s directory. What you type there, or in the address fields of mail from this account, goes to Microsoft.',
+  },
   /** Settings › Accounts: an account's Google Contacts or Outlook contacts row, and the user's own Google OAuth client. */
   googleContacts: {
     /** How long ago the contacts were synced ("· synced {when}"). */
@@ -2020,6 +2031,15 @@ export const en = {
     thisComputer: 'This computer',
     googleContacts: 'Google Contacts · {email}',
     outlookContacts: 'Outlook contacts · {email}',
+    /** Where a coworker was found; the directory's search, and its list. */
+    companyDirectory: 'Company directory · {email}',
+    searchDirectory: 'Search the company directory…',
+    directoryPrompt: 'Type a name to find someone in your company’s directory.',
+    searching: 'Searching…',
+    directoryFailed: 'The directory couldn’t be searched. {error}',
+    directoryMore: 'Only the first {count} are shown. Type more of the name.',
+    addToContacts: 'Add to contacts',
+    showContact: 'Show contact',
     /** Starred and groups of the contacts kept only on this computer. */
     starred: 'Starred',
     star: 'Star this contact',
@@ -2110,6 +2130,8 @@ export const en = {
     sources: {
       label: 'Contact groups',
       all: 'All contacts',
+      /** A work account's company directory. */
+      directory: 'Directory',
     },
   },
   /** An account marker's colors (Settings › an account › Marker), by their name in lib/accountMarks.ts. */

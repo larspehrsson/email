@@ -147,6 +147,7 @@ export const de = {
       },
       googleContacts: 'Google Kontakte',
       outlookContacts: 'Outlook-Kontakte',
+      companyDirectory: 'Firmenverzeichnis',
       graph: {
         label: 'Schlagwörter & Zurückstellen',
         why: 'Outlook behält die Schlagwörter anderer Programme über IMAP nicht; mit Ihrer Erlaubnis gehen sie stattdessen über Microsoft Graph. Bei einem Arbeitskonto kann die Zustimmung Ihres Administrators nötig sein.',
@@ -1141,6 +1142,7 @@ export const de = {
       suggestions: 'Vorschläge',
       forget: 'Diese Adresse nicht mehr vorschlagen (Umschalt+Entf)',
       forgetNamed: '{addr} nicht mehr vorschlagen',
+      directory: 'Verzeichnis',
     },
     toolbar: {
       label: 'Formatierung',
@@ -1454,6 +1456,13 @@ export const de = {
     asks: '{client} fragt:',
     dont: 'Nicht',
   },
+  directory: {
+    on: 'Ein: Kollegen werden in Kontakten und beim Adressieren von E-Mails gefunden',
+    off: 'Aus',
+    turnOn: 'Einschalten…',
+    turnOff: 'Ausschalten',
+    about: 'Findet Kollegen nach Namen im Verzeichnis Ihrer Organisation. Was Sie dort oder in die Adressfelder von E-Mails dieses Kontos eingeben, geht an Microsoft.',
+  },
   googleContacts: {
     ago: {
       justNow: 'gerade eben',
@@ -1615,6 +1624,14 @@ export const de = {
     thisComputer: 'Diesem Computer',
     googleContacts: 'Google Kontakte · {email}',
     outlookContacts: 'Outlook-Kontakte · {email}',
+    companyDirectory: 'Firmenverzeichnis · {email}',
+    searchDirectory: 'Firmenverzeichnis durchsuchen…',
+    directoryPrompt: 'Geben Sie einen Namen ein, um jemanden im Firmenverzeichnis zu finden.',
+    searching: 'Suche läuft…',
+    directoryFailed: 'Das Verzeichnis konnte nicht durchsucht werden. {error}',
+    directoryMore: 'Nur die ersten {count} werden angezeigt. Geben Sie mehr vom Namen ein.',
+    addToContacts: 'Zu Kontakten hinzufügen',
+    showContact: 'Kontakt anzeigen',
     starred: 'Markiert',
     star: 'Kontakt mit Stern markieren',
     unstar: 'Stern entfernen',
@@ -1695,6 +1712,7 @@ export const de = {
     sources: {
       label: 'Kontaktgruppen',
       all: 'Alle Kontakte',
+      directory: 'Verzeichnis',
     },
   },
   markColors: {

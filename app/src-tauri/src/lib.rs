@@ -596,6 +596,23 @@ async fn outlook_contacts_connect(app: tauri::AppHandle, core: State<'_, Arc<Cor
     Ok(())
 }
 
+/// Turn on searching a work account's company directory (browser sign-in).
+#[tauri::command]
+async fn directory_connect(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
+    core.directory_connect(account_id, |url| open_sign_in(&app, &url)).await.map_err(err)
+}
+
+#[tauri::command]
+async fn directory_disconnect(core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
+    core.directory_disconnect(account_id);
+    Ok(())
+}
+
+#[tauri::command]
+async fn directory_search(core: State<'_, Arc<Core>>, account_id: i64, query: String, limit: usize) -> Res<Vec<mail_core::directory::Person>> {
+    core.directory_search(account_id, &query, limit).await.map_err(err)
+}
+
 #[tauri::command]
 async fn google_disconnect(core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
     core.google_disconnect(account_id).map_err(err)
@@ -2507,6 +2524,9 @@ pub fn run() {
             google_connect,
             google_disconnect,
             outlook_contacts_connect,
+            directory_connect,
+            directory_disconnect,
+            directory_search,
             google_sync,
             contact_details,
             set_card_photo,

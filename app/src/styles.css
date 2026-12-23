@@ -6671,6 +6671,13 @@ html.macos .app.rail-mode .ct-list > .ct-head {
   background: var(--bg-hover);
   color: var(--text);
 }
+/* where someone was found, in the × button's place */
+.sugg-directory {
+  flex: none;
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
 .sugg-addr {
   min-width: 0;
   overflow: hidden;
@@ -8261,7 +8268,8 @@ body.dragging-message * {
 }
 
 /* Google Contacts (Settings › Accounts, the address book) */
-.gc {
+.gc,
+.gc-directory {
   flex: 1;
   display: flex;
   flex-direction: column;

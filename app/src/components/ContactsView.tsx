@@ -1,12 +1,13 @@
 import { Select } from './Select';
-import { batch, createEffect, createMemo, createResource, createRoot, createSignal, For, Index, on, onMount, Show } from 'solid-js';
+import { batch, createEffect, createMemo, createResource, createRoot, createSignal, For, Index, on, onCleanup, onMount, Show } from 'solid-js';
 import { api, errorMessage, type Card, type ContactDay, type ContactDetails } from '../api';
-import { cards, emptyCard, loadCards, reloadCards } from '../lib/addressBook';
+import { cardFor, cards, emptyCard, loadCards, reloadCards } from '../lib/addressBook';
 import { inNameOrder, joinName, listedAs, splitName, type NameOrder } from '../lib/contactNames';
 import { labelName, labelsFor } from '../lib/contactLabels';
 import { localSetting } from '../lib/settings';
 import { newMessageTo } from '../lib/compose';
-import { chipsOf as chips, inSource, isStarred, where } from '../lib/contactSources';
+import { chipsOf as chips, inSource, isStarred, setSource, where } from '../lib/contactSources';
+import { directoryCard, directoryOf, enough, searchDirectory } from '../lib/directory';
 import { hint } from '../lib/shortcuts';
 import { intlLocale, t } from '../locales';
 import { accounts, setMainView, setSearchQuery, setSearchScope } from '../state';
@@ -25,8 +26,9 @@ import { focusSearch } from './SearchBar';
 // The address book, a view of its own: everyone kept, searchable, in the list pane
 // (`ContactList`); the one chosen in the reader pane (`ContactCard`), to change, write to, or
 // see their mail. With Google or Outlook contacts linked, the sidebar chooses whose
-// (lib/contactSources): everyone, one account's, one of its groups (Outlook's categories), or
-// the contacts kept only on this computer, or a group of those.
+// (lib/contactSources): everyone, one account's, one of its groups (Outlook's categories),
+// the contacts kept only on this computer or a group of those, or a company directory: then the list is who the
+// search finds there, to write to or add to the contacts.
 
 /** A contact to show when the view opens (e.g. "In contacts" in the sender panel), or a new one
  *  prefilled (name, address). */
@@ -59,10 +61,16 @@ let editButton: HTMLButtonElement | undefined;
 const [nameOrder, setNameOrder] = localSetting<NameOrder>('contacts.nameOrder', (raw) => (raw === 'last' ? 'last' : 'first'));
 const sorted = createRoot(() => createMemo(() => inNameOrder(cards(), nameOrder(), intlLocale)));
 
+/** Who was found in the company directory, for what's typed (`q`), or why it couldn't be searched. */
+const [found, setFound] = createSignal<{ account: number; q: string; cards: Card[]; error: string | null } | null>(null);
+/** As many as are asked for. */
+const FOUND_MAX = 50;
+
 const shown = createRoot(() =>
   createMemo(() => {
     const q = query().trim().toLowerCase();
     const s = where();
+    if (s.kind === 'directory') return found()?.account === s.id ? inNameOrder(found()!.cards, nameOrder(), intlLocale) : [];
     return sorted().filter(
       (c) => inSource(c, s) && (!q || [c.name, listedAs(c, nameOrder()), c.company, c.notes, ...c.emails, ...c.phones].some((f) => f.toLowerCase().includes(q))),
     );
@@ -118,6 +126,7 @@ const lastPlace = () => {
   const s = where();
   if (s.kind === 'account' || s.kind === 'group') return s.id;
   if (s.kind === 'local') return null;
+  if (s.kind === 'directory' && googleLink(s.id)) return s.id;
   const g = Number(localStorage.getItem('contacts.saveIn') ?? 0);
   return googleStatus()?.links.some((l) => l.accountId === g) ? g : null;
 };
@@ -127,6 +136,22 @@ function startNew(name = '', email = '') {
   choose({ ...emptyCard(), first, last, emails: [email], google: lastPlace() });
   setSaved('');
   edit();
+}
+/** Someone in the company directory, as a new contact. */
+function addFound(c: Card) {
+  cameFrom = c.id;
+  const [first, last] = c.first || c.last ? [c.first, c.last] : splitName(c.name);
+  choose({ ...emptyCard(), first, last, emails: [...c.emails], emailLabels: [...c.emailLabels], google: lastPlace() });
+  setSaved('');
+  edit();
+}
+/** Someone in the directory who's a contact already: that contact. */
+function showContact(c: Card) {
+  batch(() => {
+    setQuery('');
+    setSource({ kind: 'all' });
+    choose(c);
+  });
 }
 /** The form in the card's place. */
 function edit() {
@@ -138,7 +163,7 @@ function edit() {
 let cameFrom: number | null = null;
 function cancel() {
   const id = form()?.id || cameFrom;
-  choose(cards().find((c) => c.id === id) ?? shown()[0] ?? null);
+  choose(cards().find((c) => c.id === id) ?? shown().find((c) => c.id === id) ?? shown()[0] ?? null);
   queueMicrotask(() => editButton?.focus());
 }
 async function newContact() {
@@ -159,7 +184,7 @@ const set = (patch: Partial<Card>) => form() && setForm({ ...form()!, ...patch }
 // fetching another's: shown only when it's this contact's.
 const [fetched, { refetch: refetchDetails }] = createRoot(() =>
   createResource(
-    () => form()?.id || null,
+    () => (form() && form()!.id > 0 ? form()!.id : null),
     async (id, { value }: { value: { id: number; d: ContactDetails | null } | undefined }) => {
       const now = { id, d: await api.contactDetails(id).catch(() => null) };
       // The same again: nothing on screen is redrawn.
@@ -320,7 +345,7 @@ export function ContactsSession() {
       }
       if (o && 'id' in o) choose(cards().find((c) => c.id === o.id) ?? null);
       else if (o) startNew(o.name, o.email);
-      else if (cards().length) choose(sorted()[0]!);
+      else if (where().kind !== 'directory' && cards().length) choose(sorted()[0]!);
       else queueMicrotask(() => search?.focus());
     });
   });
@@ -338,7 +363,7 @@ export function ContactsSession() {
   createEffect(
     on(cards, () => {
       const f = form();
-      if (!f?.id) return;
+      if (!f || f.id <= 0) return;
       const c = cards().find((x) => x.id === f.id);
       if (c) {
         follow(c);
@@ -347,18 +372,45 @@ export function ContactsSession() {
     }, { defer: true }),
   );
 
+  // The company directory is asked once typing pauses. Who was found stays until the next answer.
+  let asked = 0;
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  createEffect(
+    on([where, query], ([s, typed]) => {
+      const mine = ++asked;
+      clearTimeout(soon);
+      const q = typed.trim();
+      if (s.kind !== 'directory' || !enough(q)) return setFound(null);
+      soon = setTimeout(() => {
+        void searchDirectory(s.id, q, FOUND_MAX)
+          .then(
+            (people) => ({ cards: people.map((p) => directoryCard(s.id, p)), error: null }),
+            (e) => ({ cards: [], error: errorMessage(e) }),
+          )
+          .then((r) => {
+            if (mine === asked) setFound({ account: s.id, q, ...r });
+          });
+      }, 250);
+    }),
+  );
+  onCleanup(() => {
+    asked++;
+    clearTimeout(soon);
+  });
+
   return null;
 }
 
-/** A contact's circle: with no address, a color from the name (not the same for all of them). */
-const face = (c: Card) => ({ name: c.name || c.company || null, addr: c.emails[0] || c.name || c.company, noPicture: !c.emails[0] });
+/** A contact's circle: with no address, a color from the name (not the same for all of them).
+ *  Coworkers in the directory have initials: the company's logo on each would say nothing. */
+const face = (c: Card) => ({ name: c.name || c.company || null, addr: c.emails[0] || c.name || c.company, noPicture: !c.emails[0] || c.id < 0 });
 
 /** The contact's picture, or their circle; in the form, a button to change it. */
 function Picture() {
   let file!: HTMLInputElement;
   let editPhoto: HTMLButtonElement | undefined;
   // As saved: what's typed doesn't change the circle.
-  const kept = () => cards().find((c) => c.id === form()?.id);
+  const kept = () => (form() && form()!.id < 0 ? form()! : cards().find((c) => c.id === form()?.id));
   const picture = (
     <Show
       when={photo()}
@@ -437,6 +489,14 @@ function NameOrderButton() {
  *  sidebar's place when there's no one's contacts to choose between, where the sidebar's title
  *  is its title and New contact goes beside the search field. */
 export function ContactList(props: { aside?: boolean }) {
+  const inDirectory = () => where().kind === 'directory';
+  /** Why the directory's list is empty. */
+  const noneFound = () => {
+    const f = found();
+    if (!enough(query())) return t('addressBook.directoryPrompt');
+    if (!f || (f.q !== query().trim() && !f.error)) return t('addressBook.searching');
+    return f.error ? t('addressBook.directoryFailed', { error: f.error }) : t('addressBook.noMatch');
+  };
   return (
     <div class="ct-list" classList={{ 'ct-list-side': !!props.aside }}>
       <Show when={!props.aside}>
@@ -455,8 +515,8 @@ export function ContactList(props: { aside?: boolean }) {
           ref={search}
           class="st-input ct-search"
           type="search"
-          placeholder={t('addressBook.search')}
-          aria-label={t('addressBook.searchLabel')}
+          placeholder={t(inDirectory() ? 'addressBook.searchDirectory' : 'addressBook.search')}
+          aria-label={t(inDirectory() ? 'addressBook.searchDirectory' : 'addressBook.searchLabel')}
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
         />
@@ -472,7 +532,7 @@ export function ContactList(props: { aside?: boolean }) {
           each={shown()}
           fallback={
             <p class="ct-empty">
-              {query().trim() ? t('addressBook.noMatch') : where().kind !== 'all' ? t('addressBook.noOneHere') : cards().length ? t('addressBook.noMatch') : t('addressBook.none', { key: hint('sender') })}
+              {inDirectory() ? noneFound() : query().trim() ? t('addressBook.noMatch') : where().kind !== 'all' ? t('addressBook.noOneHere') : cards().length ? t('addressBook.noMatch') : t('addressBook.none', { key: hint('sender') })}
             </p>
           }
         >
@@ -499,6 +559,9 @@ export function ContactList(props: { aside?: boolean }) {
             </button>
           )}
         </For>
+        <Show when={inDirectory() && shown().length >= FOUND_MAX}>
+          <p class="ct-empty">{t('addressBook.directoryMore', { count: FOUND_MAX })}</p>
+        </Show>
       </div>
     </div>
   );
@@ -661,6 +724,9 @@ export function ContactCard() {
 function Reading(props: { card: Card }) {
   const why = () => (addresses().length ? undefined : t('addressBook.noAddress'));
   const phones = () => props.card.phones;
+  /** Someone in the company directory (its account), and the contact with their address, if any. */
+  const directory = () => directoryOf(props.card.id);
+  const contact = () => cardFor(addresses()[0] ?? '');
   return (
     <>
       <div class="ct-actions ct-card-actions">
@@ -670,14 +736,23 @@ function Reading(props: { card: Card }) {
         <button class="btn secondary" disabled={!addresses().length} title={why()} onClick={showMail}>
           {t('addressBook.showMail')}
         </button>
-        <Show when={props.card.google == null}>
+        <Show when={directory() == null && props.card.google == null}>
           <GroupButtons card={props.card} />
         </Show>
         <span class="ct-fill" />
         <span class="ct-msg">{msg() ?? ''}</span>
-        <button ref={(el) => (editButton = el)} class="btn secondary" onClick={edit}>
-          {t('addressBook.edit')}
-        </button>
+        <Show
+          when={directory() == null}
+          fallback={
+            <button class="btn secondary" onClick={() => (contact() ? showContact(contact()!) : addFound(props.card))}>
+              {t(contact() ? 'addressBook.showContact' : 'addressBook.addToContacts')}
+            </button>
+          }
+        >
+          <button ref={(el) => (editButton = el)} class="btn secondary" onClick={edit}>
+            {t('addressBook.edit')}
+          </button>
+        </Show>
       </div>
       <div class="ct-facts">
         <Show when={addresses().length}>
@@ -733,7 +808,7 @@ function Reading(props: { card: Card }) {
         </Show>
       </div>
       <div class="ct-foot">
-        <span class="ct-where-text">{props.card.google != null ? keptIn(props.card.google) : t('addressBook.thisComputer')}</span>
+        <span class="ct-where-text">{directory() != null ? t('addressBook.companyDirectory', { email: accounts()?.find((a) => a.id === directory())?.email ?? '' }) : props.card.google != null ? keptIn(props.card.google) : t('addressBook.thisComputer')}</span>
         <EditThere />
       </div>
     </>

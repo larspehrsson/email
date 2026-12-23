@@ -269,7 +269,7 @@ fn literal(s: &str) -> String {
 }
 
 /// Percent-encode a query value (spaces as %20, which Graph wants).
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>().replace('+', "%20")
 }
 
@@ -376,6 +376,10 @@ impl Graph {
             let mut headers = vec![("Authorization", auth.as_str()), ("Prefer", "IdType=\"ImmutableId\", odata.maxpagesize=1000")];
             if let Some((kind, _)) = body {
                 headers.push(("Content-Type", kind));
+            }
+            // Searching the directory works only with this.
+            if path.starts_with("/v1.0/users?") {
+                headers.push(("ConsistencyLevel", "eventual"));
             }
             // A space ends the request line: Microsoft's front end answers 400 (in HTML).
             let path = self.in_mailbox(path).replace(' ', "%20");

@@ -7638,12 +7638,105 @@ describe('outlook contacts', () => {
       await close();
     }
   });
+});
+
+describe('company directory', () => {
+  const start = async (keep = {}) => {
+    const opened = await open({
+      threaded: false,
+      query: '&shared',
+      init: () => {
+        localStorage.setItem('graph.offered', JSON.stringify(['john@example.net']));
+        localStorage.setItem('graph.switchOffered', JSON.stringify(['john@example.net']));
+      },
+    });
+    await opened.page.evaluate((keep) => Object.entries(keep).forEach(([k, v]) => localStorage.setItem(k, v)), keep);
+    return opened;
+  };
+  const field = async (page) => (await accountCard(page, 'john@example.net', 'Services')).locator('.gc-directory');
+
+  test('turned on for a work account: a coworker found in the address book, written to, added to the contacts; turned off, it goes', async () => {
+    const { page, errors, close } = await start();
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      // Only a work account has one.
+      await accountCard(page, 'john.doe@example.com', 'Services');
+      assert.equal(await page.locator('.gc-directory').count(), 0);
+      let f = await field(page);
+      await f.getByRole('button', { name: 'Turn on…' }).click();
+      await f.getByText('an administrator has to approve this').waitFor();
+      await f.getByRole('button', { name: 'Turn off' }).waitFor();
+      await page.keyboard.press('Escape');
+      await page.click('[aria-label="Address book"]');
+      const source = page.locator('.ct-source', { hasText: 'Directory' });
+      await source.click();
+      await page.getByText('Type a name to find someone in your company’s directory.').waitFor();
+      const box = page.locator('.ct-search');
+      assert.equal(await box.getAttribute('placeholder'), 'Search the company directory…');
+      const names = page.locator('.ct-row .ct-name');
+      await box.fill('jan');
+      await names.nth(2).waitFor();
+      assert.deepEqual((await names.allTextContents()).map((n) => n.trim()), ['Jane Doe', 'Janet Roe', 'Janet Sample']);
+      await names.filter({ hasText: 'Janet Roe' }).click();
+      await hasText(page.locator('.ct-full-name'), 'Janet Roe');
+      await hasText(page.locator('.ct-where-text'), 'Company directory · john@example.net');
+      assert.equal(await page.getByRole('button', { name: 'Edit', exact: true }).count(), 0, 'not a contact: nothing to change');
+      assert.ok(await page.getByRole('button', { name: 'New message', exact: true }).isEnabled());
+      // Added: the form filled in, and the search as it was when that's canceled.
+      await page.getByRole('button', { name: 'Add to contacts' }).click();
+      assert.equal(await page.locator('.ct-last').inputValue(), 'Roe');
+      assert.equal(await page.locator('input[aria-label="Email 1"]').inputValue(), 'janet.roe@example.net');
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await hasText(page.locator('.ct-full-name'), 'Janet Roe');
+      await page.getByRole('button', { name: 'Add to contacts' }).click();
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.locator('.ct-msg', { hasText: 'Saved.' }).waitFor();
+      const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('mock.cards')).find((c) => c.emails[0] === 'janet.roe@example.net'));
+      assert.deepEqual([kept.first, kept.last, kept.emailLabels], ['Janet', 'Roe', ['work']]);
+      // Found again, she's a contact already.
+      await names.filter({ hasText: 'Janet Roe' }).click();
+      await page.getByRole('button', { name: 'Show contact' }).click();
+      await page.getByRole('button', { name: 'Edit', exact: true }).waitFor();
+      assert.equal(await page.locator('.ct-source[aria-current="true"]').getAttribute('title'), 'All contacts');
+      await hasText(page.locator('.ct-full-name'), 'Janet Roe');
+      // No one by that name; and a search that fails says why.
+      await source.click();
+      await box.fill('zzz');
+      await page.getByText('No one matches.').waitFor();
+      await page.evaluate(() => localStorage.setItem('mock.directoryError', 'Offline.'));
+      await box.fill('jane');
+      await page.getByText('The directory couldn’t be searched. Offline.').waitFor();
+      await page.keyboard.press('ControlOrMeta+,');
+      f = await field(page);
+      await f.getByRole('button', { name: 'Turn off' }).click();
+      await f.getByRole('button', { name: 'Turn on…' }).waitFor();
+      await source.waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('refused: says so on the account, and it stays off', async () => {
+    const { page, errors, close } = await start({ 'mock.directoryRefused': '1' });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      const f = await field(page);
+      await f.getByRole('button', { name: 'Turn on…' }).click();
+      await f.locator('.st-status.error').waitFor();
+      assert.match(await f.locator('.st-status.error').textContent(), /administrator to approve.*aren't affected/);
+      await f.getByRole('button', { name: 'Turn on…' }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 
   test('an account\'s services: each under its own name, apart from the others', async () => {
     const { page, errors, close } = await start();
     try {
       await page.keyboard.press('ControlOrMeta+,');
-      await (await services(page)).waitFor();
+      await (await field(page)).waitFor();
       const rows = await page.locator('.st-services > .st-field').evaluateAll((all) =>
         all.map((r) => {
           const [name, value] = [...r.children].map((c) => c.getBoundingClientRect());
@@ -7651,8 +7744,53 @@ describe('outlook contacts', () => {
           return { gap: value.top - name.bottom, aligned: Math.abs(value.left - name.left) < 1, after: box.bottom - value.bottom };
         }),
       );
-      assert.equal(rows.length, 2);
+      assert.equal(rows.length, 3);
       for (const r of rows) assert.ok(r.aligned && r.gap >= 0 && r.gap < r.after, JSON.stringify(rows));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('addressing mail: coworkers after the people from your mail, only from the work account', async () => {
+    const { page, errors, context, close } = await start({ 'mock.directory': '[3]' });
+    try {
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('c');
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      // (The made-up work account is only there when asked for.)
+      await w.waitForSelector('input[aria-label="To"]');
+      await w.goto(`${w.url()}&shared`);
+      const to = w.locator('input[aria-label="To"]');
+      await to.waitFor();
+      const from = async (email) => {
+        await w.locator('.cmp-select').click();
+        await w.getByRole('option', { name: email }).first().click();
+      };
+      const coworkers = w.locator('.addr-sugg-row', { has: w.locator('.sugg-directory') });
+      await from('john.doe@example.com');
+      await to.pressSequentially('jan');
+      await w.waitForTimeout(600);
+      assert.equal(await coworkers.count(), 0, 'what is typed for another account is not asked there');
+      await to.fill('');
+      await from('john@example.net');
+      await to.pressSequentially('jan');
+      await coworkers.filter({ hasText: 'janet.sample@example.net' }).waitFor();
+      const rows = await w.locator('.addr-sugg-row').evaluateAll((all) => all.map((r) => !!r.querySelector('.sugg-directory')));
+      assert.deepEqual(rows, [...rows].sort(), 'after the people from your mail');
+      // Typing on: those still matching stay while it's asked again.
+      await to.press('e');
+      await to.press('t');
+      await w.waitForTimeout(100);
+      assert.equal(await coworkers.count(), 2);
+      await w.waitForTimeout(400);
+      await coworkers.filter({ hasText: 'Janet Roe' }).click();
+      assert.match(await w.locator('.addr-chip').textContent(), /Janet Roe.*janet\.roe@example\.net/);
+      // Not suggested again once it's there.
+      await to.pressSequentially('janet');
+      await coworkers.filter({ hasText: 'janet.sample@example.net' }).waitFor();
+      assert.equal(await coworkers.count(), 1);
       assert.deepEqual(errors, []);
     } finally {
       await close();
