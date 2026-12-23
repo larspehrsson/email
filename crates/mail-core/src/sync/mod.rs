@@ -150,11 +150,22 @@ pub struct SyncOptions {
     /// Where the server can't tell of new mail itself (no IDLE: Microsoft Graph), how often
     /// the Inbox alone is asked between passes.
     pub inbox_poll: Duration,
+    /// A draft goes to the server this long after its last change…
+    pub drafts_wait: Duration,
+    /// …and this long after it last did, while it's being written.
+    pub drafts_apart: Duration,
 }
 
 impl Default for SyncOptions {
     fn default() -> Self {
-        SyncOptions { body_workers: 3, download_bodies: true, refresh_interval: Duration::from_secs(60), inbox_poll: Duration::from_secs(30) }
+        SyncOptions {
+            body_workers: 3,
+            download_bodies: true,
+            refresh_interval: Duration::from_secs(60),
+            inbox_poll: Duration::from_secs(30),
+            drafts_wait: Duration::from_secs(4),
+            drafts_apart: Duration::from_secs(30),
+        }
     }
 }
 
@@ -2181,6 +2192,8 @@ async fn run_outbox(
             let activity = conn.activity();
             let sent = if let ServerOp::Transfer { .. } = &ops[0] {
                 run_transfer(shared, &ops[0], &mut other).await
+            } else if let ServerOp::Draft { .. } = &ops[0] {
+                run_draft(shared, conn, &ops[0]).await
             } else if let ServerOp::Graph { .. } | ServerOp::GraphReport { .. } = &ops[0] {
                 run_graph_op(shared, &ops[0]).await
             } else {
@@ -2296,6 +2309,30 @@ async fn run_outbox(
             }
             Some(e) => {
                 let rejected = is_rejection(&e);
+                // A draft (#24): it's here all the same, so nothing to undo or say.
+                if let Some(ServerOp::Draft { draft, message_id, .. }) = ops.first()
+                    && (rejected || op.attempts >= 5 || (message_id.is_some() && shared.store.draft_op_after(op.id, *draft)?))
+                {
+                    tracing::warn!(op = op.id, rejected, "a draft on the server wasn't changed: {}", crate::imap::readable(&e));
+                    if message_id.is_none() && !rejected {
+                        // One sent or thrown away still has to go: later.
+                        shared.store.put_off_op(op.id, now_ms() + DRAFT_AGAIN_MS)?;
+                        return Err(e);
+                    }
+                    shared.store.finish_op(op.id)?;
+                    if message_id.is_none() {
+                        shared.emit(CoreEvent::ActionFailed {
+                            message: format!("A draft you sent or discarded is still in Drafts on the server, which wouldn't delete it: {e:#}"),
+                            code: failure_code(&e),
+                        });
+                    } else if !rejected {
+                        shared.store.draft_upload_again(*draft, now_ms() + DRAFT_AGAIN_MS)?;
+                    }
+                    if !rejected {
+                        return Err(e);
+                    }
+                    continue;
+                }
                 if rejected || op.attempts >= 5 {
                     tracing::warn!(op = op.id, "action failed, rolling back: {}", crate::imap::readable(&e));
                     // A copy to another account (#107: only transfers, nothing changed here): the
@@ -2343,6 +2380,38 @@ async fn run_outbox(
         }
     }
     Ok(())
+}
+
+/// When a draft that couldn't be sent to the server is tried again, unless it's changed before.
+const DRAFT_AGAIN_MS: i64 = 30 * 60 * 1000;
+
+/// Put a draft's version in the server's Drafts in place of the ones before (`ServerOp::Draft`),
+/// and have its row here wait for the server's copy, which the next sync brings.
+async fn run_draft(shared: &Shared, conn: &mut dyn MailSession, op: &crate::actions::ServerOp) -> Result<()> {
+    let crate::actions::ServerOp::Draft { draft, folder, trash, message_id, body, stale } = op else {
+        return Err(anyhow::anyhow!("not a draft"));
+    };
+    let raw = match body {
+        Some(b) => shared.store.transfer_body(*b)?.map(|(raw, _)| raw),
+        None => None,
+    };
+    let new = message_id.as_deref().zip(raw.as_deref());
+    let activity = conn.activity();
+    let trash = trash.as_deref();
+    let mut old = stale.clone();
+    // The new one first, and what the server calls it noted, before the others go.
+    if let Some((id, _)) = new {
+        // (One of a try before this, under the name the server gave it.)
+        old.extend(shared.store.draft_server_ids(*draft)?.into_iter().filter(|i| i != id && !stale.contains(i)));
+        let given = imap::stall_timeout(&activity, STALL_TIMEOUT, "saving a draft on the server", conn.put_draft(folder, trash, new, &[])).await.and_then(|r| r)?;
+        if let Some(given) = given
+            && !shared.store.draft_given(*draft, &given)?
+        {
+            old.push(given);
+        }
+    }
+    imap::stall_timeout(&activity, STALL_TIMEOUT, "removing a draft's old version", conn.put_draft(folder, trash, None, &old)).await.and_then(|r| r)?;
+    shared.store.draft_uploaded(*draft, stale)
 }
 
 /// Send a transfer (#107) to the account it's for, over a connection of that account's (kept in

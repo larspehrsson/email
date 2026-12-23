@@ -2335,6 +2335,8 @@ pub fn run() {
                 if let Err(e) = core.start() {
                     tracing::error!("starting sync: {e:#}");
                 }
+                let drafts = core.clone();
+                tauri::async_runtime::spawn(async move { drafts.upload_drafts().await });
                 forward_events(handle, core).await;
             });
             Ok(())

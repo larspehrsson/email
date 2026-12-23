@@ -92,6 +92,15 @@ pub fn content_type_for(name: &str) -> &'static str {
     }
 }
 
+/// Marks a draft saved on the server as this version of ours, by its Message-ID: a version another
+/// app saves may keep the Message-ID, but not this, and isn't ours to delete (`put_draft`).
+pub const DRAFT_HEADER: &str = "X-Draft-Version";
+
+/// `raw` marked with `DRAFT_HEADER`.
+pub fn marked_draft(message_id: &str, raw: &[u8]) -> Vec<u8> {
+    [format!("{DRAFT_HEADER}: {message_id}\r\n").as_bytes(), raw].concat()
+}
+
 /// A new Message-ID (without brackets) on the sender's domain.
 pub fn new_message_id(from_addr: &str) -> String {
     let domain = from_addr.rsplit_once('@').map(|(_, d)| d.trim()).filter(|d| !d.is_empty()).unwrap_or("localhost");

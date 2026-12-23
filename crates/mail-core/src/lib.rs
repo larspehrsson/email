@@ -457,6 +457,11 @@ pub struct GoogleStatus {
 const ICON_KEEP_SECS: i64 = 30 * 24 * 3600;
 const ICON_MISS_SECS: i64 = 7 * 24 * 3600;
 
+/// One that couldn't be built (an attachment not downloaded, a file gone) is tried again.
+const DRAFT_AGAIN_MS: i64 = 5 * 60_000;
+/// Larger ones stay here: servers refuse them, as they would the message.
+const DRAFT_UPLOAD_MAX: usize = 30 * 1024 * 1024;
+
 pub struct Core {
     /// One Google Contacts sync per account at a time.
     google_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
@@ -484,6 +489,8 @@ pub struct Core {
     /// Held while a shared mailbox is saved and while an account is removed, so that one being
     /// added as its account is removed is either removed with it or not saved at all.
     accounts_change: Mutex<()>,
+    /// A draft was saved: when the next is to be uploaded may have changed (`upload_drafts`).
+    drafts_changed: tokio::sync::Notify,
 }
 
 /// A Microsoft account's refresh token lives in the keychain entry a password would use.
@@ -548,6 +555,7 @@ impl Core {
             sign_in_cancel: tokio::sync::Notify::new(),
             microsoft_sessions: Mutex::new(HashMap::new()),
             accounts_change: Mutex::new(()),
+            drafts_changed: tokio::sync::Notify::new(),
         })
     }
 
@@ -1739,15 +1747,16 @@ impl Core {
     /// the outbox (moves after the undo window). Returns the op id to pass to `undo_action`.
     pub fn apply_action(&self, action: actions::Action, message_ids: &[i64], folder_id: i64) -> Result<ActionResult> {
         let (account_id, _) = self.store.folder(folder_id)?.ok_or_else(|| anyhow!("unknown folder"))?;
-        // A draft written here (in the composer or by an AI app) is only here, never on the
-        // server: deleting its copy in Drafts deletes the draft. Not `discard_draft`: that's
+        // A draft written here (in the composer or by an AI app) that the server doesn't have as
+        // it is (not uploaded yet, #24): deleting its copy in Drafts deletes the draft. One it has
+        // goes to Trash like any message. Not `discard_draft`: that's
         // the composer's "never mind", which puts back a server draft this one replaced; one
         // deleted on purpose leaves that in Trash, or it would come back to Drafts. So is the
         // copy in Sent of a message the server refused to send: deleting it drops the message.
         let mut kept = Vec::with_capacity(message_ids.len());
         if matches!(action, actions::Action::Trash | actions::Action::DeleteForever) {
             for &id in message_ids {
-                if let Some(draft) = self.store.message_draft(id)? {
+                if let Some(draft) = self.store.message_draft(id)?.map(|d| Ok::<_, anyhow::Error>((d, self.store.draft_is_on_server(d)?))).transpose()?.and_then(|(d, there)| (!there).then_some(d)) {
                     self.delete_draft(draft)?;
                 } else if let Some(outgoing) = self.store.failed_send_of(id)? {
                     self.cancel_send(outgoing)?;
@@ -2316,22 +2325,7 @@ impl Core {
         if suggest {
             self.note_sent_to(&msg.to.iter().chain(&msg.cc).chain(&msg.bcc).cloned().collect::<Vec<_>>());
         }
-        if let Some(fwd) = req.forwarding {
-            for &index in &req.forward_attachments {
-                let (name, content_type, data) = self.attachment(fwd, index).await?;
-                msg.attachments.push(compose::OutAttachment { name, content_type, data });
-            }
-        }
-        for &id in &req.forward_messages {
-            let (data, subject) = self.whole_message(id).await?;
-            msg.attachments.push(compose::OutAttachment { name: eml_name(&subject), content_type: "message/rfc822".into(), data });
-        }
-        for path in &req.attachments {
-            let p = std::path::Path::new(path);
-            let data = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "attachment".into());
-            msg.attachments.push(compose::OutAttachment { content_type: compose::content_type_for(&name).into(), name, data });
-        }
+        self.attach_files(&req, &mut msg).await?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
         let raw = compose::build(&msg, &compose::new_message_id(&account.email), now.as_secs() as i64)?;
         let delay = req.delay_secs.map_or(SEND_DELAY_MS, |s| (i64::from(s) * 1000).min(MAX_SEND_DELAY_MS));
@@ -2364,6 +2358,27 @@ impl Core {
             let _ = self.events.send(CoreEvent::FoldersChanged { account_id: account.id });
         }
         Ok(SendQueued { id, send_at })
+    }
+
+    /// Put a request's attachments in its message: files, a forwarded message's, whole messages.
+    async fn attach_files(&self, req: &SendRequest, msg: &mut compose::Outgoing) -> Result<()> {
+        if let Some(fwd) = req.forwarding {
+            for &index in &req.forward_attachments {
+                let (name, content_type, data) = self.attachment(fwd, index).await?;
+                msg.attachments.push(compose::OutAttachment { name, content_type, data });
+            }
+        }
+        for &id in &req.forward_messages {
+            let (data, subject) = self.whole_message(id).await?;
+            msg.attachments.push(compose::OutAttachment { name: eml_name(&subject), content_type: "message/rfc822".into(), data });
+        }
+        for path in &req.attachments {
+            let p = std::path::Path::new(path);
+            let data = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "attachment".into());
+            msg.attachments.push(compose::OutAttachment { content_type: compose::content_type_for(&name).into(), name, data });
+        }
+        Ok(())
     }
 
     fn account(&self, id: i64) -> Result<Account> {
@@ -2407,8 +2422,15 @@ impl Core {
         let account = self.account(req.account_id)?;
         let state = req.draft.as_ref().map(|d| d.to_string()).unwrap_or_else(|| "{}".into());
         let (id, message_id) = match id.map(|i| self.store.draft(i)).transpose()?.flatten() {
-            Some((_, _, mid)) => {
+            Some((before, _, mid)) => {
                 let id = id.unwrap();
+                // Written from another account now: it leaves the one it was in, there and here.
+                if before != account.id {
+                    self.remove_draft_from_server(id)?;
+                    self.store.delete_draft_copy(id)?;
+                }
+                // Deleted or moved meanwhile: that stays where it went, this is another draft.
+                self.store.let_go_moved_draft(id)?;
                 self.store.update_draft(id, account.id, &state)?;
                 (id, mid)
             }
@@ -2417,11 +2439,7 @@ impl Core {
                 (self.store.create_draft(account.id, &state, &mid)?, mid)
             }
         };
-        // A draft from an address since removed is kept, as from the account's own.
-        let msg = match self.outgoing_of(&account, &req) {
-            Err(_) if req.from_identity.is_some() => self.outgoing_of(&account, &SendRequest { from_identity: None, ..req.clone() })?,
-            m => m?,
-        };
+        let msg = self.draft_message(&account, &req)?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
         let raw = compose::build(&msg, &message_id, now)?;
         // A just-opened, still empty composer isn't a draft worth listing.
@@ -2436,6 +2454,7 @@ impl Core {
         }
         if let Some(drafts) = self.store.folders(account.id)?.into_iter().find(|f| f.role == Some(FolderRole::Drafts)) {
             let folders = if empty {
+                self.remove_draft_from_server(id)?;
                 self.store.delete_draft_copy(id)?
             } else {
                 let (folders, rewritten) = self.store.upsert_draft_copy(id, account.id, drafts.id, &raw)?;
@@ -2447,8 +2466,115 @@ impl Core {
             };
             let _ = self.events.send(CoreEvent::MessagesChanged { folder_ids: folders });
             let _ = self.events.send(CoreEvent::FoldersChanged { account_id: account.id });
+            if !empty {
+                let request = serde_json::to_string(&SendRequest { draft: None, draft_id: None, replaces: None, ..req })?;
+                self.store.draft_changed(id, &request, chrono::Utc::now().timestamp_millis(), self.options.drafts_wait.as_millis() as i64, self.options.drafts_apart.as_millis() as i64)?;
+                self.drafts_changed.notify_one();
+            }
         }
         Ok(id)
+    }
+
+    /// The message a draft describes (without attachments). One from an address since removed is
+    /// kept, as from the account's own.
+    fn draft_message(&self, account: &Account, req: &SendRequest) -> Result<compose::Outgoing> {
+        match self.outgoing_of(account, req) {
+            Err(_) if req.from_identity.is_some() => self.outgoing_of(account, &SendRequest { from_identity: None, ..req.clone() }),
+            m => m,
+        }
+    }
+
+    /// Keep the server's Drafts up to date with the drafts written here (#24), for the app's
+    /// life: each a few seconds after its last change, and not more often than every
+    /// `SyncOptions::drafts_apart`. One for an account that isn't running waits for it.
+    pub async fn upload_drafts(&self) {
+        if let Err(e) = self.store.forget_gone_drafts() {
+            tracing::warn!("forgetting drafts that are gone: {e:#}");
+        }
+        if let Err(e) = self.store.resume_draft_uploads(chrono::Utc::now().timestamp_millis()) {
+            tracing::warn!("drafts still to upload: {e:#}");
+        }
+        loop {
+            let now = chrono::Utc::now().timestamp_millis();
+            let mut next = 60_000;
+            for (id, account_id, due) in self.store.drafts_to_upload().unwrap_or_default() {
+                if !self.running.lock().unwrap().contains_key(&account_id) {
+                    continue;
+                }
+                if due > now {
+                    next = next.min(due - now);
+                    continue;
+                }
+                if let Err(e) = self.upload_draft(id, account_id).await {
+                    tracing::warn!(draft = id, "a draft wasn't uploaded: {e:#}");
+                    let _ = self.store.draft_upload_again(id, now + DRAFT_AGAIN_MS);
+                }
+            }
+            let wait = std::time::Duration::from_millis(next.max(200) as u64);
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = self.drafts_changed.notified() => {}
+            }
+        }
+    }
+
+    /// Queue draft `id` as it is now, with its attachments, for its account's Drafts.
+    async fn upload_draft(&self, id: i64, account_id: i64) -> Result<()> {
+        let account = self.account(account_id)?;
+        let now = chrono::Utc::now();
+        // A Message-ID for each version: which of them is there can be told apart.
+        let message_id = compose::new_message_id(&account.email);
+        let Some((request, stale)) = self.store.begin_draft_upload(id, &message_id, now.timestamp_millis())? else { return Ok(()) };
+        let req: SendRequest = serde_json::from_str(&request)?;
+        let mut msg = self.draft_message(&account, &req)?;
+        self.attach_files(&req, &mut msg).await?;
+        let raw = compose::build(&msg, &message_id, now.timestamp())?;
+        if raw.len() > DRAFT_UPLOAD_MAX {
+            tracing::info!(draft = id, bytes = raw.len(), "a draft this large stays on this computer");
+            return Ok(());
+        }
+        let raw = compose::marked_draft(&message_id, &raw);
+        self.queue_draft(id, account_id, Some((message_id, raw)), stale)
+    }
+
+    /// Take the versions of draft `id` on the server away, if there are any.
+    fn remove_draft_from_server(&self, id: i64) -> Result<()> {
+        let Some((account_id, _, _)) = self.store.draft(id)? else { return Ok(()) };
+        let stale = self.store.take_draft_server_ids(id)?;
+        if stale.is_empty() { Ok(()) } else { self.queue_draft(id, account_id, None, stale) }
+    }
+
+    fn queue_draft(&self, draft: i64, account_id: i64, new: Option<(String, Vec<u8>)>, stale: Vec<String>) -> Result<()> {
+        let folders = self.store.folders(account_id)?;
+        let role = |r: FolderRole| folders.iter().find(|f| f.role == Some(r));
+        let Some(drafts) = role(FolderRole::Drafts) else { return Ok(()) };
+        let body = new.as_ref().map(|(_, raw)| self.store.stage_transfer_body(raw)).transpose()?;
+        let uploads = new.as_ref().map(|(id, _)| id.clone());
+        let op = actions::ServerOp::Draft {
+            draft,
+            folder: drafts.raw_name.clone(),
+            trash: role(FolderRole::Trash).map(|f| f.raw_name.clone()),
+            message_id: new.map(|(id, _)| id),
+            body,
+            stale,
+        };
+        let ops = serde_json::to_string(&[op])?;
+        // (With its folder, so a sync started before it doesn't bring back what it takes away.)
+        match uploads.zip(body) {
+            Some((message_id, body)) => {
+                if self.store.enqueue_draft_upload(draft, account_id, &message_id, &ops, drafts.id, body)?.is_none() {
+                    return Ok(());
+                }
+            }
+            None => {
+                let snapshot = serde_json::to_string(&store::Snapshot::default())?;
+                self.store.enqueue_ops(account_id, &ops, &snapshot, &serde_json::to_string(&[drafts.id])?, 0)?;
+            }
+        }
+        if let Some(s) = self.running.lock().unwrap().get(&account_id) {
+            s.wake_outbox();
+        }
+        Ok(())
     }
 
     /// A server draft (written in another app) that a draft here was opened from: to Trash, so
@@ -2529,8 +2655,10 @@ impl Core {
         Ok(serde_json::from_str(&state)?)
     }
 
-    /// Discard a draft (and its copy in Drafts).
+    /// Discard a draft (and its copy in Drafts, here and on the server).
     pub fn delete_draft(&self, id: i64) -> Result<()> {
+        self.store.let_go_moved_draft(id)?;
+        self.remove_draft_from_server(id)?;
         let folders = self.store.delete_draft(id)?;
         if !folders.is_empty() {
             let _ = self.events.send(CoreEvent::MessagesChanged { folder_ids: folders.clone() });
@@ -4498,7 +4626,7 @@ mod local_draft_tests {
     use super::*;
     use crate::store::ListedFolder;
 
-    /// A draft written here is only here: Delete on its copy in Drafts discards it, rather than
+    /// A draft not uploaded yet is only here: Delete on its copy in Drafts discards it, rather than
     /// failing for want of a server copy ("isn't on the server yet").
     #[test]
     fn deleting_a_local_draft_discards_it() {

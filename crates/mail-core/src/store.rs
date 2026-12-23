@@ -220,7 +220,15 @@ CREATE TABLE IF NOT EXISTS drafts (
     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     state      TEXT NOT NULL,      -- the composer's own JSON
     message_id TEXT NOT NULL,      -- stable across saves
-    updated    INTEGER NOT NULL DEFAULT (unixepoch())
+    updated    INTEGER NOT NULL DEFAULT (unixepoch()),
+    -- on the server (#24, `ServerOp::Draft`): what it's built from, as last saved; when to upload
+    -- it (ms; NULL: nothing new to upload); when it last was; and the Message-IDs, apart by
+    -- spaces, its versions there may have (each upload has its own)
+    request    TEXT,
+    upload_due INTEGER,
+    uploaded   INTEGER NOT NULL DEFAULT 0,
+    server_ids TEXT NOT NULL DEFAULT '',
+    on_server  INTEGER NOT NULL DEFAULT 0 -- its last change is there too
 );
 
 -- Outgoing mail: built messages waiting for their send time (the undo window), then SMTP.
@@ -747,6 +755,14 @@ const MIGRATIONS: &[(&str, fn(&Connection) -> Result<()>)] = &[
              CREATE INDEX IF NOT EXISTS transfer_bodies_op ON transfer_bodies(op_id);",
         )?)
     }),
+    // drafts saved on the server (#24): those from before are uploaded once they're changed
+    ("drafts on the server", |db| {
+        add_column(db, "drafts", "request", "TEXT")?;
+        add_column(db, "drafts", "upload_due", "INTEGER")?;
+        add_column(db, "drafts", "uploaded", "INTEGER NOT NULL DEFAULT 0")?;
+        add_column(db, "drafts", "server_ids", "TEXT NOT NULL DEFAULT ''")?;
+        add_column(db, "drafts", "on_server", "INTEGER NOT NULL DEFAULT 0")
+    }),
 ];
 const SCHEMA_VERSION: i64 = BASE_VERSION + MIGRATIONS.len() as i64;
 /// Steps folded into `SCHEMA` when the base moved up: a database that recorded them has their
@@ -1055,6 +1071,42 @@ fn referenced_ids(in_reply_to: Option<&str>, refs: Option<&str>) -> Vec<String> 
         }
     }
     out
+}
+
+/// Uploads of draft ?1 still waiting (see `Store::cancel_draft_uploads`).
+const CANCEL_DRAFT_UPLOADS: &str = "DELETE FROM pending_ops WHERE started=0 AND json_extract(ops, '$[0].draft')=?1
+    AND json_extract(ops, '$[0].message_id') IS NOT NULL";
+
+/// Message `id`'s copy in `folder_id` has no address any more: it's kept as a local one, which the
+/// server's copy takes over when it comes.
+fn detach(db: &Connection, folder_id: i64, id: i64) -> Result<()> {
+    db.execute("UPDATE entries SET uid=NULL, remote_id=NULL WHERE folder_id=?1 AND message_id=?2", params![folder_id, id])?;
+    // (And its own Message-ID again: a version another app saved with the server's isn't it.)
+    db.execute(
+        "UPDATE messages SET local_copy=1, gm_msgid=NULL, identity=NULL,
+            message_id=coalesce((SELECT d.message_id FROM drafts d WHERE d.id=messages.draft_id), message_id) WHERE id=?1",
+        [id],
+    )?;
+    Ok(())
+}
+
+/// Whether message `id`, gone from `folder_id` on the server, is a draft changed here since it
+/// was uploaded (#24): then it stays, what was written with it, and is uploaded again.
+fn keep_changed_draft(db: &Connection, folder_id: i64, id: i64) -> Result<bool> {
+    let changed = db
+        .prepare_cached("SELECT 1 FROM messages m JOIN drafts d ON d.id=m.draft_id WHERE m.id=?1 AND d.on_server=0")?
+        .exists([id])?;
+    if changed {
+        // A message there with the Message-ID that went isn't ours any more: another app's
+        // version. (One being uploaded has its own, still ours.)
+        db.execute(
+            "UPDATE drafts SET server_ids=trim(replace(' ' || server_ids || ' ', ' ' || m.message_id || ' ', ' '))
+             FROM messages m WHERE m.id=?1 AND drafts.id=m.draft_id AND m.message_id IS NOT NULL",
+            [id],
+        )?;
+        detach(db, folder_id, id)?;
+    }
+    Ok(changed)
 }
 
 /// After a switch (`Store::begin_switch`), the folders as the other way names them: each listed
@@ -2084,7 +2136,18 @@ impl Store {
     /// UIDVALIDITY changed: every UID we know for this folder is meaningless.
     pub fn reset_folder(&self, folder_id: i64) -> Result<()> {
         let db = self.db();
-        db.execute("DELETE FROM entries WHERE folder_id=?1", [folder_id])?;
+        // (A draft written here waits for its copy again, rather than going with the others.)
+        let drafts: Vec<i64> = db
+            .prepare("SELECT m.id FROM entries e JOIN messages m ON m.id=e.message_id WHERE e.folder_id=?1 AND m.draft_id IS NOT NULL")?
+            .query_map([folder_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in drafts {
+            detach(&db, folder_id, id)?;
+        }
+        db.execute(
+            "DELETE FROM entries WHERE folder_id=?1 AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id=entries.message_id AND m.draft_id IS NOT NULL)",
+            [folder_id],
+        )?;
         db.execute(
             "UPDATE folders SET uidvalidity=0, highest_modseq=0, top_uid=0, low_uid=0, complete=0, delta_link=NULL WHERE id=?1",
             [folder_id],
@@ -2219,6 +2282,16 @@ impl Store {
                  ON CONFLICT(folder_id, message_id) DO UPDATE SET uid=coalesce(excluded.uid, entries.uid),
                      remote_id=coalesce(excluded.remote_id, entries.remote_id)",
             )?;
+            let mut draft_with = tx.prepare_cached(
+                "SELECT id FROM drafts WHERE account_id=?1 AND server_ids<>'' AND instr(' ' || server_ids || ' ', ' ' || ?2 || ' ') > 0",
+            )?;
+            // (Only while it waits for the server's copy: with that known, another message with its
+            // Message-ID is a version some other app saved, a draft of its own.)
+            let mut draft_row = tx.prepare_cached("SELECT id FROM messages WHERE account_id=?1 AND draft_id=?2 AND local_copy=1")?;
+            let drafts_here: bool = tx.query_row("SELECT coalesce(role='drafts', 0) FROM folders WHERE id=?1", [folder_id], |r| r.get(0)).optional()?.unwrap_or(false);
+            let mut adopt_draft = tx.prepare_cached(
+                "UPDATE messages SET local_copy=0, gm_msgid=?2, identity=?3, message_id=?4, size=?5 WHERE id=?1",
+            )?;
             for rec in records {
                 let mut identity = message_identity(rec);
                 // Its address here: a UID, or (no UIDs on this server) its remote id.
@@ -2293,6 +2366,23 @@ impl Store {
                         }
                         found
                     }
+                };
+                // Not known yet: maybe a draft written here, uploaded (#24): its row, whichever of
+                // its versions this is, so the list keeps it and it still opens as it was written.
+                let existing = match (existing, rec.message_id.as_deref().filter(|m| !m.is_empty())) {
+                    // (A draft still: sent from elsewhere, it may keep the Message-ID. In Gmail's All
+                    // Mail, which may be read first, its label says so too.)
+                    (None, Some(mid)) if drafts_here || rec.flags & flags::DRAFT != 0 || rec.gm_labels.iter().flatten().any(|l| l.eq_ignore_ascii_case("\\Draft")) => match draft_with.query_row(params![account_id, mid], |r| r.get::<_, i64>(0)).optional()? {
+                        Some(draft) => {
+                            let row: Option<i64> = draft_row.query_row(params![account_id, draft], |r| r.get(0)).optional()?;
+                            if let Some(id) = row {
+                                adopt_draft.execute(params![id, rec.gm_msgid.map(|g| g as i64), identity, mid, rec.size])?;
+                            }
+                            row
+                        }
+                        None => None,
+                    },
+                    (known, _) => known,
                 };
                 let id = match existing {
                     Some(id) => {
@@ -2472,6 +2562,9 @@ impl Store {
                 let mut del = tx.prepare_cached("DELETE FROM entries WHERE folder_id=?1 AND uid=?2")?;
                 for uid in uids {
                     if let Some(id) = find.query_row(params![folder_id, uid], |r| r.get::<_, i64>(0)).optional()? {
+                        if keep_changed_draft(&tx, folder_id, id)? {
+                            continue;
+                        }
                         del.execute(params![folder_id, uid])?;
                         candidates.push(id);
                     }
@@ -2494,6 +2587,9 @@ impl Store {
                 let mut del = tx.prepare_cached("DELETE FROM entries WHERE folder_id=?1 AND remote_id=?2")?;
                 for rid in ids {
                     if let Some(id) = find.query_row(params![folder_id, rid], |r| r.get::<_, i64>(0)).optional()? {
+                        if keep_changed_draft(&tx, folder_id, id)? {
+                            continue;
+                        }
                         del.execute(params![folder_id, rid])?;
                         candidates.push(id);
                     }
@@ -5441,6 +5537,207 @@ impl Store {
         Ok(())
     }
 
+    /// A draft saved with something new in it (`request`): to upload `wait_ms` from now, and at
+    /// least `apart_ms` after the last time, unless a file was attached or taken off (someone
+    /// looking on another device would miss it). Saved as it was: nothing to do.
+    pub fn draft_changed(&self, id: i64, request: &str, now_ms: i64, wait_ms: i64, apart_ms: i64) -> Result<()> {
+        self.db().execute(
+            // (Due sooner than `apart_ms` already, for a file: still so.)
+            "UPDATE drafts SET request=?2, on_server=0, upload_due=CASE
+                 WHEN upload_due < uploaded + ?5 OR json_extract(request, '$.attachments') IS NOT json_extract(?2, '$.attachments') THEN ?3 + ?4
+                 ELSE max(?3 + ?4, uploaded + ?5) END
+             WHERE id=?1 AND request IS NOT ?2",
+            params![id, request, now_ms, wait_ms, apart_ms],
+        )?;
+        Ok(())
+    }
+
+    /// Drafts changed since they were uploaded with nothing under way (the app quit while one was
+    /// being put together): due now. At start.
+    pub fn resume_draft_uploads(&self, now_ms: i64) -> Result<()> {
+        self.db().execute(
+            "UPDATE drafts SET upload_due=?1 WHERE on_server=0 AND upload_due IS NULL AND request IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM pending_ops p WHERE json_extract(p.ops, '$[0].draft')=drafts.id)",
+            [now_ms],
+        )?;
+        Ok(())
+    }
+
+    /// Queue the upload of draft `draft` as `message_id` (`ops`, with its message `body`), in
+    /// place of one still waiting: the action's id. Not (None) if, while it was put together, the draft was thrown
+    /// away, emptied, moved to another account or out of Drafts.
+    pub fn enqueue_draft_upload(&self, draft: i64, account_id: i64, message_id: &str, ops: &str, folder_id: i64, body: i64) -> Result<Option<i64>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let still = tx
+            .prepare(
+                "SELECT 1 FROM drafts d JOIN messages m ON m.draft_id=d.id JOIN entries e ON e.message_id=m.id
+                 WHERE d.id=?1 AND d.account_id=?2 AND e.folder_id=?4 AND instr(' ' || d.server_ids || ' ', ' ' || ?3 || ' ') > 0",
+            )?
+            .exists(params![draft, account_id, message_id, folder_id])?;
+        let op = if still {
+            tx.execute(CANCEL_DRAFT_UPLOADS, [draft])?;
+            tx.execute(
+                "INSERT INTO pending_ops (account_id, ops, snapshot, folders, not_before) VALUES (?1,?2,?3,json_array(?4),0)",
+                params![account_id, ops, serde_json::to_string(&Snapshot::default())?, folder_id],
+            )?;
+            let op = tx.last_insert_rowid();
+            tx.execute("UPDATE transfer_bodies SET op_id=?1 WHERE id=?2", params![op, body])?;
+            Some(op)
+        } else {
+            tx.execute("DELETE FROM transfer_bodies WHERE id=?1", [body])?;
+            None
+        };
+        tx.commit()?;
+        self.local_epoch.fetch_add(1, Ordering::SeqCst);
+        Ok(op)
+    }
+
+    /// Whether a later action for draft `draft` waits behind `op_id`, an upload of it that
+    /// failed: that one takes this version away too, so trying again after it would bring back a
+    /// draft sent or thrown away, or an old version.
+    pub fn draft_op_after(&self, op_id: i64, draft: i64) -> Result<bool> {
+        Ok(self
+            .db()
+            .prepare_cached("SELECT 1 FROM pending_ops WHERE id>?1 AND json_extract(ops, '$[0].draft')=?2")?
+            .exists(params![op_id, draft])?)
+    }
+
+    /// A draft's removal that keeps failing: again at `at_ms`, holding back no sync meanwhile.
+    pub fn put_off_op(&self, op_id: i64, at_ms: i64) -> Result<()> {
+        self.db().execute("UPDATE pending_ops SET started=0, attempts=0, folders='[]', not_before=?2 WHERE id=?1", params![op_id, at_ms])?;
+        Ok(())
+    }
+
+    /// The Message-IDs of draft `id`'s versions the server may have.
+    pub fn draft_server_ids(&self, id: i64) -> Result<Vec<String>> {
+        let ids: Option<String> = self.db().query_row("SELECT server_ids FROM drafts WHERE id=?1", [id], |r| r.get(0)).optional()?;
+        Ok(ids.unwrap_or_default().split_whitespace().map(str::to_string).collect())
+    }
+
+    /// The Message-ID the server gave draft `id`'s version instead of its own, noted at once.
+    /// False: the draft is gone, so that version has to go too.
+    pub fn draft_given(&self, id: i64, given: &str) -> Result<bool> {
+        Ok(self.db().execute("UPDATE drafts SET server_ids=trim(server_ids || ' ' || ?2) WHERE id=?1 AND server_ids<>''", params![id, given])? > 0)
+    }
+
+    /// Upload draft `id` at `at_ms` (again), if it isn't due already.
+    pub fn draft_upload_again(&self, id: i64, at_ms: i64) -> Result<()> {
+        self.db().execute("UPDATE drafts SET upload_due=?2 WHERE id=?1 AND upload_due IS NULL AND request IS NOT NULL", params![id, at_ms])?;
+        Ok(())
+    }
+
+    /// Drafts to upload, the soonest first: (draft, account, due).
+    pub fn drafts_to_upload(&self) -> Result<Vec<(i64, i64, i64)>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached("SELECT id, account_id, upload_due FROM drafts WHERE upload_due IS NOT NULL ORDER BY upload_due")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Start uploading draft `id` as the version `message_id`: what it's built from, and the
+    /// Message-IDs of those before it. Changed from here on, it's due again.
+    pub fn begin_draft_upload(&self, id: i64, message_id: &str, now_ms: i64) -> Result<Option<(String, Vec<String>)>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let row: Option<(Option<String>, String)> =
+            tx.query_row("SELECT request, server_ids FROM drafts WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let Some((Some(request), before)) = row else { return Ok(None) };
+        tx.execute(
+            "UPDATE drafts SET upload_due=NULL, uploaded=?3, server_ids=trim(server_ids || ' ' || ?2) WHERE id=?1",
+            params![id, message_id, now_ms],
+        )?;
+        tx.commit()?;
+        Ok(Some((request, before.split_whitespace().map(str::to_string).collect())))
+    }
+
+    /// Draft `id`'s version is on the server and those before it, `stale`, aren't: its row waits
+    /// for the server's copy.
+    pub fn draft_uploaded(&self, id: i64, stale: &[String]) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let ids: Option<String> = tx.query_row("SELECT server_ids FROM drafts WHERE id=?1", [id], |r| r.get(0)).optional()?;
+        // (Thrown away meanwhile: its removal is queued after this.)
+        let Some(ids) = ids else { return Ok(()) };
+        let left: Vec<&str> = ids.split_whitespace().filter(|i| !stale.iter().any(|s| s == i)).collect();
+        // (Changed while it went, it's due again.)
+        tx.execute("UPDATE drafts SET server_ids=?2, on_server=(upload_due IS NULL AND ?2<>'') WHERE id=?1", params![id, left.join(" ")])?;
+        let row: Option<(i64, i64)> = tx
+            .query_row(
+                "SELECT m.id, e.folder_id FROM messages m JOIN entries e ON e.message_id=m.id JOIN folders f ON f.id=e.folder_id
+                 WHERE m.draft_id=?1 AND f.role='drafts'",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((message, folder)) = row {
+            tx.execute("DELETE FROM entries WHERE message_id=?1 AND folder_id<>?2", params![message, folder])?;
+            detach(&tx, folder, message)?;
+        }
+        tx.commit()?;
+        self.local_epoch.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// The Message-IDs draft `id`'s versions on the server may have, forgotten here: to take them
+    /// away there. An upload of it that hasn't started won't.
+    pub fn take_draft_server_ids(&self, id: i64) -> Result<Vec<String>> {
+        self.cancel_draft_uploads(id)?;
+        let db = self.db();
+        let ids: Option<String> = db.query_row("SELECT server_ids FROM drafts WHERE id=?1", [id], |r| r.get(0)).optional()?;
+        db.execute("UPDATE drafts SET server_ids='', upload_due=NULL, request=NULL, on_server=0 WHERE id=?1", [id])?;
+        Ok(ids.unwrap_or_default().split_whitespace().map(str::to_string).collect())
+    }
+
+    /// Uploads of draft `id` still waiting in the queue go: a newer one takes their place. (One
+    /// tried before may have got there; its Message-ID is among the next one's `stale`.)
+    pub fn cancel_draft_uploads(&self, id: i64) -> Result<()> {
+        self.db().execute(
+            CANCEL_DRAFT_UPLOADS,
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Whether draft `id`, as it is here, is the server's too, at a known address: it can be moved
+    /// like any message.
+    pub fn draft_is_on_server(&self, id: i64) -> Result<bool> {
+        let db = self.rdb();
+        let there = db
+            .prepare_cached(
+                "SELECT 1 FROM drafts d JOIN messages m ON m.draft_id=d.id JOIN entries e ON e.message_id=m.id
+                 WHERE d.id=?1 AND d.on_server=1 AND (e.uid IS NOT NULL OR e.remote_id IS NOT NULL)",
+            )?
+            .exists([id])?;
+        let waiting = db.prepare_cached("SELECT 1 FROM pending_ops WHERE json_extract(ops, '$[0].draft')=?1")?.exists([id])?;
+        Ok(there && !waiting)
+    }
+
+    /// Draft `id`'s row left Drafts (deleted, or moved, while its window was open): it stays there
+    /// as a message, and the draft goes on without it. Returns whether that was so.
+    pub fn let_go_moved_draft(&self, id: i64) -> Result<bool> {
+        let db = self.db();
+        let n = db.execute(
+            "UPDATE messages SET draft_id=NULL WHERE draft_id=?1
+               AND NOT EXISTS (SELECT 1 FROM entries e JOIN folders f ON f.id=e.folder_id WHERE e.message_id=messages.id AND f.role='drafts')",
+            [id],
+        )?;
+        if n > 0 {
+            db.execute("UPDATE drafts SET server_ids='', request=NULL, on_server=0 WHERE id=?1", [id])?;
+        }
+        Ok(n > 0)
+    }
+
+    /// Drafts that were on the server and went there (sent, deleted or changed on another
+    /// computer): what was kept here to open them goes too. At start, when no window has one.
+    pub fn forget_gone_drafts(&self) -> Result<usize> {
+        Ok(self.db().execute(
+            "DELETE FROM drafts WHERE on_server=1 AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.draft_id=drafts.id)
+               AND NOT EXISTS (SELECT 1 FROM pending_ops p WHERE json_extract(p.ops, '$[0].draft')=drafts.id)",
+            [],
+        )?)
+    }
+
     /// The draft's copy in `folder_id` (Drafts): updated in place, so its row doesn't flicker
     /// while being written; created the first time. Returns the folders it's in.
     /// Returns the folders it's in, and the copy's id when it was there already (its body
@@ -5803,7 +6100,7 @@ impl Store {
             }
             // A transfer refused puts back the whole action: the removal after it may be one
             // command for several messages (`batch_moves`).
-            ServerOp::Append { .. } | ServerOp::Transfer { .. } => Ok(vec![]),
+            ServerOp::Append { .. } | ServerOp::Transfer { .. } | ServerOp::Draft { .. } => Ok(vec![]),
         }
     }
 
@@ -9041,12 +9338,12 @@ mod tests {
         let store = Store::open(&dir).unwrap();
         store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
         drop(store);
-        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 6];
+        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 7];
         assert_eq!(missed, "muted accounts", "the test drops that step's column");
         {
             let db = Connection::open(dir.join("mail.db")).unwrap();
             db.execute("DELETE FROM migrations WHERE name=?1", [missed]).unwrap();
-            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 5)).unwrap();
+            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 6)).unwrap();
         }
         let store = Store::open(&dir).unwrap();
         let id = store.accounts().unwrap()[0].id;
@@ -9218,7 +9515,7 @@ mod tests {
             // senders, for each account's notifications, for mail through Graph, for List-Ids and
             // for muted accounts, for senders' checks, for reactions, for the chat index and for
             // chat edits
-            SCHEMA_VERSION - 15
+            SCHEMA_VERSION - 16
         ))
         .unwrap();
         drop(db);
@@ -9242,7 +9539,7 @@ mod tests {
         };
         // As version 24 left it: no column for muting (the senders' checks step comes after).
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 6)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 7)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         // Added, not muted; what was set before is kept.
@@ -9252,6 +9549,119 @@ mod tests {
         assert_eq!(store.account_notifications(id).unwrap(), muted);
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #24: while it's written, a draft goes up every so often; with a file attached, soon.
+    #[test]
+    fn a_draft_with_a_new_attachment_doesnt_wait_its_turn() {
+        let dir = std::env::temp_dir().join(format!("mail-core-draft-due-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let account = store.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "h", 993).unwrap();
+        let id = store.create_draft(account.id, "{}", "local@example.com").unwrap();
+        let change = |request: &str, now: i64| {
+            store.draft_changed(id, request, now, 4_000, 30_000).unwrap();
+            store.drafts_to_upload().unwrap()[0].2
+        };
+        assert_eq!(change(r#"{"html":"a","attachments":[]}"#, 100_000), 104_000);
+        store.begin_draft_upload(id, "v1@example.com", 104_000).unwrap().unwrap();
+        assert_eq!(change(r#"{"html":"ab","attachments":[]}"#, 105_000), 134_000, "only typed");
+        assert_eq!(change(r#"{"html":"ab","attachments":["/plan.pdf"]}"#, 106_000), 110_000);
+        assert_eq!(change(r#"{"html":"abc","attachments":["/plan.pdf"]}"#, 107_000), 111_000, "typing on doesn't put it off");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// #24: Gmail's All Mail may bring a draft's new version before Drafts does: one draft here
+    /// all the same, whether the server says so with a flag or its label.
+    #[test]
+    fn a_gmail_drafts_new_version_seen_in_all_mail_first_is_the_same_draft() {
+        let dir = std::env::temp_dir().join(format!("mail-core-draft-gmail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let account = store.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "h", 993).unwrap();
+        let folder = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role: Some(role), selectable: true };
+        store.sync_folder_list(account.id, &[folder("Drafts", FolderRole::Drafts), folder("All", FolderRole::All)]).unwrap();
+        let id_of = |role| store.folders(account.id).unwrap().into_iter().find(|f| f.role == Some(role)).unwrap().id;
+        let (drafts, all) = (id_of(FolderRole::Drafts), id_of(FolderRole::All));
+        let labels = HashMap::from([("\\Draft".to_string(), drafts)]);
+        let id = store.create_draft(account.id, "{}", "local@example.com").unwrap();
+        store.upsert_draft_copy(id, account.id, drafts, b"Message-ID: <local@example.com>\r\nSubject: Trip\r\n\r\nTrip\r\n").unwrap();
+        for (n, flags) in [(1u32, flags::DRAFT), (2, 0), (3, flags::DRAFT)] {
+            let mid = format!("v{n}@example.com");
+            store.draft_changed(id, &format!(r#"{{"n":{n}}}"#), 0, 0, 0).unwrap();
+            let (_, stale) = store.begin_draft_upload(id, &mid, 1).unwrap().unwrap();
+            store.draft_uploaded(id, &stale).unwrap();
+            let rec = |uid, gm_labels| HeaderRecord { uid, gm_msgid: Some(900 + n as u64), message_id: Some(mid.clone()), date: 1_000, flags, gm_labels, ..Default::default() };
+            store.upsert_headers(account.id, all, &[rec(100 + n, Some(vec!["\\Draft".into()]))], &labels).unwrap();
+            store.upsert_headers(account.id, drafts, &[rec(n, None)], &labels).unwrap();
+            let rows = store.list_messages(drafts, 0, 10).unwrap().messages;
+            assert_eq!(rows.iter().map(|m| m.draft_id).collect::<Vec<_>>(), [Some(id)], "version {n}");
+            assert!(store.draft_is_on_server(id).unwrap());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// #24: a draft counts as the server's only once its last change is there; until then it's
+    /// uploaded at the next start, and stays when an older version goes on the server.
+    #[test]
+    fn a_draft_not_uploaded_whole_is_uploaded_later_and_kept() {
+        let dir = std::env::temp_dir().join(format!("mail-core-draft-uploads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let account = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        let listed = ListedFolder { raw_name: "Drafts".into(), path: vec!["Drafts".into()], role: Some(FolderRole::Drafts), selectable: true };
+        store.sync_folder_list(account.id, &[listed]).unwrap();
+        let folder = store.folders(account.id).unwrap()[0].id;
+        let raw = |s: &str| format!("Message-ID: <local@example.com>\r\nSubject: {s}\r\n\r\n{s}\r\n").into_bytes();
+        let id = store.create_draft(account.id, "{}", "local@example.com").unwrap();
+        store.upsert_draft_copy(id, account.id, folder, &raw("One")).unwrap();
+        let on_server = |uid: u32, mid: &str| {
+            let rec = HeaderRecord { uid, message_id: Some(mid.into()), subject: "One".into(), date: 1_000, flags: flags::DRAFT, ..Default::default() };
+            store.upsert_headers(account.id, folder, &[rec], &HashMap::new()).unwrap();
+        };
+        store.draft_changed(id, r#"{"n":1}"#, 0, 0, 0).unwrap();
+        store.begin_draft_upload(id, "v1@example.com", 1).unwrap().unwrap();
+        store.draft_uploaded(id, &[]).unwrap();
+        on_server(1, "v1@example.com");
+        assert!(store.draft_is_on_server(id).unwrap());
+        store.resume_draft_uploads(5).unwrap();
+        assert!(store.drafts_to_upload().unwrap().is_empty(), "nothing new");
+
+        // Changed, and the app quit with the upload begun (or it was too large): not there.
+        store.draft_changed(id, r#"{"n":2}"#, 10, 0, 0).unwrap();
+        store.begin_draft_upload(id, "v2@example.com", 11).unwrap().unwrap();
+        assert!(!store.draft_is_on_server(id).unwrap());
+        store.resume_draft_uploads(12).unwrap();
+        assert_eq!(store.drafts_to_upload().unwrap(), [(id, account.id, 12)]);
+
+        // The old version goes on the server: it stays here. Another app's version with the old
+        // Message-ID is a draft of its own; the one being uploaded is still this one.
+        store.remove_uids(folder, &[1]).unwrap();
+        store.forget_gone_drafts().unwrap();
+        assert!(store.draft(id).unwrap().is_some());
+        assert_eq!(store.draft_server_ids(id).unwrap(), ["v2@example.com"]);
+        on_server(2, "v1@example.com");
+        assert_eq!(store.message_ids_for_uids(folder, &[2]).unwrap().len(), 1);
+        assert!(!store.draft_is_on_server(id).unwrap(), "not taken for ours");
+        store.begin_draft_upload(id, "v3@example.com", 13).unwrap().unwrap();
+        // Queued, a newer upload takes the place of one still waiting; a draft gone isn't queued.
+        let op = |mid: &str, body| {
+            let op = crate::actions::ServerOp::Draft { draft: id, folder: "Drafts".into(), trash: None, message_id: Some(mid.into()), body: Some(body), stale: vec![] };
+            serde_json::to_string(&[op]).unwrap()
+        };
+        let body = store.stage_transfer_body(b"x").unwrap();
+        let first = store.enqueue_draft_upload(id, account.id, "v2@example.com", &op("v2@example.com", body), folder, body).unwrap().unwrap();
+        let body = store.stage_transfer_body(b"y").unwrap();
+        let second = store.enqueue_draft_upload(id, account.id, "v3@example.com", &op("v3@example.com", body), folder, body).unwrap().unwrap();
+        assert!(store.draft_op_after(0, id).unwrap() && !store.draft_op_after(second, id).unwrap(), "{first} {second}");
+        assert_eq!(store.db().query_row("SELECT count(*) FROM pending_ops", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        let body = store.stage_transfer_body(b"z").unwrap();
+        assert!(store.enqueue_draft_upload(id, account.id, "v9@example.com", &op("v9@example.com", body), folder, body).unwrap().is_none(), "forgotten meanwhile");
+        store.finish_op(second).unwrap();
+        store.draft_uploaded(id, &["v2@example.com".into()]).unwrap();
+        on_server(3, "v3@example.com");
+        assert!(store.draft_is_on_server(id).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -9284,7 +9694,7 @@ mod tests {
         // step adds it, and the background batches fill it in.
         drop(store);
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 5)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 6)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         let auth = |id: i64| -> Option<i64> { store.rdb().query_row("SELECT sender_auth FROM messages WHERE id=?1", [id], |r| r.get(0)).unwrap() };
@@ -9312,7 +9722,7 @@ mod tests {
             // at 22, before the Graph step (23), the one for List-Ids (24), the one for muted
             // accounts (25), the one for senders' checks (26), the one for reactions (27), the chat
             // index (28) and the one for chat edits (29)
-            SCHEMA_VERSION - 8
+            SCHEMA_VERSION - 9
         ))
         .unwrap();
         drop(db);
@@ -9333,7 +9743,7 @@ mod tests {
         // As a build of #104 left it: its step (the sender_auth column) as 25, so at 25 without
         // the muted accounts' column; the step for muted accounts (25) is skipped, as done.
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 5)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 6)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         assert_eq!(store.accounts().unwrap().len(), 1, "the accounts read, the column there");

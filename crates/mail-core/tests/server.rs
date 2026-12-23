@@ -193,7 +193,7 @@ async fn app_polling(s: &Servers, user: &str, download_bodies: bool, inbox_poll:
         &dir,
         Secrets::memory(),
         Arc::new(mail_core::sync::chunked::ChunkedNewestFirst::new(40)),
-        SyncOptions { body_workers: 1, download_bodies, refresh_interval: Duration::from_secs(600), inbox_poll },
+        SyncOptions { body_workers: 1, download_bodies, refresh_interval: Duration::from_secs(600), inbox_poll, drafts_wait: Duration::from_secs(1), drafts_apart: Duration::from_secs(3) },
     )
     .expect("opening the store");
     let account = core
@@ -1056,6 +1056,134 @@ async fn sent_mail_goes_out_and_into_sent_once() {
     assert_eq!(on_server(&mut other, "Sent", &subject).await.len(), 1);
 }
 
+/// Waits until `folder` on the server has `n` messages with this subject.
+async fn count(what: &str, c: &mut Connection, folder: &str, subject: &str, n: usize) {
+    let end = Instant::now() + Duration::from_secs(50);
+    loop {
+        let got = on_server(c, folder, subject).await.len();
+        if got == n {
+            return;
+        }
+        assert!(Instant::now() < end, "{what}: {got} in {folder}, not {n}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// The app with its drafts being uploaded, quickly.
+async fn app_with_drafts(s: &Servers, user: &str) -> App {
+    let a = app(s, user).await;
+    folders_listed(&a).await;
+    let core = a.core.clone();
+    tokio::spawn(async move { core.upload_drafts().await });
+    a
+}
+
+/// A draft with an attachment, as the composer saves it.
+fn draft_request(a: &App, subject: &str) -> SendRequest {
+    let file = a.dir.join("notes.txt");
+    std::fs::write(&file, "the attached notes").unwrap();
+    serde_json::from_value(serde_json::json!({
+        "accountId": a.account.id, "to": [{ "name": null, "addr": "jane@example.test" }], "subject": subject, "html": format!("<p>{subject}</p>"),
+        "attachments": [file.to_str().unwrap()], "replyingTo": null, "forwarding": null, "draft": { "subject": subject }, "listed": true,
+    }))
+    .unwrap()
+}
+
+/// The one draft here.
+fn only_draft(a: &App) -> MessageSummary {
+    let rows = a.messages(FolderRole::Drafts);
+    assert_eq!(rows.len(), 1, "one draft here: {rows:?}");
+    rows.into_iter().next().unwrap()
+}
+
+/// A draft written here is saved in the server's Drafts (#24) with its attachments, one copy
+/// however often it changes, and stays one draft here that still opens as it was written.
+/// Deleted from the list it goes to Trash, Undo and all; thrown away or sent, it leaves the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_written_here_is_on_the_server_once_and_leaves_with_it() {
+    let Some(s) = servers() else { return };
+    let user = new_user("updraft");
+    let mut other = other_client(&s, &user).await;
+    let a = app_with_drafts(&s, &user).await;
+    let req = |subject: &str| draft_request(&a, subject);
+    let row = || only_draft(&a);
+    let on_both = |draft: i64| a.core.store.draft_is_on_server(draft).unwrap();
+
+    let id = a.core.save_draft(None, req("Plans")).unwrap();
+    let shown = row();
+    count("uploaded", &mut other, "Drafts", "Plans", 1).await;
+    until("the server's copy taking over", 20, || on_both(id)).await;
+    let now = row();
+    assert_eq!((now.id, now.draft_id), (shown.id, Some(id)), "the same row, still this draft");
+    let uid = on_server(&mut other, "Drafts", "Plans").await[0];
+    assert!(flags_on_server(&mut other, "Drafts", uid).await.iter().any(|f| f.contains("Draft")));
+    let raw = other.fetch_bodies(&[uid]).await.unwrap().remove(0).1;
+    assert!(String::from_utf8_lossy(&raw).contains("notes.txt"), "with its attachment");
+
+    // Saved without a change: nothing to upload. Changed: replaced, on the server and not here.
+    a.core.save_draft(Some(id), req("Plans")).unwrap();
+    assert!(on_both(id));
+    a.core.save_draft(Some(id), req("Better plans")).unwrap();
+    assert!(!on_both(id), "not as it is here");
+    assert_eq!((row().id, row().subject), (shown.id, "Better plans".into()));
+    count("the new version", &mut other, "Drafts", "Better plans", 1).await;
+    count("instead of the old", &mut other, "Drafts", "Plans", 0).await;
+    count("not in Trash", &mut other, "Trash", "Plans", 0).await;
+    until("the new copy taking over", 20, || on_both(id)).await;
+    assert_eq!(row().id, shown.id);
+
+    // Deleted from the list: to Trash on the server, and Undo brings it back as the draft it was.
+    let drafts = a.folder(FolderRole::Drafts).id;
+    let gone = a.core.apply_action(Action::Trash, &[shown.id], drafts).unwrap();
+    assert!(gone.undoable && a.messages(FolderRole::Drafts).is_empty());
+    a.core.undo_action(gone.op_id.unwrap()).unwrap();
+    assert_eq!(row().draft_id, Some(id));
+    a.core.apply_action(Action::Trash, &[shown.id], drafts).unwrap();
+    count("deleted", &mut other, "Trash", "Better plans", 1).await;
+    count("out of Drafts", &mut other, "Drafts", "Better plans", 0).await;
+
+    // Another, thrown away in its window: gone from the server for good.
+    let id = a.core.save_draft(None, req("Second thoughts")).unwrap();
+    count("the second", &mut other, "Drafts", "Second thoughts", 1).await;
+    a.core.discard_draft(id).unwrap();
+    assert!(a.messages(FolderRole::Drafts).is_empty());
+    count("thrown away", &mut other, "Drafts", "Second thoughts", 0).await;
+    count("not in Trash", &mut other, "Trash", "Second thoughts", 0).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(a.messages(FolderRole::Drafts).is_empty(), "and it doesn't come back");
+}
+
+/// Deleted on the phone, a draft goes here too; but one changed here meanwhile stays, with what
+/// was written, and is uploaded again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_deleted_elsewhere_goes_here_unless_it_was_changed_here() {
+    let Some(s) = servers() else { return };
+    let user = new_user("gonedraft");
+    let mut other = other_client(&s, &user).await;
+    let a = app_with_drafts(&s, &user).await;
+    let req = |subject: &str| draft_request(&a, subject);
+    let row = || only_draft(&a);
+    let on_both = |draft: i64| a.core.store.draft_is_on_server(draft).unwrap();
+    let id = a.core.save_draft(None, req("Third")).unwrap();
+    until("the third on the server", 50, || on_both(id)).await;
+    a.core.save_draft(Some(id), req("Third, changed")).unwrap();
+    let uid = on_server(&mut other, "Drafts", "Third").await[0];
+    other.run_op(&mail_core::actions::ServerOp::Expunge { folder: "Drafts".into(), at: uid.into() }).await.unwrap();
+    a.core.check_now().await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(row().subject, "Third, changed", "what was written isn't lost");
+    count("uploaded again", &mut other, "Drafts", "Third, changed", 1).await;
+    until("its copy taking over", 20, || on_both(id)).await;
+    let uid = on_server(&mut other, "Drafts", "Third, changed").await[0];
+    other.run_op(&mail_core::actions::ServerOp::Expunge { folder: "Drafts".into(), at: uid.into() }).await.unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    while !a.messages(FolderRole::Drafts).is_empty() {
+        assert!(Instant::now() < end, "deleted elsewhere, still here");
+        a.core.check_now().await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
 /// A draft written in another app, opened here and changed: the server's copy goes to Trash,
 /// so Drafts has only the one written here. Discarded after all, it comes back.
 #[tokio::test(flavor = "multi_thread")]
@@ -1572,4 +1700,37 @@ async fn without_condstore_a_folder_off_screen_has_its_flags_checked_less_often(
     // On screen, it has them checked at once.
     a.core.open_folder(projects.id).unwrap();
     until("the star in the folder on screen", 20, || starred(projects.id)).await;
+}
+
+/// A version of a draft that another app saved under the same Message-ID is never deleted for
+/// ours, and is a draft of its own here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_changed_in_another_app_is_kept_beside_one_changed_here() {
+    let Some(s) = servers() else { return };
+    let user = new_user("twodrafts");
+    let mut other = other_client(&s, &user).await;
+    let a = app_with_drafts(&s, &user).await;
+    let id = a.core.save_draft(None, draft_request(&a, "Trip")).unwrap();
+    until("on the server", 50, || a.core.store.draft_is_on_server(id).unwrap()).await;
+    let uid = on_server(&mut other, "Drafts", "Trip").await[0];
+    let raw = String::from_utf8(other.fetch_bodies(&[uid]).await.unwrap().remove(0).1).unwrap();
+    let header = raw.lines().find(|l| l.starts_with("Message-ID:")).unwrap().to_string();
+    let theirs = format!("{header}\r\nSubject: Trip by phone\r\nFrom: john.doe@example.test\r\nDate: Tue, 22 Dec 2026 10:00:00 +0000\r\n\r\nWritten on the phone\r\n");
+    other.add_whole("Drafts", theirs.as_bytes(), "(\\Draft)", 1_798_000_000, None).await.unwrap();
+    other.run_op(&mail_core::actions::ServerOp::Expunge { folder: "Drafts".into(), at: uid.into() }).await.unwrap();
+    a.core.save_draft(Some(id), draft_request(&a, "Trip from here")).unwrap();
+    count("this one's", &mut other, "Drafts", "Trip from here", 1).await;
+    until("ours on both", 50, || a.core.store.draft_is_on_server(id).unwrap()).await;
+    count("the phone's stays", &mut other, "Drafts", "Trip by phone", 1).await;
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let mut here: Vec<_> = a.messages(FolderRole::Drafts).into_iter().map(|m| (m.subject, m.draft_id)).collect();
+        here.sort();
+        if here == [("Trip by phone".to_string(), None), ("Trip from here".to_string(), Some(id))] {
+            break;
+        }
+        assert!(Instant::now() < end, "both here: {here:?}");
+        a.core.check_now().await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }

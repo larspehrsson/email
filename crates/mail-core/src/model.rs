@@ -657,7 +657,7 @@ pub struct AccountStorage {
 }
 
 /// A message to send, as the composer has it.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendRequest {
     pub account_id: i64,
