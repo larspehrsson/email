@@ -37,10 +37,12 @@ after(async () => {
 const PLATFORMS = {
   linux: { ua: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'Linux x86_64', name: 'Linux' },
   windows: { ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'Win32', name: 'Windows' },
+  android: { ua: 'Mozilla/5.0 (Linux; Android 16; K) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/134.0.0.0 Mobile Safari/537.36', platform: 'Linux aarch64', name: 'Android' },
+  ios: { ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148', platform: 'iPhone', name: 'iOS' },
   macos: { ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'MacIntel', name: 'macOS' },
 };
 
-/** The app in a new page. `platform` ('linux', 'windows', 'macos'): run as on that system,
+/** The app in a new page. `platform` ('linux', 'windows', 'macos', 'android', 'ios'): run as on that system,
  *  whatever this computer is (else as this one), for a test of one system's chrome.
  *  `graphQuestion`: the mock's Microsoft account on IMAP is asked, a few seconds after start,
  *  whether to get its mail through Microsoft Graph, as the app does once; else it's taken as
@@ -53,12 +55,15 @@ async function open({ threaded, query = '', init, platform, graphQuestion = fals
     locale: 'en-US',
     timezoneId: 'America/New_York',
     ...(as ? { userAgent: as.ua } : {}),
+    ...(platform === 'android' || platform === 'ios' ? { hasTouch: true, isMobile: true } : {}),
   });
   if (as) {
     await context.addInitScript(({ platform, name }) => {
       Object.defineProperty(Navigator.prototype, 'platform', { get: () => platform });
       Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => ({ platform: name, brands: [], mobile: false }) });
     }, as);
+    // (Chrome says one finger, whatever the device.)
+    if (platform === 'ios') await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => 5 }));
   }
   await context.clock.setFixedTime(NOW);
   if (!graphQuestion) {
@@ -13941,4 +13946,55 @@ describe('a conversation as a chat', () => {
       await close();
     }
   });
+});
+
+// (Only what's left out there: the app isn't laid out for a phone yet.)
+describe('on a phone', () => {
+  for (const platform of ['android', 'ios', 'macos']) {
+    const phone = platform !== 'macos';
+    test(`${platform}: what needs another window, a keyboard or a computer is ${phone ? 'left out' : 'there'}`, async () => {
+      const { page, errors, close } = await open({ threaded: true, platform, query: '&onboarding&chat' });
+      try {
+        // The setup questions: not the keys, nor what starts and what opens links.
+        const dialog = page.locator('.setup-questions');
+        await dialog.waitFor();
+        assert.match(await dialog.locator('.ob-count').textContent(), phone ? /1 of 2/ : /1 of 4/);
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'detached' });
+
+        // A message's menus, in the list and on its card: no Print….
+        const prints = (menu) => menu.locator('.vm-item', { hasText: 'Print' }).count();
+        const row = page.locator('.folder-layer .row', { hasText: 'Saturday' }).first();
+        await row.click({ button: 'right' });
+        const menu = page.locator('.ctx-menu');
+        await menu.locator('.vm-item', { hasText: 'Show source' }).waitFor();
+        assert.equal((await prints(menu)) > 0, !phone);
+        await page.keyboard.press('Escape');
+        await row.click();
+        await page.locator('.card-msg .card-acts [aria-label="More actions"]').last().click({ force: true });
+        const card = page.locator('.card-menu');
+        await card.waitFor();
+        assert.equal((await prints(card)) > 0, !phone);
+        await page.keyboard.press('Escape');
+
+        // Settings: no AI apps, no keyboard; under General, not what the phone itself decides.
+        await page.keyboard.press('ControlOrMeta+,');
+        const nav = page.locator('.st-nav');
+        await nav.waitFor();
+        const sections = (await nav.locator('.st-nav-item').allTextContents()).map((s) => s.trim());
+        for (const s of ['AI apps', 'Keyboard']) assert.equal(sections.includes(s), !phone, `${s}: ${sections}`);
+        assert.ok(sections.includes('Notifications'), String(sections));
+        await nav.locator('.st-nav-item', { hasText: 'General' }).click();
+        await page.locator('.st-field', { hasText: 'Setup questions' }).waitFor();
+        for (const f of ['At login', 'Default mail app']) assert.equal((await page.locator('.st-field', { hasText: f }).count()) > 0, !phone, f);
+
+        // An iPhone has a Mac's keys, not its window: no title bar over the page to drag it by.
+        assert.equal(await page.evaluate(() => document.documentElement.classList.contains('macos')), !phone);
+        assert.equal((await page.locator('[data-tauri-drag-region="true"]').count()) > 0, !phone);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+  }
 });
