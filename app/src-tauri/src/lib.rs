@@ -2384,7 +2384,10 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }))
-        .plugin(tauri_plugin_opener::init())
+        // (On Linux without its click handler for links in the page, a chat's or a plain-text
+        // message's: it starts xdg-open, so the browser didn't come forward. They're new windows
+        // then, as the links in a message's frame are: `open_link`.)
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(!cfg!(target_os = "linux")).build())
         .plugin(tauri_plugin_dialog::init())
         // Paste as plain text (⇧⌘V / Ctrl+Shift+V) reads the clipboard's text itself.
         .plugin(tauri_plugin_clipboard_manager::init())
