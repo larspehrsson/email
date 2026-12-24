@@ -28,8 +28,9 @@ export const isComposeWindow = composeDraftId != null;
 
 export const isSettingsWindow = windowLabel === 'settings';
 
-/** What a print window prints (components/PrintWindow.tsx): messages, or a whole conversation. */
-export type PrintTarget = { ids: number[] } | { threadId: number; folderId: number };
+/** What a print window prints (components/PrintWindow.tsx): messages, or a whole conversation
+ *  (`name`: the user's own, for a chat that has one). */
+export type PrintTarget = { ids: number[] } | { threadId: number; folderId: number; name?: string | null };
 export const isPrintWindow = windowLabel.startsWith('print-');
 
 /** This print window's target. */
@@ -68,7 +69,7 @@ if (platform !== 'macos') {
   });
 }
 
-/** Where Settings opens: a section (null: where it was) and the account whose page is shown. */
+/** Where Settings opens: a section (null: where it was; `services`: the account's Services tab) and the account whose page is shown. */
 export interface SettingsAt {
   at: string | null;
   accountId: number | null;

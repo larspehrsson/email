@@ -310,6 +310,12 @@ async fn set_chat(core: State<'_, Arc<Core>>, thread_id: i64, on: bool) -> Res<(
     core.set_chat(thread_id, on).map_err(err)
 }
 
+/// The user's own name for a chat, kept on this computer; empty: its subject again.
+#[tauri::command]
+async fn set_chat_name(core: State<'_, Arc<Core>>, thread_id: i64, name: String) -> Res<()> {
+    core.set_chat_name(thread_id, &name).map_err(err)
+}
+
 #[tauri::command]
 async fn update_password(core: State<'_, Arc<Core>>, account_id: i64, password: String) -> Res<()> {
     core.update_password(account_id, password).await.map_err(err)
@@ -594,6 +600,32 @@ async fn google_connect(app: tauri::AppHandle, core: State<'_, Arc<Core>>, accou
     Ok(email)
 }
 
+/// Connect a Microsoft account's Outlook contacts (browser sign-in), then a first sync.
+#[tauri::command]
+async fn outlook_contacts_connect(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
+    let core = core.inner().clone();
+    core.outlook_connect(account_id, |url| open_sign_in(&app, &url)).await.map_err(err)?;
+    let _ = core.google_sync(account_id).await;
+    Ok(())
+}
+
+/// Turn on searching a work account's company directory (browser sign-in).
+#[tauri::command]
+async fn directory_connect(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
+    core.directory_connect(account_id, |url| open_sign_in(&app, &url)).await.map_err(err)
+}
+
+#[tauri::command]
+async fn directory_disconnect(core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
+    core.directory_disconnect(account_id);
+    Ok(())
+}
+
+#[tauri::command]
+async fn directory_search(core: State<'_, Arc<Core>>, account_id: i64, query: String, limit: usize) -> Res<Vec<mail_core::directory::Person>> {
+    core.directory_search(account_id, &query, limit).await.map_err(err)
+}
+
 #[tauri::command]
 async fn google_disconnect(core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
     core.google_disconnect(account_id).map_err(err)
@@ -604,6 +636,12 @@ async fn google_disconnect(core: State<'_, Arc<Core>>, account_id: i64) -> Res<(
 #[tauri::command]
 async fn contact_details(core: State<'_, Arc<Core>>, card_id: i64) -> Res<Option<mail_core::gcontacts::Details>> {
     core.inner().clone().contact_details(card_id).await.map_err(err)
+}
+
+/// Choose a contact's picture (a JPEG as a data: URL; null: none).
+#[tauri::command]
+async fn set_card_photo(core: State<'_, Arc<Core>>, card_id: i64, data_url: Option<String>) -> Res<()> {
+    core.set_card_photo(card_id, data_url.as_deref()).map_err(err)
 }
 
 /// Sync one account's Google contacts (null: all); whether anything changed here.
@@ -1313,6 +1351,22 @@ async fn list_cards(core: State<'_, Arc<Core>>) -> Res<Vec<mail_core::addressboo
 #[tauri::command]
 async fn save_card(core: State<'_, Arc<Core>>, card: mail_core::addressbook::Card) -> Res<i64> {
     core.save_card(card).map_err(err)
+}
+
+/// Make or rename a group of contacts kept only here.
+#[tauri::command]
+async fn save_local_group(core: State<'_, Arc<Core>>, resource: Option<String>, name: String) -> Res<String> {
+    core.save_local_group(resource.as_deref(), &name).map_err(err)
+}
+
+#[tauri::command]
+async fn delete_local_group(core: State<'_, Arc<Core>>, resource: String) -> Res<()> {
+    core.delete_local_group(&resource).map_err(err)
+}
+
+#[tauri::command]
+async fn set_card_group(core: State<'_, Arc<Core>>, card_id: i64, resource: String, on: bool) -> Res<()> {
+    core.set_card_group(card_id, &resource, on).map_err(err)
 }
 
 #[tauri::command]
@@ -2648,6 +2702,9 @@ pub fn run() {
             sender_messages,
             list_cards,
             save_card,
+            save_local_group,
+            delete_local_group,
+            set_card_group,
             delete_card,
             ai_status,
             ai_set_key,
@@ -2688,8 +2745,13 @@ pub fn run() {
             set_google_client,
             google_connect,
             google_disconnect,
+            outlook_contacts_connect,
+            directory_connect,
+            directory_disconnect,
+            directory_search,
             google_sync,
             contact_details,
+            set_card_photo,
             set_account_logo,
             remote_senders,
             domain_rules,
@@ -2708,6 +2770,7 @@ pub fn run() {
             get_thread,
             list_chats,
             set_chat,
+            set_chat_name,
             update_password,
             change_smtp_server,
             set_keep_attachments,

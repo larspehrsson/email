@@ -1233,7 +1233,7 @@ async fn idle_task(shared: Arc<Shared>, follow_focus: bool) -> Result<()> {
     // catch-up didn't settle isn't retried until the server's side changes.
     let mut caught_up: Option<(i64, u32, Option<u64>)> = None;
     let mut check = shared.check.subscribe();
-    // One for the whole task: waking while a push is handled counts too, once that's done.
+    // One for the whole task, so a wake at any moment since the connection was made counts.
     let mut woke = imap::wake_watch();
     loop {
         let inbox = shared
@@ -1327,7 +1327,11 @@ async fn idle_task(shared: Arc<Shared>, follow_focus: bool) -> Result<()> {
             let t = std::time::Instant::now();
             // Handle the push right here (new mail, expunges, flag changes, counts) rather than
             // waiting for the headers task, which may be busy with a long step elsewhere.
-            sync_pushed_folder(&shared, c.as_mut(), folder_id).await?;
+            tokio::select! {
+                r = sync_pushed_folder(&shared, c.as_mut(), folder_id) => r?,
+                // It can wait for the outbox a while first. The new connection catches up.
+                _ = woke.changed() => return Err(imap::disconnected(format!("woke from sleep while handling a push for {raw}; reconnecting"))),
+            }
             tracing::info!(folder = raw, ms = t.elapsed().as_millis() as u64, "IDLE push handled");
         }
         conn = Some(c);

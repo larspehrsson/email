@@ -18,6 +18,13 @@ use tokio::net::{TcpListener, TcpStream};
 /// The app's registration in Microsoft Entra (multitenant + personal accounts, public client,
 /// redirect `http://localhost`). Not a secret: it only names the app on the consent screen.
 pub const MICROSOFT_CLIENT_ID: &str = "63148c30-ac9b-4082-a4c8-9f9f0624564b";
+/// A Microsoft account's contacts (`ocontacts`): a sign-in of their own, asked for when they're
+/// connected, so an organization that keeps this for its administrator doesn't stop the mail.
+pub const MICROSOFT_CONTACTS_SCOPES: &str = "https://graph.microsoft.com/Contacts.ReadWrite offline_access openid email";
+/// A work account's company directory (`directory`): names, addresses and photos of coworkers.
+/// A sign-in of its own too. (Phone numbers and titles would need an administrator's approval.)
+pub const MICROSOFT_DIRECTORY_SCOPES: &str = "https://graph.microsoft.com/User.ReadBasic.All offline_access openid email";
+
 const MICROSOFT_AUTHORIZE: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
 const MICROSOFT_TOKEN_HOST: &str = "login.microsoftonline.com";
 const MICROSOFT_TOKEN_PATH: &str = "/common/oauth2/v2.0/token";
@@ -284,13 +291,18 @@ fn page(outcome: Outcome, heading: &str, text: &str) -> String {
 
 /// Trade the browser's code for tokens.
 pub async fn microsoft_exchange(code: &str, verifier: &str, redirect: &str) -> Result<Tokens> {
+    microsoft_exchange_for(code, verifier, redirect, MICROSOFT_SCOPES).await
+}
+
+/// [`microsoft_exchange`], for an access token for these `scopes` (one resource).
+pub async fn microsoft_exchange_for(code: &str, verifier: &str, redirect: &str, scopes: &str) -> Result<Tokens> {
     token_request(&[
         ("client_id", MICROSOFT_CLIENT_ID),
         ("grant_type", "authorization_code"),
         ("code", code),
         ("redirect_uri", redirect),
         ("code_verifier", verifier),
-        ("scope", MICROSOFT_SCOPES),
+        ("scope", scopes),
     ])
     .await
 }
@@ -346,12 +358,25 @@ pub async fn graph_get(auth: &str, path: &str) -> Result<(u16, String)> {
 
 /// One HTTPS request (HTTP/1.1, a new connection each time); its status and body.
 pub(crate) async fn https(host: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Result<(u16, String)> {
-    let (status, _, body) = https_raw(host, method, path, headers, body, None).await?;
+    let (status, _, body) = https_raw(host, method, path, headers, body.as_bytes(), None).await?;
     Ok((status, String::from_utf8_lossy(&body).into_owned()))
 }
 
 /// How long an answer may go without data before it's given up.
 const QUIET_LIMIT: Duration = Duration::from_secs(60);
+
+/// Answers a request in place of the service it's for: `(host, method, path, body)`, to a status
+/// and the answer's body.
+pub type StandIn = Box<dyn Fn(&str, &str, &str, &[u8]) -> (u16, Vec<u8>) + Send + Sync>;
+static STAND_IN: std::sync::OnceLock<StandIn> = std::sync::OnceLock::new();
+
+/// For the tests: from now on `answer` answers every request made here ([`https_raw`]: Graph's
+/// and Microsoft's sign-in), and none goes out. Only code can ask for it, once: no setting or
+/// environment variable does, as these requests carry the accounts' tokens.
+#[doc(hidden)]
+pub fn stand_in(answer: StandIn) {
+    assert!(STAND_IN.set(answer).is_ok(), "one for the whole process");
+}
 
 /// [`https`] with the answer's head (status line and headers) and its body as bytes, recording
 /// on `activity` as data comes in. An answer gives up after `QUIET_LIMIT` without data, not
@@ -361,9 +386,16 @@ pub(crate) async fn https_raw(
     method: &str,
     path: &str,
     headers: &[(&str, &str)],
-    body: &str,
+    body: &[u8],
     activity: Option<&crate::imap::Activity>,
 ) -> Result<(u16, String, Vec<u8>)> {
+    if let Some(answer) = STAND_IN.get() {
+        let (status, body) = answer(host, method, path, body);
+        if let Some(a) = activity {
+            a.touch();
+        }
+        return Ok((status, format!("HTTP/1.1 {status}\r\n"), body));
+    }
     let tcp = tokio::time::timeout(Duration::from_secs(20), crate::net::connect(host, 443))
         .await
         .map_err(|_| anyhow!("connecting to {host} timed out"))?
@@ -375,10 +407,11 @@ pub(crate) async fn https_raw(
         request.push_str(&format!("{k}: {v}\r\n"));
     }
     request.push_str(&format!(
-        "Content-Length: {}\r\nAccept: application/json\r\nConnection: close\r\nUser-Agent: Email\r\n\r\n{body}",
+        "Content-Length: {}\r\nAccept: application/json\r\nConnection: close\r\nUser-Agent: Email\r\n\r\n",
         body.len()
     ));
-    exchange(&mut tls, host, request.as_bytes(), activity).await
+    let request = [request.as_bytes(), body].concat();
+    exchange(&mut tls, host, &request, activity).await
 }
 
 /// Send `request` over `tls` and read the whole answer (see `https_raw`).
@@ -613,6 +646,16 @@ pub fn graph_key(email: &str) -> String {
     format!("{email}#graph")
 }
 
+/// Where the refresh token of an account's Outlook contacts is kept (`MICROSOFT_CONTACTS_SCOPES`).
+pub fn contacts_key(email: &str) -> String {
+    format!("{email}#contacts")
+}
+
+/// Where the refresh token for an account's directory is kept (`MICROSOFT_DIRECTORY_SCOPES`).
+pub fn directory_key(email: &str) -> String {
+    format!("{email}#directory")
+}
+
 /// Where an account signed in with Google keeps the client it signed in with: its refresh token
 /// works only with that one, whatever client Settings has later.
 pub fn google_client_key(email: &str) -> String {
@@ -660,6 +703,16 @@ impl Session {
     /// (`graph_key`; an account set up before there was one starts from the mail one, once).
     pub fn graph(email: &str, store: Arc<dyn TokenStore>) -> Session {
         Self::with(email, graph_key(email), store, Issuer::Microsoft(GRAPH_SCOPES))
+    }
+
+    /// A Microsoft account's contacts, from the refresh token of their own sign-in.
+    pub fn contacts(email: &str, store: Arc<dyn TokenStore>) -> Session {
+        Self::with(email, contacts_key(email), store, Issuer::Microsoft(MICROSOFT_CONTACTS_SCOPES))
+    }
+
+    /// A work account's directory, from the refresh token of its own sign-in.
+    pub fn directory(email: &str, store: Arc<dyn TokenStore>) -> Session {
+        Self::with(email, directory_key(email), store, Issuer::Microsoft(MICROSOFT_DIRECTORY_SCOPES))
     }
 
     /// A session from the same refresh token for other Microsoft `scopes` (Graph's, for

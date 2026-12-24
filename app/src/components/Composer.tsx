@@ -18,7 +18,7 @@ import type { EditorView } from '@tiptap/pm/view';
 import { pastedPictures, scalePicture } from '../lib/pictures';
 import { autoLinks } from '../lib/textParts';
 import { CELL_STYLE, HEAD_STYLE, TABLE_STYLE, withoutLayoutTables } from '../lib/tables';
-import type { Addr } from '../api';
+import type { Addr, DirectoryPerson } from '../api';
 import { accounts } from '../state';
 import {
   addFiles,
@@ -49,6 +49,8 @@ import { buildSrcdoc } from './Reader';
 import { fmtSize } from '../lib/format';
 import { showToast } from './Toast';
 import { defaultSignature, loadSignatures, signatureById, sigs } from '../lib/signatures';
+import { directoryFor, enough, searchDirectory, stillMatches } from '../lib/directory';
+import { googleStatus, reloadGoogleStatus } from '../lib/googleContacts';
 import { identities, identityById, loadIdentities } from '../lib/identities';
 import { AiPanel } from './AiPanel';
 import { Modal } from './Modal';
@@ -71,12 +73,15 @@ const chipText = (a: Addr) => (a.name ? `${a.name} <${a.addr}>` : a.addr);
 /** To/Cc/Bcc: typed addresses become chips on Enter, comma, semicolon, Tab or leaving the field
  *  (Enter with nothing typed goes on to the next field); Backspace or ← at the start picks the
  *  chip before (Backspace or Delete again removes it, a double-click or Enter edits it);
- *  people from your mail are suggested as you type (↑/↓, Enter or Tab to pick, Esc to close,
+ *  people from your mail, then the From account's company directory if it's turned on, are
+ *  suggested as you type (↑/↓, Enter or Tab to pick, Esc to close,
  *  Shift+Delete or × to stop suggesting one). */
 function AddressField(props: {
   label: string;
   list: Addr[];
   onChange: (l: Addr[]) => void;
+  /** the From account */
+  account: number;
   autofocus?: boolean;
   /** what's typed but not (yet) a chip, for Send to check */
   onTyping?: (text: string, focus: () => void) => void;
@@ -101,7 +106,7 @@ function AddressField(props: {
     if (at() != null && i < at()!) setAt(at()! - 1);
     setPicked(null);
   };
-  const [sugg, setSugg] = createSignal<Addr[]>([]);
+  const [sugg, setSugg] = createSignal<(Addr & { directory?: true })[]>([]);
   const [hi, setHi] = createSignal(0);
   /** ↑/↓ used since the last keystroke: Enter then means "this suggestion". */
   let navigated = false;
@@ -109,27 +114,52 @@ function AddressField(props: {
   const isHi = createSelector(hi);
   const listId = `sugg-${props.label.toLowerCase()}`;
   let seq = 0;
+  let later: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(later));
   const closeSugg = () => {
     seq++;
+    clearTimeout(later);
     setSugg([]);
+  };
+  /** Who the directory had last: those still matching stay listed while it's asked again. */
+  let coworkers: { account: number; people: DirectoryPerson[] } | null = null;
+  /** The suggestions from your mail, then the directory's others. One chosen with ↑/↓ stays so. */
+  const show = (known: Addr[], people: DirectoryPerson[]) => {
+    const chosen = navigated ? sugg()[hi()]?.addr : undefined;
+    const listed = new Set([...props.list, ...known].map((a) => a.addr.toLowerCase()));
+    const rows = [...known, ...people.filter((p) => !listed.has(p.email.toLowerCase())).map((p) => ({ name: p.name || null, addr: p.email, directory: true as const }))];
+    setSugg(rows);
+    setHi(Math.max(0, rows.findIndex((a) => a.addr === chosen)));
   };
   const lookup = (q: string) => {
     const my = ++seq;
+    clearTimeout(later);
     if (!q.trim() || /[,;<]/.test(q)) return setSugg([]);
-    void api.suggestAddresses(q.trim(), 8).then(
+    const directory = enough(q) ? directoryFor(props.account) : null;
+    const before = directory != null && coworkers?.account === directory ? coworkers.people.filter((p) => stillMatches(p, q)) : [];
+    const mail = api.suggestAddresses(q.trim(), 8).then(
       (found) => {
-        if (my !== seq) return; // a newer keystroke's answer wins
         const taken = new Set(props.list.map((a) => a.addr.toLowerCase()));
-        setSugg(found.filter((a) => !taken.has(a.addr.toLowerCase())));
-        setHi(0);
+        const known = found.filter((a) => !taken.has(a.addr.toLowerCase()));
+        if (my === seq) show(known, before); // a newer keystroke's answer wins
+        return known;
       },
-      () => {},
+      () => [],
     );
+    if (directory == null) return;
+    // Once typing pauses. (Without an answer, the suggestions are your mail's.)
+    later = setTimeout(async () => {
+      const people = await searchDirectory(directory, q, 8).catch(() => null);
+      const known = await mail;
+      if (my !== seq || !people) return;
+      coworkers = { account: directory, people };
+      show(known, people);
+    }, 250);
   };
   /** Take suggestion `i` out of the suggestions, for good (Shift+Delete, or its ×). */
   const forget = (i: number) => {
     const a = sugg()[i];
-    if (!a) return;
+    if (!a || a.directory) return;
     void api.forgetAddress(a.addr).catch(() => {});
     const rest = sugg().filter((_, j) => j !== i);
     setSugg(rest);
@@ -170,7 +200,7 @@ function AddressField(props: {
   };
   const pick = (a: Addr) => {
     closeSugg();
-    props.onChange([...props.list, a]);
+    props.onChange([...props.list, { name: a.name, addr: a.addr }]);
     setText('');
     input.focus();
   };
@@ -352,19 +382,21 @@ function AddressField(props: {
                   <Show when={a.name}>
                     <span class="sugg-addr">{a.addr}</span>
                   </Show>
-                  <button
-                    class="sugg-forget"
-                    tabIndex={-1}
-                    title={t('composer.address.forget')}
-                    aria-label={t('composer.address.forgetNamed', { addr: a.addr })}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      forget(i());
-                    }}
-                  >
-                    <CloseIcon size={12} />
-                  </button>
+                  <Show when={!a.directory} fallback={<span class="sugg-directory">{t('composer.address.directory')}</span>}>
+                    <button
+                      class="sugg-forget"
+                      tabIndex={-1}
+                      title={t('composer.address.forget')}
+                      aria-label={t('composer.address.forgetNamed', { addr: a.addr })}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        forget(i());
+                      }}
+                    >
+                      <CloseIcon size={12} />
+                    </button>
+                  </Show>
                 </div>
               )}
             </For>
@@ -1400,6 +1432,8 @@ export function Composer() {
 
   const accountList = () => accounts() ?? [];
   const from = () => accountList().find((a) => a.id === c().accountId);
+  // Whether its company directory can be asked (a window of its own starts without it).
+  if (!googleStatus()) void reloadGoogleStatus(false);
   onMount(() => void loadIdentities().catch(() => {}));
   // Every address mail can go out from: each account's own, then its others.
   const fromKey = (accountId: number, identity: number | null | undefined) => `${accountId}:${identity ?? ''}`;
@@ -1602,7 +1636,7 @@ export function Composer() {
           </Show>
         </div>
         <div class="cmp-to">
-          <AddressField label={t('composer.to')} list={c().to} onChange={(to) => updateCompose({ to })} onTyping={track('to')} autofocus={c0.to.length === 0} />
+          <AddressField label={t('composer.to')} list={c().to} account={c().accountId} onChange={(to) => updateCompose({ to })} onTyping={track('to')} autofocus={c0.to.length === 0} />
           <Show when={!c().showCc}>
             <button class="link-btn cmp-cc-toggle" onClick={() => updateCompose({ showCc: true })}>
               {t('composer.ccBcc')}
@@ -1610,8 +1644,8 @@ export function Composer() {
           </Show>
         </div>
         <Show when={c().showCc}>
-          <AddressField label={t('composer.cc')} list={c().cc} onChange={(cc) => updateCompose({ cc })} onTyping={track('cc')} />
-          <AddressField label={t('composer.bcc')} list={c().bcc} onChange={(bcc) => updateCompose({ bcc })} onTyping={track('bcc')} />
+          <AddressField label={t('composer.cc')} list={c().cc} account={c().accountId} onChange={(cc) => updateCompose({ cc })} onTyping={track('cc')} />
+          <AddressField label={t('composer.bcc')} list={c().bcc} account={c().accountId} onChange={(bcc) => updateCompose({ bcc })} onTyping={track('bcc')} />
         </Show>
         <div class="cmp-row">
           <label class="cmp-label" for="cmp-subject">

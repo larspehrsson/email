@@ -4,9 +4,12 @@ import './lib/platform';
 import './lib/theme';
 import { isComposeWindow, isPrintWindow, isSettingsWindow } from './lib/windows';
 import { limitNativeMenu } from './lib/nativeMenu';
+import { followPointerInMenus } from './lib/menuHighlight';
 import './styles.css';
+import './phone.css';
 
 limitNativeMenu();
+followPointerInMenus();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root missing');

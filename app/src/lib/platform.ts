@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
-/** Platform class on <html> ("macos" | "windows" | "linux") for platform-specific chrome.
- *  `?mac` forces macOS (browser mock / design checks). */
+/** Platform class on <html> ("macos" | "windows" | "linux", and "ios" on an iPhone or iPad) for
+ *  platform-specific chrome. `?mac` forces macOS (browser mock / design checks). */
 export type Platform = 'macos' | 'windows' | 'linux';
 
 function detect(): Platform {
@@ -21,7 +21,7 @@ export const platform: Platform = detect();
  *  Mac has a touch screen.) */
 export const ios = platform === 'macos' && navigator.maxTouchPoints > 1;
 document.documentElement.classList.add(ios ? 'ios' : platform);
-/** A phone or tablet, Android's or Apple's: the app has one window there, whatever its size. */
+/** A phone or tablet, Android's or Apple's (see `lib/phone.ts`). */
 export const mobile = ios || /Android/.test(navigator.userAgent);
 
 if (ios) {

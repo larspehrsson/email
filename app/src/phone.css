@@ -1,0 +1,430 @@
+/* ==========================================================================
+   A phone (lib/phone.ts): one pane at a time. The list fills the screen; what's open from it,
+   and a message being written, slide over it. The class is only set in the main window.
+   ========================================================================== */
+
+html.phone {
+  --phone-tabs-h: 56px;
+  -webkit-text-size-adjust: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+html.phone .app {
+  display: block;
+  /* clip: hidden could still be scrolled by script, to the reader waiting off screen */
+  overflow: clip;
+  transition: none;
+}
+html.phone .pane-sidebar,
+html.phone .resizer {
+  display: none;
+}
+html.phone .pane-list {
+  position: absolute;
+  inset: 0 0 var(--phone-tabs-h);
+  height: auto;
+  border-right: 0;
+}
+html.phone .pane-reader {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  transform: translateX(100%);
+  visibility: hidden;
+  transition:
+    transform 200ms var(--ease),
+    visibility 0s 200ms;
+}
+html.phone .app.phone-reading .pane-reader {
+  transform: none;
+  visibility: visible;
+  transition: transform 200ms var(--ease);
+}
+html.phone .pane-reader > :not(.phone-back):not(.reader-layer):not(.find-bar) {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+html.phone .contacts-card-layer {
+  top: 48px;
+}
+.phone-back {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 48px;
+  padding: 0 4px;
+  background: var(--bg-band);
+}
+
+/* the views, along the bottom */
+.phone-tabs {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  height: var(--phone-tabs-h);
+  display: flex;
+  background: var(--bg-sidebar);
+  border-top: 1px solid var(--sep);
+}
+.phone-tab {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.phone-tab.on {
+  color: var(--accent);
+  font-weight: 600;
+}
+.phone-tab-icon {
+  position: relative;
+  display: grid;
+}
+
+/* the folders */
+html.phone .flyout {
+  z-index: 50;
+}
+.flyout-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 49;
+  background: rgba(0, 0, 0, 0.32);
+}
+html.phone .flyout .sidebar-toggle,
+html.phone .flyout .sidebar-top-btns {
+  display: none;
+}
+
+/* room for a finger */
+html.phone .icon-btn {
+  min-width: 40px;
+  height: 40px;
+}
+html.phone .search-bar {
+  --search-bar-h: 56px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 4px;
+}
+html.phone .search-field {
+  height: 40px;
+  border-radius: 20px;
+  padding: 0 8px 0 14px;
+}
+/* 16px: a phone's browser zooms in on a smaller field */
+html.phone .search-field input,
+html.phone input,
+html.phone select,
+html.phone textarea {
+  font-size: 16px;
+}
+html.phone .search-compose {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--phone-tabs-h) + 16px);
+  z-index: 20;
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  border-radius: 18px;
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+html.phone .search-compose svg {
+  width: 22px;
+  height: 22px;
+}
+html.phone .flyout .folder {
+  min-height: 40px;
+}
+
+html.phone .toast-host {
+  bottom: calc(var(--phone-tabs-h) + 12px);
+  z-index: 70;
+}
+
+/* a message being written */
+.phone-compose {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: var(--bg-reader);
+  animation: phone-in 200ms var(--ease);
+  container: phone-compose / size;
+}
+.phone-compose .compose-window {
+  height: 100%;
+}
+/* little height (a phone turned sideways, with its keyboard): the fields scroll away with the
+   text, or there'd be no room to see what's written */
+@container phone-compose (max-height: 420px) {
+  .phone-compose .composer {
+    overflow-y: auto;
+  }
+  .phone-compose .cmp-bar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg-reader);
+  }
+  .phone-compose .cmp-scroll {
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+}
+@keyframes phone-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+html.phone .cmp-hint {
+  display: none;
+}
+html.phone .cmp-toolbar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html.phone .cmp-toolbar > * {
+  flex: none;
+}
+
+/* dialogs, and Settings: its sections in a row over the page */
+html.phone .modal-backdrop {
+  padding: 12px;
+}
+html.phone .modal-backdrop:has(> .modal.settings) {
+  padding: 0;
+}
+html.phone .modal.settings {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+html.phone .st-nav {
+  flex-direction: row;
+  align-items: center;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  padding: 10px 12px;
+  border-right: 0;
+  border-bottom: 1px solid var(--sep);
+}
+html.phone .st-nav h2 {
+  display: none;
+}
+html.phone .st-nav > * {
+  flex: none;
+}
+html.phone .st-nav-item,
+html.phone .st-nav-acct {
+  height: 36px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+html.phone .st-pane-head {
+  padding: 0 8px 0 16px;
+}
+
+/* the list and what's open from it: less room at the sides */
+html.phone .flyout > .sidebar {
+  width: 100%;
+}
+html.phone .conv-head.reader-band,
+html.phone .reader-band {
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  padding: 0 16px 8px;
+}
+html.phone .reader-band .conv-title,
+html.phone .reader-band .reader-subject {
+  margin-top: 0;
+}
+html.phone .reader-subject {
+  font-size: 18px;
+  /* two lines: there's no tooltip to read the rest in */
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+html.phone .conv-scroll {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+html.phone .cm-head {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding: 12px 12px 8px;
+}
+/* beside the picture, however little that leaves: the date goes under them */
+html.phone .cm-head-text {
+  flex: 1 1 60%;
+}
+html.phone .cm-head-right {
+  flex: 1 1 100%;
+  justify-content: flex-end;
+}
+
+/* Settings: a field's name over it */
+html.phone .st-body {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+html.phone .st-field {
+  display: block;
+}
+html.phone .st-field-label {
+  display: block;
+  margin-bottom: 6px;
+}
+html.phone .st-field-value {
+  flex-wrap: wrap;
+}
+html.phone .st-field-note {
+  flex: 1 1 100%;
+}
+html.phone .st-tabs {
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+html.phone .st-tab {
+  flex: none;
+}
+html.phone .st-tab-panel {
+  overflow-x: auto;
+}
+html.phone .cmp-bar {
+  padding: 0 8px 0 4px;
+}
+html.phone .cmp-row,
+html.phone .cmp-toolbar {
+  margin-left: 0;
+  margin-right: 0;
+}
+html.phone .st-head-actions .btn {
+  white-space: nowrap;
+}
+/* rows scrolled with a finger: no bar under them */
+html.phone .cmp-toolbar::-webkit-scrollbar,
+html.phone .st-nav::-webkit-scrollbar,
+html.phone .st-tabs::-webkit-scrollbar,
+html.phone .st-tab-panel::-webkit-scrollbar {
+  display: none;
+}
+/* first, not past the screen's edge */
+html.phone .cmp-toolbar .fmt-attach {
+  order: -1;
+}
+
+/* iOS: the page is under the clock and the bar along the bottom too, and turned sideways under
+   the camera (lib/platform.ts) */
+html.ios {
+  --safe-top: env(safe-area-inset-top);
+  --safe-bottom: env(safe-area-inset-bottom);
+  --safe-left: env(safe-area-inset-left);
+  --safe-right: env(safe-area-inset-right);
+  --keyboard: 0px;
+}
+html.ios.keyboard {
+  --safe-bottom: 0px;
+}
+html.ios body {
+  height: calc(100% - var(--keyboard));
+}
+html.ios .onboarding {
+  padding: calc(var(--safe-top) + 16px) calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 16px) calc(var(--safe-left) + 16px);
+}
+html.ios.phone {
+  --phone-tabs-h: calc(56px + var(--safe-bottom));
+}
+html.ios.phone .phone-tabs {
+  padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+/* what's behind the clock: the shade of the bar under it */
+html.ios.phone .pane-list,
+html.ios.phone .pane-reader {
+  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
+  background:
+    linear-gradient(var(--bg-band), var(--bg-band)) top / 100% var(--safe-top) no-repeat,
+    var(--bg-reader);
+}
+html.ios.phone .pane-list {
+  background-color: var(--bg-list);
+}
+html.ios.phone .pane-reader {
+  padding-bottom: var(--safe-bottom);
+}
+html.ios.phone .phone-compose {
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+/* the address book's list and card lie over their pane */
+html.ios.phone .contacts-list-layer {
+  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
+}
+html.ios.phone .contacts-card-layer {
+  top: calc(var(--safe-top) + 48px);
+  padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+/* the bars' shade goes on to the screen's sides */
+html.ios.phone .search-bar,
+html.ios.phone .list-head,
+html.ios.phone .phone-back,
+html.ios.phone .reader-band {
+  box-shadow:
+    calc(-1 * var(--safe-left)) 0 var(--bg-band),
+    var(--safe-right) 0 var(--bg-band);
+}
+html.ios.phone .st-nav {
+  box-shadow:
+    calc(-1 * var(--safe-left)) 0 var(--bg-sidebar),
+    var(--safe-right) 0 var(--bg-sidebar);
+}
+html.ios.phone div.flyout {
+  box-sizing: content-box;
+  padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left);
+}
+/* (the sidebar in it is a .flyout too: within the padding, not over it) */
+html.ios.phone div.flyout > .sidebar {
+  position: relative;
+  height: 100%;
+  border-right: 0;
+  box-shadow: none;
+  animation: none;
+}
+html.ios.phone .search-compose {
+  right: calc(var(--safe-right) + 16px);
+}
+html.ios.phone .modal-backdrop {
+  bottom: var(--keyboard);
+  padding: calc(var(--safe-top) + 12px) calc(var(--safe-right) + 12px) calc(var(--safe-bottom) + 12px) calc(var(--safe-left) + 12px);
+}
+html.ios.phone .modal-backdrop:has(> .modal.settings) {
+  padding: 0;
+}
+html.ios.phone .modal.settings {
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  background:
+    linear-gradient(var(--bg-sidebar), var(--bg-sidebar)) top / 100% var(--safe-top) no-repeat,
+    var(--bg-reader);
+}
+html.ios.keyboard .search-compose {
+  display: none;
+}

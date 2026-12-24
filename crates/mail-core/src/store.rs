@@ -210,6 +210,17 @@ CREATE TABLE IF NOT EXISTS msgrefs (
 CREATE INDEX IF NOT EXISTS msgrefs_ref ON msgrefs(account_id, ref_msgid);
 CREATE INDEX IF NOT EXISTS msgrefs_msg ON msgrefs(message_id);
 
+-- The user's own names for chats, on this computer only (`set_chat_name`). By a message's
+-- Message-ID (the chat's first when it was named), not the thread's id: that changes when two
+-- conversations turn out to be one, or the mail is downloaded anew. The newest has the highest id.
+CREATE TABLE IF NOT EXISTS chat_names (
+    id         INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    UNIQUE (account_id, message_id)
+);
+
 -- Server operations for user actions (archive, delete, move, flags), applied locally at once
 -- and sent from here: survives restarts and offline periods. `snapshot` restores the local
 -- state on undo or permanent failure; ops with `started = 0` can still be cancelled.
@@ -306,18 +317,25 @@ CREATE TABLE IF NOT EXISTS signature_defaults (
     reply_id   INTEGER REFERENCES signatures(id) ON DELETE SET NULL
 );
 
--- The address book (see crate::addressbook); emails and phones as JSON arrays.
+-- The address book (see crate::addressbook); emails and phones as JSON arrays. What they are
+-- ("work", "mobile"): [[value, label], …] of each, those with one. `first`, `last` and the
+-- labels are NULL for a contact last saved before they were kept: its Google or Outlook contact
+-- says, else the name is taken apart.
 CREATE TABLE IF NOT EXISTS address_book (
-    id      INTEGER PRIMARY KEY,
-    name    TEXT NOT NULL,
-    emails  TEXT NOT NULL,
-    phones  TEXT NOT NULL,
-    company TEXT NOT NULL,
-    notes   TEXT NOT NULL,
-    updated INTEGER NOT NULL DEFAULT (unixepoch())
+    id           INTEGER PRIMARY KEY,
+    name         TEXT NOT NULL,
+    first        TEXT,
+    last         TEXT,
+    emails       TEXT NOT NULL,
+    email_labels TEXT,
+    phones       TEXT NOT NULL,
+    phone_labels TEXT,
+    company      TEXT NOT NULL,
+    notes        TEXT NOT NULL,
+    updated      INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
--- Google Contacts linked to an account (crate::gcontacts): who signed in, where the last sync
+-- Google Contacts linked to an account (crate::gcontacts; a Microsoft account: Outlook's): who signed in, where the last sync
 -- left off, when, and what went wrong.
 CREATE TABLE IF NOT EXISTS google_links (
     account_id   INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
@@ -355,6 +373,34 @@ CREATE TABLE IF NOT EXISTS contact_groups (
     name       TEXT NOT NULL,
     PRIMARY KEY (account_id, resource)
 );
+-- A contact's picture chosen here (a JPEG; empty: none, where there was one). Shown in place of
+-- the service's until that has another; `sent`: which version it became there (NULL: not sent
+-- yet, or a contact kept only here).
+CREATE TABLE IF NOT EXISTS card_own_photos (
+    card_id INTEGER PRIMARY KEY,
+    data    BLOB NOT NULL,
+    sent    TEXT
+);
+CREATE TRIGGER IF NOT EXISTS card_own_photos_del AFTER DELETE ON address_book BEGIN
+    DELETE FROM card_own_photos WHERE card_id = OLD.id;
+END;
+-- The user's groups of contacts kept only here, and which contacts are in each:
+-- `local/{id}`, or `local/starred` (which has no row of its own).
+CREATE TABLE IF NOT EXISTS local_groups (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS card_groups (
+    card_id  INTEGER NOT NULL,
+    resource TEXT NOT NULL,
+    PRIMARY KEY (card_id, resource)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS card_groups_del AFTER DELETE ON address_book BEGIN
+    DELETE FROM card_groups WHERE card_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS local_groups_del AFTER DELETE ON local_groups BEGIN
+    DELETE FROM card_groups WHERE resource = 'local/' || OLD.id;
+END;
 -- Google contacts deleted here, still to delete there.
 CREATE TABLE IF NOT EXISTS card_tombstones (
     account_id INTEGER NOT NULL,
@@ -529,8 +575,8 @@ const BASE_VERSION: i64 = 4;
 /// first, and do nothing to a database that already has its change (`add_column`, or check
 /// first). A change that only adds tables (or indexes) needs no step: `SCHEMA` (all `IF NOT
 /// EXISTS`) runs at every open and adds them, and an older build still opens the database (it
-/// ignores tables it doesn't know). Signatures (`signatures`, `signature_defaults`) and the
-/// address book (`address_book`) came that way.
+/// ignores tables it doesn't know). Signatures (`signatures`, `signature_defaults`), the
+/// address book (`address_book`) and chats' names (`chat_names`) came that way.
 const MIGRATIONS: &[(&str, fn(&Connection) -> Result<()>)] = &[
     // an account can keep its attachments for offline use
     ("accounts keep attachments", |db| add_column(db, "accounts", "keep_attachments", "INTEGER NOT NULL DEFAULT 0")),
@@ -762,6 +808,17 @@ const MIGRATIONS: &[(&str, fn(&Connection) -> Result<()>)] = &[
         add_column(db, "drafts", "uploaded", "INTEGER NOT NULL DEFAULT 0")?;
         add_column(db, "drafts", "server_ids", "TEXT NOT NULL DEFAULT ''")?;
         add_column(db, "drafts", "on_server", "INTEGER NOT NULL DEFAULT 0")
+    }),
+    // a contact's first and last name, and what its addresses and numbers are
+    ("contacts' names and labels", |db| {
+        // (Without one yet, `SCHEMA` makes it whole.)
+        if !table_exists(db, "address_book")? {
+            return Ok(());
+        }
+        for column in ["first", "last", "email_labels", "phone_labels"] {
+            add_column(db, "address_book", column, "TEXT")?;
+        }
+        Ok(())
     }),
 ];
 const SCHEMA_VERSION: i64 = BASE_VERSION + MIGRATIONS.len() as i64;
@@ -1329,6 +1386,7 @@ fn thread_summary(
         id: thread_id,
         folder_id,
         subject: first.1.clone(),
+        chat_name: None,
         participants,
         members,
         latest_from: Addr { name: (!latest.2.is_empty()).then(|| latest.2.clone()), addr: latest.3.clone() },
@@ -1363,6 +1421,25 @@ fn thread_summary(
             None => None,
         },
     }))
+}
+
+/// The names given to chats (`chat_names`), each with the conversation it's for (`?1`, or all):
+/// the one with the message it's kept by, or with one that refers to it (that message may have
+/// been deleted since), the newest last. From the few names to their messages, by the indexes.
+const CHAT_NAMES: &str = "SELECT m.thread_id, n.id, n.name FROM chat_names n
+                      CROSS JOIN messages m ON m.account_id = n.account_id AND m.message_id = n.message_id
+                    WHERE m.thread_id IS NOT NULL AND (?1 IS NULL OR m.thread_id = ?1)
+                    UNION
+                    SELECT m.thread_id, n.id, n.name FROM chat_names n
+                      CROSS JOIN msgrefs r ON r.account_id = n.account_id AND r.ref_msgid = n.message_id
+                      CROSS JOIN messages m ON m.id = r.message_id
+                    WHERE m.thread_id IS NOT NULL AND (?1 IS NULL OR m.thread_id = ?1)
+                    ORDER BY 2";
+
+/// Each named chat's name, by conversation (see `CHAT_NAMES`): of two, the one given last.
+fn chat_names(db: &Connection, thread_id: Option<i64>) -> Result<std::collections::HashMap<i64, String>> {
+    let mut stmt = db.prepare_cached(CHAT_NAMES)?;
+    Ok(stmt.query_map([thread_id], |r| Ok((r.get(0)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
 }
 
 /// A message `{m}` is somewhere outside Trash and Spam.
@@ -1437,23 +1514,36 @@ pub struct OutgoingRow {
     pub forwarded: Option<i64>,
 }
 
+/// The starred contacts among those kept only here (`Store::set_card_group`).
+const LOCAL_STARRED: &str = "local/starred";
+
 /// Save a card (new when its id is 0) on `db`; returns its id.
 fn write_card(db: &Connection, card: crate::addressbook::Card) -> Result<i64> {
-    let c = card.cleaned();
+    let mut c = card.cleaned();
     if c.title().is_empty() {
         anyhow::bail!("Give the contact a name, a company or an address.");
     }
+    if c.first.is_empty() && c.last.is_empty() {
+        (c.first, c.last) = crate::addressbook::split_name(&c.name);
+    }
+    let labels = |values: &[String], labels: &[String]| {
+        serde_json::to_string(&values.iter().zip(labels).filter(|(_, l)| !l.is_empty()).collect::<Vec<_>>())
+    };
+    let (email_labels, phone_labels) = (labels(&c.emails, &c.email_labels)?, labels(&c.phones, &c.phone_labels)?);
     let (emails, phones) = (serde_json::to_string(&c.emails)?, serde_json::to_string(&c.phones)?);
     if c.id == 0 {
         db.execute(
-            "INSERT INTO address_book (name, emails, phones, company, notes) VALUES (?1,?2,?3,?4,?5)",
-            params![c.name, emails, phones, c.company, c.notes],
+            "INSERT INTO address_book (name, first, last, emails, email_labels, phones, phone_labels, company, notes)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![c.name, c.first, c.last, emails, email_labels, phones, phone_labels, c.company, c.notes],
         )?;
         return Ok(db.last_insert_rowid());
     }
     let n = db.execute(
-        "UPDATE address_book SET name=?2, emails=?3, phones=?4, company=?5, notes=?6, updated=unixepoch() WHERE id=?1",
-        params![c.id, c.name, emails, phones, c.company, c.notes],
+        "UPDATE address_book SET name=?2, first=?3, last=?4, emails=?5, email_labels=?6, phones=?7, phone_labels=?8, company=?9, notes=?10,
+                updated=unixepoch()
+         WHERE id=?1",
+        params![c.id, c.name, c.first, c.last, emails, email_labels, phones, phone_labels, c.company, c.notes],
     )?;
     if n == 0 {
         anyhow::bail!("That contact no longer exists.");
@@ -2833,14 +2923,45 @@ impl Store {
             NOT_EDIT.replace("{m}", "m"),
         ))?;
         let scope = ThreadScope { all_folders: true, include_trash: false };
+        let mut names = chat_names(&db, None)?;
         let mut threads = Vec::with_capacity(page.len());
         for (thread_id, date) in page {
             let Some((folder_id, me)) = place.query_row([thread_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).optional()? else { continue };
-            if let Some(t) = thread_summary(&mut members, None, thread_id, date, folder_id, scope, &me)? {
+            if let Some(mut t) = thread_summary(&mut members, None, thread_id, date, folder_id, scope, &me)? {
+                t.chat_name = names.remove(&thread_id);
                 threads.push(t);
             }
         }
         Ok(ThreadPage { total, threads })
+    }
+
+    /// Name a chat, for the user only and on this computer: shown instead of its subject, which
+    /// its mail keeps. Empty: its subject again.
+    pub fn set_chat_name(&self, thread_id: i64, name: &str) -> Result<()> {
+        let name = name.trim();
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let first: Option<(i64, String)> = tx
+            .query_row(
+                &format!(
+                    "SELECT m.account_id, m.message_id FROM messages m
+                     WHERE m.thread_id = ?1 AND coalesce(m.message_id, '') <> '' AND {} ORDER BY m.date, m.id LIMIT 1",
+                    NOT_DRAFT.replace("{m}", "m"),
+                ),
+                [thread_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        // Every name it has: two, when two named chats turned out to be one.
+        tx.execute(&format!("DELETE FROM chat_names WHERE id IN (SELECT id FROM ({CHAT_NAMES}))"), [thread_id])?;
+        if !name.is_empty() {
+            let Some((account_id, message_id)) = first else {
+                anyhow::bail!("This chat can't be renamed: a name is kept by a message's Message-ID, and none of its messages has one, or they're no longer on this computer.");
+            };
+            tx.execute("INSERT INTO chat_names (account_id, message_id, name) VALUES (?1, ?2, ?3)", params![account_id, message_id, name])?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// The conversation's messages marked as a chat (`tags::CHAT_KEYWORD`) outside Trash and
@@ -2860,20 +2981,23 @@ impl Store {
     /// one (has a `$chat` message outside Trash and Spam).
     pub fn chat_note(&self, message_id: i64) -> Result<Option<ChatNote>> {
         let db = self.rdb();
-        Ok(db
+        let note = db
             .query_row(
                 &format!(
                     "SELECT (SELECT f.subject FROM messages f WHERE f.thread_id = m.thread_id ORDER BY f.date, f.id LIMIT 1), m.snippet,
-                            nullif(m.reaction, '')
+                            nullif(m.reaction, ''), m.thread_id
                      FROM messages m WHERE m.id = ?1
                        AND EXISTS (SELECT 1 FROM messages c WHERE c.thread_id = m.thread_id AND c.keywords LIKE '% {} %' AND {})",
                     crate::tags::CHAT_KEYWORD,
                     LIVE.replace("{m}", "c"),
                 ),
                 [message_id],
-                |r| Ok(ChatNote { subject: r.get(0)?, text: r.get(1)?, reaction: r.get(2)? }),
+                |r| Ok((ChatNote { subject: r.get(0)?, name: None, text: r.get(1)?, reaction: r.get(2)? }, r.get::<_, i64>(3)?)),
             )
-            .optional()?)
+            .optional()?;
+        let Some((mut note, thread_id)) = note else { return Ok(None) };
+        note.name = chat_names(&db, Some(thread_id))?.remove(&thread_id);
+        Ok(Some(note))
     }
 
     /// The message of the conversation to mark as a chat, and a folder it's in: its newest
@@ -6420,19 +6544,57 @@ impl Store {
         let db = self.rdb();
         let mut stmt = db.prepare_cached(
             "SELECT b.id, b.name, b.emails, b.phones, b.company, b.notes, l.account_id,
-                    (SELECT json_group_array(json_extract(m.value, '$.contactGroupMembership.contactGroupResourceName'))
-                     FROM json_each(l.raw, '$.memberships') m
-                     WHERE json_extract(m.value, '$.contactGroupMembership.contactGroupResourceName') IS NOT NULL)
+                    -- As gcontacts::groups_of: Google's memberships, Outlook's categories. Kept
+                    -- only here: its groups here.
+                    (SELECT json_group_array(g) FROM (
+                       SELECT json_extract(m.value, '$.contactGroupMembership.contactGroupResourceName') AS g
+                       FROM json_each(l.raw, '$.memberships') m
+                       UNION ALL
+                       SELECT 'category/' || c.value FROM json_each(l.raw, '$.categories') c
+                       UNION ALL
+                       SELECT k.resource FROM card_groups k WHERE k.card_id = b.id AND l.card_id IS NULL)
+                     WHERE g IS NOT NULL),
+                    b.first, b.last,
+                    -- Not kept yet: as Google or Outlook has it, unless changed here since
+                    l.resource IS NOT NULL AND l.dirty = 0,
+                    coalesce(json_extract(l.raw, '$.names[0].givenName'), json_extract(l.raw, '$.givenName'), ''),
+                    coalesce(json_extract(l.raw, '$.names[0].middleName'), json_extract(l.raw, '$.middleName'), ''),
+                    coalesce(json_extract(l.raw, '$.names[0].familyName'), json_extract(l.raw, '$.surname'), ''),
+                    b.email_labels, b.phone_labels, CASE WHEN b.email_labels IS NULL THEN l.raw END
              FROM address_book b LEFT JOIN card_links l ON l.card_id = b.id
              WHERE ?1 IS NULL OR b.id = ?1",
         )?;
         let cards: Vec<crate::addressbook::Card> = stmt
             .query_map([id], |r| {
+                let name: String = r.get(1)?;
+                let (first, last) = match (r.get::<_, Option<String>>(8)?, r.get::<_, Option<String>>(9)?) {
+                    (Some(first), Some(last)) => (first, last),
+                    _ if r.get(10)? => {
+                        let part = |i| r.get::<_, String>(i).map(|s| s.trim().to_string());
+                        crate::gcontacts::name_parts(&name, [part(11)?, part(12)?], part(13)?)
+                    }
+                    _ => crate::addressbook::split_name(&name),
+                };
+                let (emails, phones): (Vec<String>, Vec<String>) =
+                    (serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(), serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default());
+                let known = |i| Ok::<_, rusqlite::Error>(r.get::<_, Option<String>>(i)?.and_then(|j| serde_json::from_str::<Vec<(String, String)>>(&j).ok()).unwrap_or_default());
+                let (email_labels, phone_labels) = match r.get::<_, Option<String>>(16)?.and_then(|raw| serde_json::from_str(&raw).ok()) {
+                    Some(raw) => crate::gcontacts::labels_there(&raw),
+                    None => (known(14)?, known(15)?),
+                };
+                // (Two the same: each its own.)
+                let of = |values: &[String], mut labels: Vec<(String, String)>| -> Vec<String> {
+                    values.iter().map(|v| labels.iter().position(|l| l.0.eq_ignore_ascii_case(v)).map(|i| labels.remove(i).1).unwrap_or_default()).collect()
+                };
                 Ok(crate::addressbook::Card {
                     id: r.get(0)?,
-                    name: r.get(1)?,
-                    emails: serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(),
-                    phones: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(),
+                    email_labels: of(&emails, email_labels),
+                    phone_labels: of(&phones, phone_labels),
+                    name,
+                    first,
+                    last,
+                    emails,
+                    phones,
                     company: r.get(4)?,
                     notes: r.get(5)?,
                     google: r.get(6)?,
@@ -6445,6 +6607,11 @@ impl Store {
 
     /// Save a card (new when its id is 0); returns its id.
     pub fn save_card(&self, card: crate::addressbook::Card) -> Result<i64> {
+        let was = if card.id == 0 { None } else { self.card(card.id)? };
+        let mut card = card.with_name(was.as_ref());
+        if let Some(was) = &was {
+            card = card.with_labels(was);
+        }
         write_card(&self.db(), card)
     }
     pub fn delete_card(&self, id: i64) -> Result<()> {
@@ -6453,6 +6620,69 @@ impl Store {
         db.execute("DELETE FROM card_links WHERE card_id=?1", [id])?;
         db.execute("DELETE FROM card_photos WHERE card_id=?1", [id])?;
         Ok(())
+    }
+
+    /// The groups of contacts kept only here, by name.
+    pub fn local_groups(&self) -> Result<Vec<crate::gcontacts::ContactGroup>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached("SELECT id, name FROM local_groups")?;
+        let mut groups: Vec<crate::gcontacts::ContactGroup> = stmt
+            .query_map([], |r| Ok(crate::gcontacts::ContactGroup { resource: format!("local/{}", r.get::<_, i64>(0)?), name: r.get(1)? }))?
+            .collect::<rusqlite::Result<_>>()?;
+        groups.sort_by_cached_key(|g| g.name.to_lowercase());
+        Ok(groups)
+    }
+
+    /// Make a group (`resource` None) or rename one; returns its resource.
+    pub fn save_local_group(&self, resource: Option<&str>, name: &str) -> Result<String> {
+        let name = name.trim();
+        if name.is_empty() {
+            anyhow::bail!("Give the group a name.");
+        }
+        if self.local_groups()?.iter().any(|g| Some(g.resource.as_str()) != resource && g.name.to_lowercase() == name.to_lowercase()) {
+            anyhow::bail!("There's already a group named {name}.");
+        }
+        let db = self.db();
+        let Some(resource) = resource else {
+            db.execute("INSERT INTO local_groups (name) VALUES (?1)", [name])?;
+            return Ok(format!("local/{}", db.last_insert_rowid()));
+        };
+        if db.execute("UPDATE local_groups SET name=?2 WHERE 'local/' || id = ?1", params![resource, name])? == 0 {
+            anyhow::bail!("That group no longer exists.");
+        }
+        Ok(resource.to_string())
+    }
+
+    /// Delete a group; the contacts in it stay.
+    pub fn delete_local_group(&self, resource: &str) -> Result<()> {
+        self.db().execute("DELETE FROM local_groups WHERE 'local/' || id = ?1", [resource])?;
+        Ok(())
+    }
+
+    /// Put a contact kept only here in a group (or star it), or take it out.
+    pub fn set_card_group(&self, card_id: i64, resource: &str, on: bool) -> Result<()> {
+        let db = self.db();
+        if !on {
+            db.execute("DELETE FROM card_groups WHERE card_id=?1 AND resource=?2", params![card_id, resource])?;
+            return Ok(());
+        }
+        let has = |sql: &str, p: &dyn rusqlite::ToSql| db.query_row(sql, [p], |r| r.get::<_, bool>(0));
+        if !has("SELECT EXISTS (SELECT 1 FROM address_book WHERE id=?1)", &card_id)? {
+            anyhow::bail!("That contact no longer exists.");
+        }
+        if has("SELECT EXISTS (SELECT 1 FROM card_links WHERE card_id=?1)", &card_id)? {
+            anyhow::bail!("This contact's groups are changed in Google Contacts or Outlook.");
+        }
+        if resource != LOCAL_STARRED && !has("SELECT EXISTS (SELECT 1 FROM local_groups WHERE 'local/' || id = ?1)", &resource)? {
+            anyhow::bail!("That group no longer exists.");
+        }
+        db.execute("INSERT OR IGNORE INTO card_groups (card_id, resource) VALUES (?1,?2)", params![card_id, resource])?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn forget_labels(&self, card_id: i64) {
+        self.db().execute("UPDATE address_book SET email_labels=NULL, phone_labels=NULL WHERE id=?1", [card_id]).unwrap();
     }
 
     /// Every address in the address book.
@@ -6466,7 +6696,7 @@ impl Store {
         Ok(self.cards_where(Some(id))?.into_iter().next())
     }
 
-    // ---- Google Contacts (crate::gcontacts) --------------------------------------------------
+    // ---- Google Contacts, and Outlook's (crate::gcontacts, crate::ocontacts) --------------------------------------------------
 
     pub fn google_links(&self) -> Result<Vec<crate::gcontacts::GoogleLink>> {
         let links = self.google_links_only()?;
@@ -6483,14 +6713,19 @@ impl Store {
         let db = self.rdb();
         let mut stmt = db.prepare_cached(
             "SELECT g.account_id, g.google_email, g.sync_token, g.synced, g.error,
-                    (SELECT count(*) FROM card_links l WHERE l.account_id = g.account_id)
+                    (SELECT count(*) FROM card_links l WHERE l.account_id = g.account_id),
+                    (SELECT a.auth FROM accounts a WHERE a.id = g.account_id) = 'microsoft'
              FROM google_links g ORDER BY g.account_id",
         )?;
         Ok(stmt
             .query_map([], |r| {
+                let kind = if r.get::<_, Option<bool>>(6)?.unwrap_or(false) { crate::gcontacts::LinkKind::Outlook } else { crate::gcontacts::LinkKind::Google };
+                let google_email: String = r.get(1)?;
                 Ok(crate::gcontacts::GoogleLink {
                     account_id: r.get(0)?,
-                    google_email: r.get(1)?,
+                    kind,
+                    photos: crate::gcontacts::PhotoEdits::of(kind, &google_email),
+                    google_email,
                     sync_token: r.get(2)?,
                     synced: r.get(3)?,
                     error: r.get(4)?,
@@ -6593,18 +6828,51 @@ impl Store {
             .optional()?)
     }
 
-    /// The Google contacts (cards linked to Google) with this address, oldest first: whose
-    /// picture a sender gets.
-    pub fn google_cards_with_email(&self, addr: &str) -> Result<Vec<i64>> {
+    /// The contacts that may have a picture of their own (Google's, Outlook's, or one chosen
+    /// here) with this address, oldest first: whose picture a sender gets.
+    pub fn pictured_cards_with_email(&self, addr: &str) -> Result<Vec<i64>> {
         let db = self.rdb();
         let mut stmt = db.prepare_cached(
-            "SELECT b.id FROM address_book b JOIN card_links l ON l.card_id = b.id
-             WHERE l.raw IS NOT NULL
+            "SELECT b.id FROM address_book b LEFT JOIN card_links l ON l.card_id = b.id
+             WHERE (l.raw IS NOT NULL OR EXISTS (SELECT 1 FROM card_own_photos p WHERE p.card_id = b.id))
                AND EXISTS (SELECT 1 FROM json_each(b.emails) j WHERE lower(j.value) = lower(?1))
              ORDER BY b.id",
         )?;
         let ids = stmt.query_map([addr.trim()], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         Ok(ids)
+    }
+
+    /// The picture chosen here for a contact (empty: none), and the version it became when sent.
+    pub fn own_photo(&self, card_id: i64) -> Result<Option<(Vec<u8>, Option<String>)>> {
+        Ok(self
+            .rdb()
+            .query_row("SELECT data, sent FROM card_own_photos WHERE card_id=?1", [card_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?)
+    }
+
+    /// Choose a contact's picture (empty: none), to send at the next sync; None: forget the choice.
+    pub fn set_own_photo(&self, card_id: i64, jpeg: Option<&[u8]>) -> Result<()> {
+        match jpeg {
+            Some(data) => self.db().execute("INSERT OR REPLACE INTO card_own_photos (card_id, data, sent) VALUES (?1, ?2, NULL)", params![card_id, data])?,
+            None => self.db().execute("DELETE FROM card_own_photos WHERE card_id=?1", [card_id])?,
+        };
+        Ok(())
+    }
+
+    /// An account's contacts with a picture to send: (card, contact there, the picture).
+    pub fn photos_to_send(&self, account_id: i64) -> Result<Vec<(i64, String, Vec<u8>)>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached(
+            "SELECT p.card_id, l.resource, p.data FROM card_own_photos p JOIN card_links l ON l.card_id = p.card_id
+             WHERE l.account_id = ?1 AND l.resource IS NOT NULL AND p.sent IS NULL ORDER BY p.card_id",
+        )?;
+        Ok(stmt.query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// `jpeg` was sent, and is `version` there; unless another was chosen meanwhile.
+    pub fn photo_sent(&self, card_id: i64, jpeg: &[u8], version: &str) -> Result<()> {
+        self.db().execute("UPDATE card_own_photos SET sent=?3 WHERE card_id=?1 AND data=?2", params![card_id, jpeg, version])?;
+        Ok(())
     }
 
     /// A contact's picture as fetched: (the url it came from, its type, the image).
@@ -7709,6 +7977,92 @@ mod tests {
     }
 
     #[test]
+    fn a_chats_own_name_stays_with_it_and_its_mail_keeps_the_subject() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let mk = |uid: u32, mid: &str, refs: &[&str]| HeaderRecord {
+            uid,
+            subject: "Quick question".into(),
+            from_addr: "jane.doe@example.net".into(),
+            message_id: Some(format!("{mid}@example.net")),
+            refs: (!refs.is_empty()).then(|| refs.iter().map(|r| format!("<{r}@example.net>")).collect::<Vec<_>>().join(" ")),
+            date: 1_700_000_000 + uid as i64,
+            keywords: vec![crate::tags::CHAT_KEYWORD.into()],
+            ..Default::default()
+        };
+        let add = |recs: &[HeaderRecord]| store.upsert_headers(acct.id, inbox, recs, &HashMap::new()).unwrap();
+        let thread = |uid: u32| store.message_thread_id(store.message_ids_for_uids(inbox, &[uid]).unwrap()[0]).unwrap().unwrap();
+        let names = || -> Vec<Option<String>> { store.list_chats(None, &[], 0, 10).unwrap().threads.into_iter().map(|t| t.chat_name).collect() };
+        let named = |s: &str| Some(s.to_string());
+        add(&[mk(1, "a", &[]), mk(2, "b", &["a"]), mk(3, "x", &[]), mk(4, "y", &["x"])]);
+        assert_eq!(names(), [None, None]);
+
+        // Named: only that one, its subject and its row in the folder as they were.
+        store.set_chat_name(thread(1), "  Summer house ").unwrap();
+        assert_eq!(names(), [None, named("Summer house")]);
+        assert_eq!(store.list_chats(None, &[], 0, 10).unwrap().threads[1].subject, "Quick question");
+        assert!(store.list_threads(inbox, ThreadScope::default(), 0, 10).unwrap().threads.iter().all(|t| t.subject == "Quick question" && t.chat_name.is_none()));
+        let note = store.chat_note(store.message_ids_for_uids(inbox, &[2]).unwrap()[0]).unwrap().unwrap();
+        assert_eq!((note.name, note.subject.as_str()), (named("Summer house"), "Quick question"), "a notification has both");
+        // Another name replaces it.
+        store.set_chat_name(thread(2), "Cabin").unwrap();
+        assert_eq!(names(), [None, named("Cabin")]);
+
+        // The message it's kept by gone (deleted for good): the replies refer to it still.
+        store.db().execute("DELETE FROM messages WHERE message_id='a@example.net'", []).unwrap();
+        assert_eq!(names(), [None, named("Cabin")]);
+        // Everything downloaded anew, the other way round, so with other ids: still that chat's.
+        store.db().execute("DELETE FROM messages", []).unwrap();
+        assert!(names().is_empty());
+        add(&[mk(13, "x", &[]), mk(14, "y", &["x"]), mk(12, "b", &["a"]), mk(11, "a", &[])]);
+        assert_eq!(names(), [None, named("Cabin")]);
+
+        // Read with every list of chats: from the names, by the indexes, never through all mail.
+        let plan: Vec<String> = store
+            .db()
+            .prepare(&format!("EXPLAIN QUERY PLAN {CHAT_NAMES}"))
+            .unwrap()
+            .query_map([None::<i64>], |r| r.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(!plan.iter().any(|s| s.starts_with("SCAN m") || s.starts_with("SCAN r")), "{plan:?}");
+
+        // Two named chats turn out to be one (a message refers to both): the name given last,
+        // though the other's conversation is the older.
+        store.set_chat_name(thread(13), "Boat").unwrap();
+        store.set_chat_name(thread(11), "Cabin").unwrap();
+        add(&[mk(15, "z", &["b", "y"])]);
+        assert_eq!(names(), [named("Cabin")]);
+        // Emptied: the subject again, not the other name.
+        store.set_chat_name(thread(15), " ").unwrap();
+        assert_eq!(names(), [None]);
+
+        // Gone with its account.
+        store.set_chat_name(thread(15), "Cabin").unwrap();
+        store.db().execute("DELETE FROM accounts WHERE id=?1", [acct.id]).unwrap();
+        assert_eq!(store.db().query_row("SELECT count(*) FROM chat_names", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_chat_with_no_message_id_says_why_it_has_no_name() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-no-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let err = store.set_chat_name(1, "Cabin").unwrap_err().to_string();
+        assert!(err.contains("Message-ID") && err.contains("no longer on this computer"), "{err}");
+        store.set_chat_name(1, "").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_chats_members_are_everyone_in_it_but_the_user() {
         let dir = std::env::temp_dir().join(format!("mail-core-members-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -8484,6 +8838,80 @@ mod tests {
     }
 
     #[test]
+    fn groups_of_contacts_kept_here() {
+        use crate::addressbook::Card;
+        let dir = std::env::temp_dir().join(format!("mail-core-local-groups-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let card = |name: &str| store.save_card(Card { name: name.into(), ..Default::default() }).unwrap();
+        let (jane, jim) = (card("Jane Doe"), card("Jim Doe"));
+        let club = store.save_local_group(None, " Club ").unwrap();
+        let band = store.save_local_group(None, "band").unwrap();
+        assert!(store.save_local_group(None, "CLUB").is_err(), "one of each name");
+        assert!(store.save_local_group(None, "  ").is_err());
+        let names = || store.local_groups().unwrap().into_iter().map(|g| g.name).collect::<Vec<_>>();
+        assert_eq!(names(), ["band", "Club"]);
+        for g in [club.as_str(), &band, LOCAL_STARRED] {
+            store.set_card_group(jane, g, true).unwrap();
+        }
+        store.set_card_group(jane, &club, true).unwrap();
+        store.set_card_group(jim, &club, true).unwrap();
+        let of = |id| store.card(id).unwrap().unwrap().groups.into_iter().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(of(jane), [club.clone(), band.clone(), LOCAL_STARRED.into()].into());
+        // Saving the contact leaves them; renaming a group too.
+        store.save_card(Card { id: jane, name: "Jane D. Doe".into(), ..Default::default() }).unwrap();
+        store.save_local_group(Some(&club), "club").unwrap();
+        assert_eq!((names(), of(jane).len()), (vec!["band".to_string(), "club".to_string()], 3));
+        store.set_card_group(jane, LOCAL_STARRED, false).unwrap();
+        // A group deleted: its contacts stay. Its number isn't used again.
+        store.delete_local_group(&club).unwrap();
+        assert_eq!((of(jane), of(jim)), ([band.clone()].into(), [].into()));
+        assert!(store.set_card_group(jim, &club, true).is_err());
+        assert!(store.save_local_group(Some(&club), "x").is_err());
+        store.delete_local_group(&band).unwrap();
+        assert!(![club, band].contains(&store.save_local_group(None, "New").unwrap()));
+        // A contact deleted takes its places with it; one of an account's is changed there.
+        store.set_card_group(jim, LOCAL_STARRED, true).unwrap();
+        store.delete_card(jim).unwrap();
+        assert_eq!(store.db().query_row("SELECT count(*) FROM card_groups", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        store.save_card_link(&crate::gcontacts::new_link(jane, 1, &[])).unwrap();
+        assert!(store.set_card_group(jane, LOCAL_STARRED, true).unwrap_err().to_string().contains("Google Contacts or Outlook"));
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_address_book_from_before_its_names_and_labels_gets_their_columns() {
+        use crate::addressbook::Card;
+        let dir = std::env::temp_dir().join(format!("mail-core-card-columns-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let id = store.save_card(Card { name: "Jane Doe".into(), phones: vec!["555-0100".into()], notes: "Neighbor".into(), ..Default::default() }).unwrap();
+        let there = store.save_card(Card { name: "John Q. Doe".into(), phones: vec!["555-0101".into()], ..Default::default() }).unwrap();
+        let raw = r#"{"names":[{"displayName":"John Q. Doe","familyName":"Q. Doe","givenName":"John"}],"phoneNumbers":[{"value":"555-0101","type":"home"}]}"#;
+        store.save_card_link(&crate::gcontacts::CardLink { card_id: there, account_id: 1, resource: Some("people/1".into()), etag: None, raw: Some(raw.into()), dirty: false }).unwrap();
+        drop(store);
+        let db = Connection::open(dir.join("mail.db")).unwrap();
+        db.execute_batch(&format!(
+            "ALTER TABLE address_book DROP COLUMN first; ALTER TABLE address_book DROP COLUMN last;
+             ALTER TABLE address_book DROP COLUMN email_labels; ALTER TABLE address_book DROP COLUMN phone_labels;
+             DELETE FROM migrations WHERE name='contacts'' names and labels'; PRAGMA user_version={};",
+            SCHEMA_VERSION - 1
+        ))
+        .unwrap();
+        drop(db);
+        let store = Store::open(&dir).unwrap();
+        let card = |id| store.card(id).unwrap().unwrap();
+        // Worked out, or as the service has them; what was there is kept.
+        assert_eq!((card(id).first.as_str(), card(id).last.as_str(), card(id).notes.as_str()), ("Jane", "Doe", "Neighbor"));
+        assert_eq!((card(there).first.as_str(), card(there).last.as_str(), card(there).phone_labels), ("John", "Q. Doe", vec!["home".to_string()]));
+        store.save_card(Card { last: "Roe".into(), phone_labels: vec!["mobile".into()], ..card(id) }).unwrap();
+        assert_eq!((card(id).name.as_str(), card(id).phone_labels), ("Jane Roe", vec!["mobile".to_string()]));
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn address_book_cards() {
         use crate::addressbook::Card;
         let dir = std::env::temp_dir().join(format!("mail-core-cards-{}", std::process::id()));
@@ -8499,6 +8927,20 @@ mod tests {
         store.save_card(Card { id: asa, company: "Acme".into(), phones: vec!["+46 70".into()], ..card("Åsa B", &["asa@x.example"]) }).unwrap();
         let a = store.cards().unwrap().into_iter().find(|c| c.id == asa).unwrap();
         assert_eq!((a.name.as_str(), a.company.as_str(), a.phones.len()), ("Åsa B", "Acme", 1));
+        // First and last names, kept apart.
+        assert_eq!((a.first.as_str(), a.last.as_str()), ("Åsa", "B"));
+        store.save_card(Card { last: "van der Berg".into(), ..a.clone() }).unwrap();
+        let named = || store.card(asa).unwrap().map(|c| (c.name, c.first, c.last)).unwrap();
+        let three = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(named(), three("Åsa van der Berg", "Åsa", "van der Berg"));
+        // From before they were kept: worked out.
+        store.db().execute("UPDATE address_book SET name='Åsa Q. Berg', first=NULL, last=NULL WHERE id=?1", [asa]).unwrap();
+        assert_eq!(named(), three("Åsa Q. Berg", "Åsa Q.", "Berg"));
+        // A Google contact's from before: as Google has it.
+        let acct = store.insert_account("x@example.com", "x", Provider::Imap, "h", 993).unwrap();
+        let raw = r#"{"names":[{"displayName":"Åsa Q. Berg","familyName":"Q. Berg","givenName":"Åsa"}]}"#;
+        store.save_card_link(&crate::gcontacts::CardLink { card_id: asa, account_id: acct.id, resource: Some("people/1".into()), etag: None, raw: Some(raw.into()), dirty: false }).unwrap();
+        assert_eq!(named(), three("Åsa Q. Berg", "Åsa", "Q. Berg"));
         store.delete_card(bob).unwrap();
         assert_eq!(store.cards().unwrap().len(), 1);
         assert!(store.save_card(Card { id: bob, ..card("x", &[]) }).is_err(), "gone");
@@ -9361,12 +9803,12 @@ mod tests {
         let store = Store::open(&dir).unwrap();
         store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
         drop(store);
-        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 7];
+        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 8];
         assert_eq!(missed, "muted accounts", "the test drops that step's column");
         {
             let db = Connection::open(dir.join("mail.db")).unwrap();
             db.execute("DELETE FROM migrations WHERE name=?1", [missed]).unwrap();
-            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 6)).unwrap();
+            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 7)).unwrap();
         }
         let store = Store::open(&dir).unwrap();
         let id = store.accounts().unwrap()[0].id;
@@ -9538,7 +9980,7 @@ mod tests {
             // senders, for each account's notifications, for mail through Graph, for List-Ids and
             // for muted accounts, for senders' checks, for reactions, for the chat index and for
             // chat edits
-            SCHEMA_VERSION - 16
+            SCHEMA_VERSION - 17
         ))
         .unwrap();
         drop(db);
@@ -9562,7 +10004,7 @@ mod tests {
         };
         // As version 24 left it: no column for muting (the senders' checks step comes after).
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 7)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 8)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         // Added, not muted; what was set before is kept.
@@ -9717,7 +10159,7 @@ mod tests {
         // step adds it, and the background batches fill it in.
         drop(store);
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 6)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 7)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         let auth = |id: i64| -> Option<i64> { store.rdb().query_row("SELECT sender_auth FROM messages WHERE id=?1", [id], |r| r.get(0)).unwrap() };
@@ -9745,7 +10187,7 @@ mod tests {
             // at 22, before the Graph step (23), the one for List-Ids (24), the one for muted
             // accounts (25), the one for senders' checks (26), the one for reactions (27), the chat
             // index (28) and the one for chat edits (29)
-            SCHEMA_VERSION - 9
+            SCHEMA_VERSION - 10
         ))
         .unwrap();
         drop(db);
@@ -9766,7 +10208,7 @@ mod tests {
         // As a build of #104 left it: its step (the sender_auth column) as 25, so at 25 without
         // the muted accounts' column; the step for muted accounts (25) is skipped, as done.
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 6)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 7)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         assert_eq!(store.accounts().unwrap().len(), 1, "the accounts read, the column there");

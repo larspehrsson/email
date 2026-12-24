@@ -15,7 +15,7 @@ export function Flyout(props: { width: number }) {
 
   backCloses(() => true, close);
 
-  // Another folder opened closes it (picking one in it does too: Sidebar).
+  // Another folder opened closes it (picking one in it does too, the open one as well: Sidebar).
   createEffect(on(selectedFolderId, close, { defer: true }));
 
   onMount(() => {

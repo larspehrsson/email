@@ -92,8 +92,8 @@ pub fn wake_watch() -> tokio::sync::watch::Receiver<u64> {
     wake_signal().subscribe()
 }
 
-/// The app was stopped for a while, and runs again (a phone, with another app in front): as after
-/// a sleep.
+/// The computer woke, or a phone runs the app again after stopping it for a while: every
+/// connection made before is given up on.
 pub fn woke() {
     wake_signal().send_modify(|g| *g += 1);
 }
@@ -113,7 +113,7 @@ pub fn spawn_wake_detector() {
                 let (dw, dm) = (w.duration_since(wall).unwrap_or_default(), m - mono);
                 if dw > dm + Duration::from_secs(20) {
                     tracing::info!(slept_s = (dw - dm).as_secs(), "woke from sleep; reconnecting");
-                    wake_signal().send_modify(|g| *g += 1);
+                    woke();
                 }
                 (wall, mono) = (w, m);
             }

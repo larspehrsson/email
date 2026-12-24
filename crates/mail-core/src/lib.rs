@@ -5,6 +5,7 @@ pub mod invite;
 pub mod actions;
 pub mod addressbook;
 pub mod ai;
+pub mod directory;
 pub mod gcontacts;
 pub mod icons;
 pub mod identities;
@@ -15,6 +16,7 @@ pub mod graph;
 pub mod mime;
 pub mod net;
 pub mod oauth;
+pub mod ocontacts;
 pub mod model;
 pub mod partial;
 pub mod pdf_helper;
@@ -464,6 +466,10 @@ pub struct GoogleStatus {
     /// sign-in works without one of the user's.
     pub built_in: bool,
     pub links: Vec<gcontacts::GoogleLink>,
+    /// The work accounts, and whether their company directory is searched.
+    pub directories: Vec<directory::Directory>,
+    /// The groups of contacts kept only here (`local/…`).
+    pub local_groups: Vec<gcontacts::ContactGroup>,
 }
 
 /// A picture found is looked up again after this long; a domain without one, sooner.
@@ -478,6 +484,9 @@ const DRAFT_UPLOAD_MAX: usize = 30 * 1024 * 1024;
 pub struct Core {
     /// One Google Contacts sync per account at a time.
     google_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
+    /// The sign-in of each account's Outlook contacts, kept for its access token.
+    outlook_sessions: Mutex<HashMap<i64, Arc<oauth::Session>>>,
+    directory_sessions: Mutex<HashMap<i64, Arc<oauth::Session>>>,
     /// Sender pictures being looked up (one lookup per domain), and at most a few at a time.
     icon_lookups: Mutex<HashMap<String, Arc<tokio::sync::OnceCell<Option<String>>>>>,
     icon_slots: tokio::sync::Semaphore,
@@ -553,6 +562,8 @@ impl Core {
         Self::mark_list_ids(store.clone());
         Ok(Core {
             google_locks: Mutex::new(HashMap::new()),
+            outlook_sessions: Mutex::new(HashMap::new()),
+            directory_sessions: Mutex::new(HashMap::new()),
             icon_lookups: Mutex::new(HashMap::new()),
             icon_slots: tokio::sync::Semaphore::new(4),
             store,
@@ -1244,7 +1255,12 @@ impl Core {
             code = redirect.code() => code?,
             _ = self.sign_in_cancel.notified() => bail!("Sign-in canceled."),
         };
-        let tokens = oauth::microsoft_exchange(&code, &pkce.verifier, &uri).await?;
+        // A code is traded for one resource's token: the mail's, unless only contacts or the directory were asked for.
+        let tokens = if [oauth::MICROSOFT_CONTACTS_SCOPES, oauth::MICROSOFT_DIRECTORY_SCOPES].contains(&scopes) {
+            oauth::microsoft_exchange_for(&code, &pkce.verifier, &uri, scopes).await?
+        } else {
+            oauth::microsoft_exchange(&code, &pkce.verifier, &uri).await?
+        };
         let email = tokens
             .id_token
             .as_deref()
@@ -1407,6 +1423,8 @@ impl Core {
         self.store.remove_google_link(account_id)?;
         self.secrets.delete(&google_key(account_id));
         self.secrets.delete(&google_contacts_client_key(account_id));
+        self.forget_outlook_contacts(account_id);
+        self.directory_disconnect(account_id);
         self.store.delete_account(account_id)?;
         tracing::info!(account_id, "account removed");
         // Its space is free inside the databases; the app offers to compact (`compact_storage`).
@@ -1820,9 +1838,6 @@ impl Core {
     /// those kept so far are dropped.
     async fn transfers(&self, message_ids: &[i64], account: &Account, target: &Account, target_folder: &str, copy: bool) -> Result<(Vec<actions::ServerOp>, Vec<i64>)> {
         let (moved, verb, moving, mv) = if copy { ("copied", "Copy to", "Copying", "copy") } else { ("moved", "Move to", "Moving", "move") };
-        if account.mail_graph {
-            bail!("Mail can't be {moved} out of {} to another account yet: its mail goes through Microsoft Graph.", account.email);
-        }
         if target.mail_graph {
             bail!("Mail can't be {moved} to {} yet: its mail goes through Microsoft Graph, which only takes drafts.", target.email);
         }
@@ -2038,6 +2053,11 @@ impl Core {
     /// The conversations shown as chats (see `Store::list_chats`).
     pub fn list_chats(&self, account_id: Option<i64>, extra: &[i64], offset: u32, limit: u32) -> Result<ThreadPage> {
         self.store.list_chats(account_id, extra, offset, limit)
+    }
+
+    /// The user's own name for a chat (see `Store::set_chat_name`).
+    pub fn set_chat_name(&self, thread_id: i64, name: &str) -> Result<()> {
+        self.store.set_chat_name(thread_id, name)
     }
 
     /// A new message's chat, for a notification that says it's one: None when its
@@ -2877,18 +2897,43 @@ impl Core {
         if let Some(acct) = new_in
             && self.store.google_link(acct)?.is_none()
         {
-            bail!("Google Contacts isn't connected for that account.");
+            bail!("Contacts aren't connected for that account.");
         }
-        let groups = card.groups.clone();
+        let account = match new_in {
+            Some(a) => Some(a),
+            None => self.store.card_link(card.id)?.map(|l| l.account_id),
+        };
+        if let Some(why) = account.filter(|a| self.is_outlook(*a)).and_then(|_| ocontacts::too_many(&card)) {
+            bail!("{why}");
+        }
+        let (groups, new) = (card.groups.clone(), card.id == 0);
         let id = self.store.save_card(card)?;
         if let Some(account_id) = new_in {
             // In the group it was made in (the one being looked at), here and there.
             self.store.save_card_link(&gcontacts::new_link(id, account_id, &groups))?;
+        } else if new {
+            for g in &groups {
+                self.store.set_card_group(id, g, true)?;
+            }
         } else {
             // One more edit to send (counted, so a sync running now doesn't take it as sent).
             self.store.mark_card_edited(id)?;
         }
         Ok(id)
+    }
+
+    /// Make (`resource` None) or rename a group of contacts kept only here; returns its resource.
+    pub fn save_local_group(&self, resource: Option<&str>, name: &str) -> Result<String> {
+        self.store.save_local_group(resource, name)
+    }
+
+    pub fn delete_local_group(&self, resource: &str) -> Result<()> {
+        self.store.delete_local_group(resource)
+    }
+
+    /// Put a contact kept only here in one of those groups (or star it), or take it out.
+    pub fn set_card_group(&self, card_id: i64, resource: &str, on: bool) -> Result<()> {
+        self.store.set_card_group(card_id, resource, on)
     }
 
     /// Delete a card; a Google contact is deleted there too at the next sync.
@@ -2935,6 +2980,8 @@ impl Core {
             client_id: self.own_google_client().map(|c| c.id),
             built_in: oauth::built_in_google_client().is_some(),
             links: self.store.google_links()?,
+            directories: self.directories()?,
+            local_groups: self.store.local_groups()?,
         })
     }
 
@@ -2965,25 +3012,226 @@ impl Core {
         self.store.remove_google_link(account_id)?;
         self.secrets.delete(&google_key(account_id));
         self.secrets.delete(&google_contacts_client_key(account_id));
+        self.forget_outlook_contacts(account_id);
         Ok(())
     }
 
-    /// What Google has for a contact beyond what the address book edits (None: not a Google
-    /// contact, or not synced yet). Its picture is fetched the first time (and again when it
+    // ---- Outlook contacts (`ocontacts`) ------------------------------------------------------
+
+    fn is_outlook(&self, account_id: i64) -> bool {
+        self.account(account_id).is_ok_and(|a| a.auth == AuthKind::Microsoft)
+    }
+
+    fn outlook_contacts(&self, account_id: i64) -> Result<graph::Graph> {
+        let email = self.account(account_id)?.email;
+        let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
+        let session = self.outlook_sessions.lock().unwrap().entry(account_id).or_insert_with(|| Arc::new(oauth::Session::contacts(&email, store))).clone();
+        Ok(graph::Graph::new(session))
+    }
+
+    fn forget_outlook_contacts(&self, account_id: i64) {
+        self.outlook_sessions.lock().unwrap().remove(&account_id);
+        if let Ok(a) = self.account(account_id) {
+            self.secrets.delete(&oauth::contacts_key(&a.email));
+        }
+    }
+
+    /// Connect a Microsoft account to its Outlook contacts: a browser sign-in of their own (the
+    /// mail's stays as it is, whatever comes of it).
+    pub async fn outlook_connect(&self, account_id: i64, open: impl FnOnce(String)) -> Result<()> {
+        let account = self.account(account_id)?;
+        if account.auth != AuthKind::Microsoft || account.shared_of.is_some() {
+            bail!("Only an account signed in with Microsoft has Outlook contacts to connect.");
+        }
+        let signed_in = self.microsoft_browser_for(Some(&account.email), open, oauth::MICROSOFT_CONTACTS_SCOPES).await;
+        let (email, refresh, _) = signed_in.map_err(|e| match e.to_string() {
+            why if why == "Sign-in canceled." => e,
+            why => anyhow!(
+                "Outlook contacts aren't connected: {why} If you didn't turn it down yourself, your organization may need its \
+                 administrator to approve Email's access to contacts (Microsoft Graph's Contacts.ReadWrite). Your mail isn't affected."
+            ),
+        })?;
+        if !email.eq_ignore_ascii_case(&account.email) {
+            bail!("You signed in as {email}, not {}. Sign in with that account instead.", account.email);
+        }
+        self.secrets.set(&oauth::contacts_key(&account.email), &refresh)?;
+        self.outlook_sessions.lock().unwrap().remove(&account_id);
+        self.store.set_google_link(account_id, &account.email)
+    }
+
+    // ---- The company directory (`directory`) -------------------------------------------------
+
+    fn directories(&self) -> Result<Vec<directory::Directory>> {
+        let work = |a: &model::Account| a.auth == AuthKind::Microsoft && a.shared_of.is_none() && !oauth::personal_address(&a.email);
+        let on = |a: &model::Account| self.secrets.get(&oauth::directory_key(&a.email)).is_ok();
+        Ok(self.store.accounts()?.iter().filter(|a| work(a)).map(|a| directory::Directory { account_id: a.id, on: on(a) }).collect())
+    }
+
+    fn directory(&self, account_id: i64) -> Result<graph::Graph> {
+        let email = self.account(account_id)?.email;
+        // (Without a sign-in of its own the session would try the mail's.)
+        if self.secrets.get(&oauth::directory_key(&email)).is_err() {
+            bail!("The company directory isn't turned on for {email}. Turn it on in Settings › Accounts, on the account's Services tab.");
+        }
+        let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
+        let session = self.directory_sessions.lock().unwrap().entry(account_id).or_insert_with(|| Arc::new(oauth::Session::directory(&email, store))).clone();
+        Ok(graph::Graph::new(session))
+    }
+
+    /// Turn on searching a work account's directory: a browser sign-in of its own, then a try.
+    pub async fn directory_connect(&self, account_id: i64, open: impl FnOnce(String)) -> Result<()> {
+        let account = self.account(account_id)?;
+        if !self.directories()?.iter().any(|d| d.account_id == account_id) {
+            bail!("Only a work or school account signed in with Microsoft has a company directory.");
+        }
+        let refused = |why: String| {
+            anyhow!(
+                "The company directory isn't turned on: {why} If you didn't turn it down yourself, your organization may need its \
+                 administrator to approve Email's access to it (Microsoft Graph's User.ReadBasic.All), or may keep its directory closed. \
+                 Your mail and contacts aren't affected."
+            )
+        };
+        let signed_in = self.microsoft_browser_for(Some(&account.email), open, oauth::MICROSOFT_DIRECTORY_SCOPES).await;
+        let (email, refresh, _) = signed_in.map_err(|e| match e.to_string() {
+            why if why == "Sign-in canceled." => e,
+            why => refused(why),
+        })?;
+        if !email.eq_ignore_ascii_case(&account.email) {
+            bail!("You signed in as {email}, not {}. Sign in with that account instead.", account.email);
+        }
+        // (Removed while signing in: nothing to keep it for.)
+        self.account(account_id)?;
+        self.secrets.set(&oauth::directory_key(&account.email), &refresh)?;
+        self.directory_sessions.lock().unwrap().remove(&account_id);
+        if let Err(e) = directory::check(&self.directory(account_id)?).await {
+            self.directory_disconnect(account_id);
+            return Err(refused(format!("{e:#}.")));
+        }
+        Ok(())
+    }
+
+    pub fn directory_disconnect(&self, account_id: i64) {
+        self.directory_sessions.lock().unwrap().remove(&account_id);
+        if let Ok(a) = self.account(account_id) {
+            self.secrets.delete(&oauth::directory_key(&a.email));
+        }
+    }
+
+    /// The coworkers matching what's typed, by name.
+    pub async fn directory_search(&self, account_id: i64, query: &str, limit: usize) -> Result<Vec<directory::Person>> {
+        directory::search(&self.directory(account_id)?, query, limit.clamp(1, 100)).await.map_err(|e| match e.downcast_ref::<oauth::SignInNeeded>() {
+            Some(why) => anyhow!("Microsoft wants you to sign in again ({}). Turn Company directory off and on in Settings › Accounts, on the account's Services tab.", why.0),
+            None => e,
+        })
+    }
+
+    /// An Outlook contact's picture: asked for once for each version of the contact, and that
+    /// there is none kept too (`card_photos` with no data).
+    async fn outlook_photo(&self, l: &gcontacts::CardLink, contact: &serde_json::Value) -> Result<Option<icons::Icon>> {
+        let (Some(resource), Some(version)) = (&l.resource, ocontacts::photo_version(contact)) else { return Ok(None) };
+        if let Some((v, mime, data)) = self.store.card_photo(l.card_id)?
+            && v == version
+        {
+            return Ok((!data.is_empty()).then_some(icons::Icon { mime, data }));
+        }
+        let graph = self.outlook_contacts(l.account_id)?;
+        let _slot = self.icon_slots.acquire().await.ok();
+        let (path, activity) = (ocontacts::photo_path(resource), Default::default());
+        let asked = tokio::time::timeout(std::time::Duration::from_secs(25), graph.request("GET", &path, None, &activity)).await;
+        let data = match asked {
+            Ok(Ok(data)) => data,
+            Ok(Err(e)) if e.downcast_ref::<graph::GraphGone>().is_some() => Vec::new(),
+            Ok(Err(e)) => {
+                tracing::warn!(card_id = l.card_id, "contact photo: {e:#}");
+                return Ok(None);
+            }
+            Err(_) => {
+                tracing::warn!(card_id = l.card_id, "contact photo: timed out");
+                return Ok(None);
+            }
+        };
+        let icon = icons::sniff(&data).map(|mime| icons::Icon { mime: mime.to_string(), data });
+        let (mime, data) = icon.as_ref().map_or(("", &[][..]), |i| (i.mime.as_str(), i.data.as_slice()));
+        self.store.save_card_photo(l.card_id, &version, mime, data)?;
+        Ok(icon)
+    }
+
+    /// What Google (or Outlook) has for a contact beyond what the address book edits (None: not
+    /// one of theirs, or not synced yet). Its picture is fetched the first time (and again when it
     /// changes there), then kept.
     pub async fn contact_details(&self, card_id: i64) -> Result<Option<gcontacts::Details>> {
-        let Some(raw) = self.store.card_link(card_id)?.and_then(|l| l.raw) else {
-            return Ok(None);
+        let l = self.store.card_link(card_id)?;
+        let Some((l, raw)) = l.as_ref().and_then(|l| Some((l, l.raw.as_ref()?))) else {
+            // Kept only here (or not sent yet): only a picture chosen for it.
+            let photo = self.photo_of(card_id).await?.map(|i| i.data_url());
+            return Ok(photo.map(|p| gcontacts::Details { photo: Some(p), ..Default::default() }));
         };
-        let person: serde_json::Value = serde_json::from_str(&raw)?;
-        let mut d = gcontacts::details(&person);
-        d.photo = self.card_photo(card_id, &person).await?.map(|i| i.data_url());
+        let person: serde_json::Value = serde_json::from_str(raw)?;
+        let mut d = if self.is_outlook(l.account_id) {
+            ocontacts::details(&person, oauth::personal_address(&self.account(l.account_id)?.email))
+        } else {
+            gcontacts::details(&person)
+        };
+        d.photo = self.photo_of(card_id).await?.map(|i| i.data_url());
         Ok(Some(d))
+    }
+
+    /// A contact's picture: the one chosen here, until Google or Outlook has another; else theirs.
+    async fn photo_of(&self, card_id: i64) -> Result<Option<icons::Icon>> {
+        let link = self.store.card_link(card_id)?;
+        let person: Option<serde_json::Value> = link.as_ref().and_then(|l| serde_json::from_str(l.raw.as_deref()?).ok());
+        if let Some((data, sent)) = self.store.own_photo(card_id)? {
+            let there = match (&link, &person) {
+                (Some(l), Some(p)) if self.is_outlook(l.account_id) => ocontacts::photo_version(p).unwrap_or_default(),
+                (Some(_), Some(p)) => gcontacts::photo_url(p).unwrap_or_default(),
+                _ => String::new(),
+            };
+            if link.is_none() || sent.is_none_or(|s| s == there) {
+                return Ok((!data.is_empty()).then(|| icons::Icon { mime: "image/jpeg".into(), data }));
+            }
+        }
+        match (&link, &person) {
+            (Some(l), Some(p)) => self.card_photo(l, p).await,
+            _ => Ok(None),
+        }
+    }
+
+    /// Choose a contact's picture (a JPEG as a data: URL), or None to take it away; a linked
+    /// contact's goes to Google or Outlook at the next sync.
+    pub fn set_card_photo(&self, card_id: i64, data_url: Option<&str>) -> Result<()> {
+        let link = self.store.card_link(card_id)?;
+        if let Some(l) = &link
+            && self.is_outlook(l.account_id)
+        {
+            match gcontacts::PhotoEdits::of(gcontacts::LinkKind::Outlook, &self.account(l.account_id)?.email) {
+                gcontacts::PhotoEdits::None => bail!("Microsoft doesn't let other apps change the pictures of contacts in a personal account. Change it in Outlook."),
+                gcontacts::PhotoEdits::Change if data_url.is_none() => bail!("Outlook doesn't let other apps take a contact's picture away. Remove it in Outlook, or choose another."),
+                _ => {}
+            }
+        }
+        let Some(url) = data_url else {
+            // Nothing to tell anyone where there's no contact but this one.
+            let there = link.is_some_and(|l| l.resource.is_some());
+            return self.store.set_own_photo(card_id, there.then_some(&[][..]));
+        };
+        let data = url
+            .strip_prefix("data:image/jpeg;base64,")
+            .and_then(|b| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b).ok())
+            .filter(|d| icons::sniff(d) == Some("image/jpeg"))
+            .ok_or_else(|| anyhow!("That isn't a picture the app can use."))?;
+        if data.len() > 2 * 1024 * 1024 {
+            bail!("That picture is too big.");
+        }
+        self.store.set_own_photo(card_id, Some(&data))
     }
 
     /// A Google contact's own picture: kept once fetched (`card_photos`), fetched again when
     /// Google's address for it changes. None: no picture of their own, or it can't be had now.
-    async fn card_photo(&self, card_id: i64, person: &serde_json::Value) -> Result<Option<icons::Icon>> {
+    async fn card_photo(&self, l: &gcontacts::CardLink, person: &serde_json::Value) -> Result<Option<icons::Icon>> {
+        if self.is_outlook(l.account_id) {
+            return self.outlook_photo(l, person).await;
+        }
+        let card_id = l.card_id;
         let Some(url) = gcontacts::photo_url(person) else { return Ok(None) };
         if let Some((u, mime, data)) = self.store.card_photo(card_id)?
             && u == url
@@ -3007,12 +3255,10 @@ impl Core {
         }
     }
 
-    /// The picture of the Google contact with this address, if they have one of their own.
+    /// The picture of the Google (or Outlook) contact with this address, if they have one of their own.
     async fn contact_photo(&self, addr: &str) -> Result<Option<String>> {
-        for card_id in self.store.google_cards_with_email(addr)? {
-            let Some(raw) = self.store.card_link(card_id)?.and_then(|l| l.raw) else { continue };
-            let person: serde_json::Value = serde_json::from_str(&raw)?;
-            if let Some(icon) = self.card_photo(card_id, &person).await? {
+        for card_id in self.store.pictured_cards_with_email(addr)? {
+            if let Some(icon) = self.photo_of(card_id).await? {
                 return Ok(Some(icon.data_url()));
             }
         }
@@ -3033,25 +3279,35 @@ impl Core {
         Some(c)
     }
 
-    /// Sync one account's Google contacts (one sync per account at a time); what it did.
+    /// Sync one account's Google (or Outlook) contacts (one sync per account at a time); what it did.
     pub async fn google_sync(&self, account_id: i64) -> Result<gcontacts::SyncReport> {
         let lock = self.google_locks.lock().unwrap().entry(account_id).or_default().clone();
         let _held = lock.lock().await;
+        let service = if self.is_outlook(account_id) { "Outlook" } else { "Google" };
         let result = async {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+            if self.is_outlook(account_id) {
+                return gcontacts::sync(&self.store, account_id, &ocontacts::OutlookApi(self.outlook_contacts(account_id)?), now).await;
+            }
             let client = self.google_contacts_client(account_id).ok_or_else(|| anyhow!("Add your Google client ID and secret first."))?;
             let refresh = self.secrets.get(&google_key(account_id)).map_err(|_| anyhow!(gcontacts::PeopleError::SignIn("no saved sign-in".into())))?;
             let tokens = oauth::google_refresh(&client, &refresh).await?;
             let api = gcontacts::GoogleApi { access_token: tokens.access_token };
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
             gcontacts::sync(&self.store, account_id, &api, now).await
         }
         .await;
         match &result {
-            Ok(r) => tracing::info!(account_id, sent = r.sent, added = r.added, changed = r.changed, removed = r.removed, "google contacts synced"),
+            Ok(r) => {
+                if let Some(why) = &r.photo_error {
+                    tracing::warn!(account_id, service, "contacts: {why}");
+                    let _ = self.store.set_google_sync(account_id, None, None, Some(why));
+                }
+                tracing::info!(account_id, sent = r.sent, added = r.added, changed = r.changed, removed = r.removed, service, "contacts synced")
+            }
             Err(e) => {
-                tracing::warn!(account_id, "google contacts: {e:#}");
+                tracing::warn!(account_id, service, "contacts: {e:#}");
                 let why = if e.downcast_ref::<gcontacts::PeopleError>().is_some_and(|p| matches!(p, gcontacts::PeopleError::SignIn(_))) {
-                    "Google needs you to connect again.".to_string()
+                    format!("{service} needs you to connect again.")
                 } else {
                     format!("{e:#}")
                 };
@@ -5216,7 +5472,7 @@ mod transfer_tests {
     /// Moved to another account (#107): one action on its own account, the message added there
     /// first (whole, kept apart, with its flags, tags where that server is known to keep them,
     /// and its date), then taken out here; gone from here at once, and Undo puts it back. Not
-    /// into or out of a Graph account, and not more than a move takes at a time.
+    /// into a Graph account, and not more than a move takes at a time.
     #[tokio::test]
     async fn a_message_moved_to_another_account_is_added_there_before_it_leaves_here() {
         let dir = std::env::temp_dir().join(format!("mail-core-transfer-{}", std::process::id()));
@@ -5289,11 +5545,7 @@ mod transfer_tests {
         assert_eq!(core.store.message_folder_ids(big).unwrap(), [inbox], "still here");
         assert_eq!(core.store.ops_touching(main.id, &[inbox, trash]).unwrap(), queued, "nothing more queued");
 
-        // Not out of an account whose mail goes through Graph, nor into one.
-        core.store.set_mail_graph(main.id, true).unwrap();
-        let err = core.move_to_account(&[id], trash, old).await.unwrap_err();
-        assert!(format!("{err:#}").contains("moved out of john.doe@example.com"), "{err:#}");
-        core.store.set_mail_graph(main.id, false).unwrap();
+        // Not into an account whose mail goes through Graph (out of one: `tests/server.rs`).
         core.store.set_mail_graph(archive.id, true).unwrap();
         let err = core.move_to_account(&[id], trash, old).await.unwrap_err();
         assert!(format!("{err:#}").contains("Microsoft Graph, which only takes drafts"), "{err:#}");
