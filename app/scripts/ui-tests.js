@@ -10055,6 +10055,39 @@ describe('drag to folder', () => {
   });
 });
 
+describe('the folder panel (the sidebar folded)', () => {
+  test('a folder or a saved search picked in it closes it, the one already open too', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // A saved search, among the favorites.
+      await page.locator('.search-field input').fill('invoice');
+      await page.locator('.save-search-btn').click();
+      await page.locator('.prompt').getByRole('button', { name: 'Add' }).click();
+      await page.locator('.sidebar .favorites .saved-search').waitFor();
+      await page.keyboard.press('ControlOrMeta+1');
+      await page.waitForSelector('.app.rail-mode');
+      const panel = page.locator('div.flyout');
+      const pick = async (what) => {
+        await page.locator('.rail-all-folders').click();
+        await panel.waitFor();
+        await what.click();
+        await panel.waitFor({ state: 'detached', timeout: 5000 });
+      };
+      const folder = panel.locator('.account .folder', { hasText: 'Receipts' }).first();
+      const search = panel.locator('.favorites .saved-search');
+      await pick(folder);
+      await page.waitForFunction(() => !document.querySelector('.search-field input').value);
+      await pick(folder);
+      await pick(search);
+      await page.waitForFunction(() => document.querySelector('.search-field input').value === 'invoice');
+      await pick(search);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('favorite folders', () => {
   test('right-click pins a folder above the accounts; it stays after a reload; unpinning removes it', async () => {
     const { page, errors, close } = await open({ threaded: false });
