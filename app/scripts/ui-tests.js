@@ -6842,6 +6842,7 @@ describe('images', () => {
       const subject = (await row.locator('.row-subject').textContent()).trim();
       await row.click();
       await hasText(reader(page), subject, 'the reply-to-be is open');
+      const replyDate = await page.locator('.reader .band-meta time').getAttribute('datetime');
       await page.locator('[aria-label="Move to…"]').first().click();
       await page.locator('.move-picker .mp-filter').fill('Sent');
       await page.locator('.move-picker .mp-row', { hasText: 'Sent' }).first().click();
@@ -6849,21 +6850,27 @@ describe('images', () => {
       await page.fill('.search-field input', '');
       const sent = page.locator('.sidebar .account').first().locator('.folder', { hasText: /^Sent/ }).first();
       const banner = page.locator('.reader .remote-banner');
+      // Each message is waited for, by its date: the reader follows a click a moment later, and
+      // what's in it until then (its banner, a menu opened on that) is the message before's.
+      const openReply = async () => {
+        await sent.click();
+        await page.locator(`.folder-layer .row[data-id="${reply}"]`).click();
+        await page.locator(`.reader .band-meta time[datetime="${replyDate}"]`).waitFor();
+        await page.locator('.reader iframe').waitFor();
+      };
       // The original's images don't load yet: nor the reply's.
-      await sent.click();
-      await page.locator(`.folder-layer .row[data-id="${reply}"]`).click();
+      await openReply();
       await banner.waitFor();
       // Always from the original's sender: the reply's load too (a rule for its own sender, the
       // user, wouldn't).
       await page.fill('.search-field input', 'from:lumengoods');
       await page.locator(`.search-layer .row[data-id="${original}"]`).click();
+      await page.locator(`.reader .band-meta time:not([datetime="${replyDate}"])`).waitFor();
       await choose(banner.locator('.sel.remote-always'), 'From news@lumengoods.com');
       await banner.waitFor({ state: 'detached' });
       await page.fill('.search-field input', '');
-      await sent.click();
-      await page.locator(`.folder-layer .row[data-id="${reply}"]`).click();
+      await openReply();
       await hasText(reader(page), subject, 'the reply is open');
-      await page.locator('.reader iframe').waitFor();
       await banner.waitFor({ state: 'detached', timeout: 3000 }).catch(() => assert.fail('the banner stays: its images are blocked'));
       assert.deepEqual(errors, []);
     } finally {
