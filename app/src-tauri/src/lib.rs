@@ -2298,6 +2298,16 @@ async fn cancel_send(core: State<'_, Arc<Core>>, id: i64) -> Res<Option<serde_js
 }
 
 #[tauri::command]
+async fn unsent(core: State<'_, Arc<Core>>, id: i64) -> Res<Option<mail_core::model::Unsent>> {
+    core.unsent(id).map_err(err)
+}
+
+#[tauri::command]
+async fn send_again(core: State<'_, Arc<Core>>, id: i64) -> Res<()> {
+    core.send_again(id).map_err(err)
+}
+
+#[tauri::command]
 async fn show_log(app: tauri::AppHandle) -> Res<()> {
     let path = app.path().app_log_dir().map_err(|e| e.to_string())?.join(LOG_FILE);
     app.opener().reveal_item_in_dir(&path).map_err(|e| e.to_string())
@@ -2608,6 +2618,8 @@ pub fn run() {
             open_devtools,
             suggest_addresses,
             cancel_send,
+            unsent,
+            send_again,
             list_tags,
             set_tag,
             delete_tag,

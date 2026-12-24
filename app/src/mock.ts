@@ -71,7 +71,7 @@ function storeMockDrafts(d: Record<number, SendRequest>) {
 let sendSeq = 0;
 /** The server refusing sends (`__failSends`): its message, or null while sends go. */
 let failSends: string | null = null;
-const outgoing = new Map<number, { draft: unknown; timer: ReturnType<typeof setTimeout>; copy?: () => void }>();
+const outgoing = new Map<number, { draft: unknown; timer: ReturnType<typeof setTimeout>; copy?: () => void; /** it goes, or is refused */ go: () => void }>();
 
 // ---------------------------------------------------------------- utilities
 
@@ -915,6 +915,8 @@ export function createMockBackend(): Backend {
   const repliesTo = new Map<number, number>();
   /** Copies in Sent of messages the server refused to send: message id → its queued message. */
   const failedSends = new Map<number, number>();
+  /** Why each wasn't sent, by queue id. */
+  const failReasons = new Map<number, string>();
   const repliedTo = (id: number): number | undefined => {
     if (repliesTo.has(id)) return repliesTo.get(id);
     try {
@@ -1125,6 +1127,7 @@ export function createMockBackend(): Backend {
         total: 0,
         unread: 0,
         syncedCount: 0,
+        unsent: 0,
       };
       folders.set(f.id, f);
       const list: MessageSummary[] = [];
@@ -1699,6 +1702,7 @@ export function createMockBackend(): Backend {
     let u = 0;
     for (const m of list) if (m.unread) u++;
     f.unread = u;
+    f.unsent = list.filter((m) => m.sendFailed).length;
   }
 
   function setStatus(accountId: number, phase: SyncPhase, folderId: number | null, done: number, total: number, message: string | null) {
@@ -1957,10 +1961,38 @@ export function createMockBackend(): Backend {
       folderMsgs.get(sent.id)?.unshift(c);
       recount(sent);
       failedSends.set(c.id, id);
-      const draft = { accountId: acc.id, to: c.to, cc: [], bcc: [], subject: c.subject, html: `<p>${c.snippet}</p>` };
+      failReasons.set(id, message);
+      const draft = {
+        key: id,
+        mode: 'new',
+        accountId: acc.id,
+        to: c.to,
+        cc: [],
+        bcc: [],
+        showCc: false,
+        subject: c.subject,
+        html: `<p>${c.snippet}</p>`,
+        replyingTo: null,
+        forwarding: null,
+        quoteHtml: null,
+        fwdAttachments: [],
+      };
       outgoing.set(id, {
         draft,
         timer: setTimeout(() => {}, 0),
+        go: () => {
+          if (failSends != null) {
+            c.sendFailed = true;
+            failedSends.set(c.id, id);
+            failReasons.set(id, failSends);
+          } else outgoing.delete(id);
+          c.sending = false;
+          recount(sent);
+          emit('messages-changed', { folderIds: [sent.id] });
+          emit('folders-changed', { accountId: acc.id });
+          if (failSends != null) emit('send-failed', { accountId: acc.id, id, message: failSends });
+          else emit('message-sent', { accountId: acc.id, id, message: null });
+        },
         copy: () => {
           const list = folderMsgs.get(sent.id) ?? [];
           const i = list.indexOf(c);
@@ -2876,7 +2908,7 @@ export function createMockBackend(): Backend {
         (f) => f.accountId === accountId && f.path.length === base.length + 1 && base.every((p, i) => f.path[i] === p) && f.path[base.length]?.toLowerCase() === n.toLowerCase(),
       );
       if (clash) throw new Error(`There's already a folder called “${clash.path[base.length]}” there.`);
-      const f: Folder = { id: nextFolderId++, accountId, path: [...base, n], displayName: n, role: null, selectable: true, total: 0, unread: 0, syncedCount: 0 };
+      const f: Folder = { id: nextFolderId++, accountId, path: [...base, n], displayName: n, role: null, selectable: true, total: 0, unread: 0, syncedCount: 0, unsent: 0 };
       folders.set(f.id, f);
       folderMsgs.set(f.id, []);
       emit('folders-changed', { accountId });
@@ -4122,17 +4154,21 @@ export function createMockBackend(): Backend {
         };
       }
       // The real queue sends after the undo window; here it just reports success.
-      outgoing.set(id, {
+      const o: { draft: unknown; copy?: () => void; go: () => void; timer: ReturnType<typeof setTimeout> } = {
         draft: request.draft,
         copy: removeCopy,
-        timer: setTimeout(() => {
+        go: () => {
           // Refused (`__failSends`): as the core leaves it, its copy marked not sent and still
-          // queued, so Edit (cancel_send) takes it back.
+          // queued, so Edit (cancel_send) takes it back and Send again (send_again) tries again.
           if (failSends != null) {
             if (copy && sent) {
               copy.sending = false;
               copy.sendFailed = true;
+              failedSends.set(copy.id, id);
+              failReasons.set(id, failSends);
+              recount(sent);
               emit('messages-changed', { folderIds: [sent.id] });
+              emit('folders-changed', { accountId: request.accountId });
             }
             emit('send-failed', { accountId: request.accountId, id, message: failSends });
             return;
@@ -4143,8 +4179,10 @@ export function createMockBackend(): Backend {
             emit('messages-changed', { folderIds: [sent.id] });
           }
           emit('message-sent', { accountId: request.accountId, id, message: null });
-        }, delay),
-      });
+        },
+        timer: setTimeout(() => o.go(), delay),
+      };
+      outgoing.set(id, o);
       return { id, sendAt };
     },
     async save_draft({ id, request }) {
@@ -4500,6 +4538,26 @@ export function createMockBackend(): Backend {
         remoteAllowed: d.remoteAllowed,
         fromIdentity: idLoad().find((x) => x.accountId === acc.id && x.isDefault)?.id ?? null,
       };
+    },
+    async unsent({ id }) {
+      await sleep(10);
+      const o = failedSends.get(id);
+      return o == null ? null : { id: o, reason: failReasons.get(o) ?? '', editable: outgoing.get(o)?.draft != null };
+    },
+    async send_again({ id }) {
+      await sleep(10);
+      const o = outgoing.get(id);
+      const copy = byId.get([...failedSends].find(([, q]) => q === id)?.[0] ?? -1);
+      if (!o || !copy) throw "There's nothing to send again: the message has gone, or it's being sent now.";
+      failedSends.delete(copy.id);
+      copy.sendFailed = false;
+      copy.sending = true;
+      copy.date = Math.floor(Date.now() / 1000);
+      const f = folders.get(copy.folderId)!;
+      recount(f);
+      emit('messages-changed', { folderIds: [f.id] });
+      emit('folders-changed', { accountId: f.accountId });
+      o.timer = setTimeout(() => o.go(), 600);
     },
     async cancel_send({ id }) {
       await sleep(10);

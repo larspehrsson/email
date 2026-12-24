@@ -185,9 +185,22 @@ pub struct Folder {
     pub total: u32,
     pub unread: u32,
     pub synced_count: u32,
+    /// Messages of ours in it that couldn't be sent (`Store::unsent`): Sent's red badge.
+    pub unsent: u32,
     /// Raw (modified UTF-7) mailbox name used in IMAP commands.
     #[serde(skip)]
     pub raw_name: String,
+}
+
+/// Why a message of ours wasn't sent, and what can be done about it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unsent {
+    /// Its queue entry (`send_again`, `cancel_send`).
+    pub id: i64,
+    pub reason: String,
+    /// It can go back into the composer (an answer to an invitation can't).
+    pub editable: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

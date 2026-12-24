@@ -306,6 +306,7 @@ export const da = {
     matchesUnread: { one: '{count} besked, {unread} ulæst', other: '{count} beskeder, {unread} ulæste' },
     connectionLimit: 'Forbindelsesgrænsen er nået · prøver igen',
     muted: 'Lydløs: ingen notifikationer, antal ulæste i gråt',
+    unsent: { one: '{count} besked blev ikke sendt', other: '{count} beskeder blev ikke sendt' },
   },
   sync: {
     connecting: 'Opretter forbindelse…',
@@ -1211,6 +1212,7 @@ export const da = {
     sent: 'Beskeden er sendt',
     sendFailed: 'Kunne ikke sende: {message}',
     unknownError: 'ukendt fejl',
+    sendAgain: 'Send igen',
     edit: 'Rediger',
     notAddress: '“{addr}” er ikke en e-mailadresse.',
     noRecipients: 'Tilføj mindst én modtager.',

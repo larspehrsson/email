@@ -27,6 +27,7 @@ import type {
   ListFilter,
   SelectionInfo,
   DirectoryPerson,
+  Unsent,
   GoogleStatus,
   ContactDetails,
   McpStatus,
@@ -338,6 +339,10 @@ export const api = {
   replyContext: (id: number, mode: ReplyMode): Promise<ReplyContext> => call('reply_context', { id, mode }),
   /** Take back a queued (or failed) message: its draft, to reopen the composer. */
   cancelSend: (id: number): Promise<unknown | null> => call('cancel_send', { id }),
+  /** Why message `id`, one of ours, wasn't sent (null: it was, or it's on its way). */
+  unsent: (id: number): Promise<Unsent | null> => call('unsent', { id }),
+  /** Send a message that failed again, now (`id`: its queue entry, `Unsent.id`). */
+  sendAgain: (id: number): Promise<void> => call('send_again', { id }),
   /** Reveal the app's log file in the file manager. */
   showLog: (): Promise<void> => call('show_log', undefined),
   messageInFolder: (id: number, folderId: number | null): Promise<boolean> =>

@@ -338,6 +338,8 @@ export const en = {
     connectionLimit: 'Connection limit reached · retrying',
     /** Beside a muted account's name. */
     muted: 'Muted: no notifications, unread counts in gray',
+    /** The red badge on Sent, or on its account folded away. */
+    unsent: { one: '{count} message wasn’t sent', other: '{count} messages weren’t sent' },
     /** Unread mail in accounts scrolled out of sight (UnreadBeyond.tsx): the button's text, and
      *  what it says for a screen reader and in its tooltip ({accounts}: "Work (3), Home (1)"). */
     unreadCount: '{count} unread',
@@ -1481,6 +1483,8 @@ export const en = {
     sent: 'Message sent',
     sendFailed: "Couldn't send: {message}",
     unknownError: 'unknown error',
+    /** What to do about a message that wasn't sent. */
+    sendAgain: 'Send again',
     edit: 'Edit',
     notAddress: '“{addr}” isn\'t an email address.',
     noRecipients: 'Add at least one recipient.',

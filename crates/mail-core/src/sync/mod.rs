@@ -1933,6 +1933,8 @@ async fn send_one(
         tracing::warn!(id = o.id, "send failed: {message}");
         let _ = shared.store.fail_outgoing(o.id, &message);
         copy_changed();
+        // (Sent's red badge.)
+        shared.emit(CoreEvent::FoldersChanged { account_id });
         shared.emit(CoreEvent::SendFailed { account_id, id: o.id, message });
     };
     let started = std::time::Instant::now();

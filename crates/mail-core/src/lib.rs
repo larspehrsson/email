@@ -2708,6 +2708,26 @@ impl Core {
         Ok(serde_json::from_str(&draft).ok())
     }
 
+    /// Why message `id`, one of ours, wasn't sent (None: it was, or it's still on its way).
+    pub fn unsent(&self, id: i64) -> Result<Option<model::Unsent>> {
+        self.store.unsent(id)
+    }
+
+    /// Send a message that failed (its queue entry, `Unsent::id`) again, now.
+    pub fn send_again(&self, id: i64) -> Result<()> {
+        let Some(account_id) = self.store.send_again(id, chrono::Utc::now().timestamp_millis())? else {
+            bail!("There's nothing to send again: the message has gone, or it's being sent now.");
+        };
+        if let Some(s) = self.running.lock().unwrap().get(&account_id) {
+            s.wake_sender();
+        }
+        if let Some(copy) = self.store.local_copy_of(id)? {
+            let _ = self.events.send(CoreEvent::MessagesChanged { folder_ids: self.store.message_folder_ids(copy)? });
+        }
+        let _ = self.events.send(CoreEvent::FoldersChanged { account_id });
+        Ok(())
+    }
+
     /// Every account with its servers (Settings › Accounts).
     pub fn account_details(&self) -> Result<Vec<AccountDetails>> {
         self.store
@@ -4407,6 +4427,7 @@ pub mod folder_rules {
                 total: 0,
                 unread: 0,
                 synced_count: 0,
+                unsent: 0,
                 raw_name: raw.to_string(),
             }
         }

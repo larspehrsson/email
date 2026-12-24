@@ -5034,6 +5034,11 @@ html.macos .rail-top {
   font-variant-numeric: tabular-nums;
   box-shadow: 0 0 0 1.5px var(--bg-sidebar);
 }
+/* Messages of ours that couldn't be sent. */
+.badge.unsent,
+.rail-badge.unsent {
+  background: color-mix(in srgb, var(--danger), black 12%);
+}
 /* A folded, muted account with no unread mail in its Inbox: the crossed-out bell where the count would be. */
 .rail-muted {
   position: absolute;
@@ -9846,6 +9851,31 @@ body.dragging-message iframe {
 }
 
 /* Settings mailed to yourself (#94): the bar above such a message and the import's preview. */
+/* One of ours that couldn't be sent: why, then what to do about it. One line, so what it says can
+   change without the message moving. */
+.unsent-banner.failed {
+  background: var(--danger-soft);
+}
+.unsent-banner > svg {
+  flex: none;
+  color: var(--danger);
+}
+.unsent-what,
+.unsent-banner .link-btn {
+  flex: none;
+  white-space: nowrap;
+}
+.unsent-what {
+  font-weight: 600;
+  color: var(--danger);
+}
+.unsent-why {
+  min-width: 0;
+  margin-right: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .settings-banner > span:first-child {
   flex: none;
   white-space: nowrap;

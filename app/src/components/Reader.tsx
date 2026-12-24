@@ -20,6 +20,7 @@ import { searchTag, TagChips } from './Tags';
 import { runAction } from '../lib/actions';
 import { ForwardIcon, ImageIcon, MailIcon, PaperclipIcon, ReplyIcon } from './Icons';
 import { InviteCard } from './InviteCard';
+import { UnsentBanner } from './Unsent';
 import { SettingsBanner, SETTINGS_ATTACHMENT } from './SettingsImport';
 import { UnsubscribeButton } from './Unsubscribe';
 import { SenderCheckMark } from './SenderCheck';
@@ -581,6 +582,10 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
                 </Show>
               </Show>
             </div>
+            {/* One of ours that couldn't be sent: why, Send again and Edit. */}
+            <Show when={readerMessageId()} keyed>
+              {(id) => <UnsentBanner messageId={id} failed={selectedSummary()?.id === id && !!selectedSummary()?.sendFailed} />}
+            </Show>
             <Show when={ready()?.d.hasRemoteContent && !ready()?.remote && !allowRemote()}>
               <div class="remote-banner">
                 <ImageIcon size={14} />

@@ -521,6 +521,21 @@ pub fn inline_images(html: &str, tag: &str) -> (String, Vec<InlineImage>) {
     (out, images)
 }
 
+/// A message built before (`raw`), dated `date` instead; as it is if it has no date.
+pub fn redated(raw: &[u8], date: i64) -> Vec<u8> {
+    let end = raw.windows(4).position(|w| w == b"\r\n\r\n").map_or(raw.len(), |p| p + 2);
+    let mut at = 0;
+    while at < end {
+        let next = raw[at..end].iter().position(|&b| b == b'\n').map_or(end, |p| at + p + 1);
+        if raw[at..next].len() > 5 && raw[at..at + 5].eq_ignore_ascii_case(b"date:") {
+            let line = format!("Date: {}\r\n", mail_builder::headers::date::Date::new(date).to_rfc822());
+            return [&raw[..at], line.as_bytes(), &raw[next..]].concat();
+        }
+        at = next;
+    }
+    raw.to_vec()
+}
+
 /// Build the message: multipart/alternative (plain text from the HTML, then HTML — in
 /// multipart/related with its images when it has any), inside multipart/mixed when there are
 /// attachments. A reaction's part (`text/vnd.google.email-reaction+json`) goes between the
@@ -792,6 +807,24 @@ pub fn reply_threading(orig: &Original) -> (Option<String>, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_sent_again_has_the_new_date_and_is_otherwise_the_same() {
+        let msg = Outgoing { subject: "Date: today".into(), html: "<p>Date: Friday</p>".into(), ..Default::default() };
+        let raw = build(&msg, "m@example.com", 1_000).unwrap();
+        let again = redated(&raw, 90_000);
+        let date = |raw: &[u8]| {
+            let s = String::from_utf8(raw.to_vec()).unwrap();
+            let at = s.find("\r\nDate: ").unwrap() + 2;
+            let end = at + s[at..].find("\r\n").unwrap();
+            (s[at..end].to_string(), s[..at].to_string() + &s[end..])
+        };
+        let ((was, rest), (now, rest_again)) = (date(&raw), date(&again));
+        assert_eq!(was, "Date: Thu, 1 Jan 1970 00:16:40 +0000");
+        assert_eq!(now, "Date: Fri, 2 Jan 1970 01:00:00 +0000");
+        assert_eq!(rest, rest_again);
+        assert_eq!(redated(b"Subject: x\r\n\r\nDate: Friday\r\n", 1), b"Subject: x\r\n\r\nDate: Friday\r\n");
+    }
 
     #[test]
     fn plain_text_keeps_code() {

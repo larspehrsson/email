@@ -1278,6 +1278,22 @@ mod tests {
         // Refused by the server: shown as not sent. Taken back to edit: gone.
         s.fail_outgoing(q, "550 nope").unwrap();
         assert!(in_sent().iter().any(|m| m.id == copy && m.send_failed && !m.sending));
+        let unsent = || s.folders(env.acct).unwrap().into_iter().filter(|f| f.unsent > 0).map(|f| (f.id, f.unsent)).collect::<Vec<_>>();
+        assert_eq!(unsent(), [(sent, 1)], "Sent's badge");
+        assert_eq!(s.unsent(copy).unwrap(), Some(crate::model::Unsent { id: q, reason: "550 nope".into(), editable: false }));
+        // Sent again: due at once, dated now, one try still counted (it may have gone before).
+        (0..4).for_each(|_| s.retry_outgoing(q, 0).unwrap());
+        assert_eq!(s.send_again(q, 90_000_000).unwrap(), Some(env.acct));
+        assert_eq!(s.send_again(q, 90_000_000).unwrap(), None, "not twice");
+        assert!(unsent().is_empty() && s.unsent(copy).unwrap().is_none());
+        assert!(in_sent().iter().any(|m| m.id == copy && m.sending && !m.send_failed && m.date == 90_000));
+        assert!(s.claim_due_outgoing(env.acct, 89_999_999).unwrap().is_none());
+        let o = s.claim_due_outgoing(env.acct, 90_000_000).unwrap().unwrap();
+        assert_eq!((o.id, o.attempts), (q, 1));
+        let built = crate::mime::parse_header_block(&o.raw);
+        assert_eq!((built.date, built.message_id.as_deref()), (Some(90_000), Some("mine@example.com")));
+        // Failed again, and taken back to edit: gone.
+        s.fail_outgoing(q, "550 nope").unwrap();
         s.cancel_outgoing(q).unwrap();
         assert_eq!(s.drop_local_copy(q).unwrap(), vec![sent]);
         assert!(in_sent().is_empty());
