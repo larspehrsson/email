@@ -46,11 +46,12 @@ const PLATFORMS = {
  *  whatever this computer is (else as this one), for a test of one system's chrome.
  *  `graphQuestion`: the mock's Microsoft account on IMAP is asked, a few seconds after start,
  *  whether to get its mail through Microsoft Graph, as the app does once; else it's taken as
- *  asked, so the question can't come over a slow test's steps. */
-async function open({ threaded, query = '', init, platform, graphQuestion = false }) {
+ *  asked, so the question can't come over a slow test's steps. `touch`: it has a touch screen. */
+async function open({ threaded, query = '', init, platform, graphQuestion = false, touch = false }) {
   const as = platform ? PLATFORMS[platform] : null;
   const context = await browser.newContext({
     viewport: { width: 1400, height: 850 },
+    ...(touch ? { hasTouch: true } : {}),
     locale: 'en-US',
     timezoneId: 'America/New_York',
     ...(as ? { userAgent: as.ua } : {}),
@@ -9845,6 +9846,61 @@ describe('drag to folder', () => {
       await page.waitForTimeout(500);
       assert.equal(await page.locator('.toast', { hasText: /Moved/ }).count(), 0, 'nothing moved');
       assert.equal(await page.locator(`.folder-layer .row[data-id="${id}"]`).count() + 1 > 0, true);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a finger scrolls: the list after a tap on a message, and the sidebar from a favorite or an account; nothing is dragged', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, query: '&many', touch: true });
+    try {
+      const touch = await context.newCDPSession(page);
+      const at = (type, x, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+      const swipe = async (x, from, to) => {
+        const step = Math.sign(to - from) * 20;
+        await at('touchStart', x, from);
+        for (let y = from + step; Math.abs(to - y) >= 20; y += step) await at('touchMove', x, y);
+        await at('touchEnd');
+        await page.waitForTimeout(100);
+      };
+      for (const name of ['Receipts', 'Archive']) {
+        await page.locator('.sidebar .account .folder', { hasText: name }).first().click({ button: 'right' });
+        await page.locator('.ctx-menu .vm-item', { hasText: 'Add to favorites' }).click();
+        await page.locator('.sidebar .favorites .folder', { hasText: name }).waitFor();
+      }
+      // Seen at any moment, not only at the end: a drag, and the places the favorites and accounts are in.
+      const order = () => page.evaluate(() => [...document.querySelectorAll('.sidebar [data-fav-key], .sidebar .account')].map((e) => e.dataset.favKey ?? e.dataset.accountId).join());
+      const before = await order();
+      await page.evaluate(() => {
+        window.dragged = 0;
+        new MutationObserver(() => {
+          if (document.querySelector('.drag-ghost') || document.body.classList.contains('dragging-message')) window.dragged++;
+        }).observe(document.body, { childList: true, attributes: true });
+      });
+      // A tap comes to the page as a mouse press once the finger is already up.
+      const row = rows(page).nth(1);
+      await row.tap();
+      await page.waitForFunction((id) => document.querySelector('.folder-layer .row.selected')?.dataset.id === id, await row.getAttribute('data-id'));
+      const list = await page.locator('.folder-layer .list-scroll').first().boundingBox();
+      await swipe(list.x + 100, list.y + 500, list.y + 200);
+      await swipe(list.x + 100, list.y + 500, list.y + 200);
+      assert.equal(await page.evaluate(() => window.dragged), 0, 'no message is dragged');
+      assert.ok((await page.locator('.folder-layer .list-scroll').first().evaluate((e) => e.scrollTop)) > 0, 'the list scrolled');
+      for (const what of ['.sidebar [data-fav-key]', '.sidebar .account .account-head']) {
+        const b = await page.locator(what).first().boundingBox();
+        await swipe(b.x + 40, b.y + b.height / 2, b.y + b.height / 2 + 160);
+      }
+      assert.equal(await order(), before, 'the favorites and accounts stay in their order');
+      // A mouse still drags.
+      await page.locator('.folder-layer .list-scroll').first().evaluate((e) => (e.scrollTop = 0));
+      const m = await rows(page).nth(2).boundingBox();
+      await page.mouse.move(m.x + 80, m.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(m.x + 120, m.y + 60, { steps: 5 });
+      await page.locator('.drag-ghost').waitFor();
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
       assert.deepEqual(errors, []);
     } finally {
       await close();
