@@ -8353,6 +8353,9 @@ describe('notifications', () => {
 });
 
 describe('language', () => {
+  /** The list's groups are there: until they come, a single one holds their place. */
+  const groupsShown = (page) => page.locator('.folder-layer .group-label').nth(1).waitFor();
+
   test('Settings › General › Language: Simplified Chinese (a draft, English where it has no text yet), and back', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -8425,7 +8428,7 @@ describe('language', () => {
       const started = page.waitForEvent('load');
       await choose(page.locator('.sel.st-language'), 'Dansk');
       await started;
-      await page.waitForSelector('.folder-layer .row');
+      await groupsShown(page);
       // The list's groups by date: their names, not English's.
       const heads = () => page.locator('.folder-layer .group-head .group-label').allTextContents();
       const dated = await heads();
@@ -8610,6 +8613,7 @@ describe('language', () => {
       const placeholder = await page.locator('.search-field input').getAttribute('placeholder');
       assert.match(placeholder, / durchsuchen · Alles$/);
       // The list's groups by date.
+      await groupsShown(page);
       const dated = await page.locator('.folder-layer .group-head .group-label').allTextContents();
       assert.ok(dated.some((h) => ['Heute', 'Gestern', 'Letzte Woche'].includes(h)), `German periods among ${dated}`);
       // View options.
