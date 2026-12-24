@@ -3,9 +3,10 @@
 //
 //   cd app && npm run test:ui
 //
-// Uses the installed Google Chrome (or CHROME=/path/to/chromium).
+// Uses the installed Google Chrome (or CHROME=/path/to/chromium). UI_PART=2/6 runs the second of
+// six parts, as CI does on six machines at once: together they run every test once.
 
-import { after, before, describe, test } from 'node:test';
+import { after, before, describe, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,15 @@ import { chromium } from 'playwright-core';
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = new Date('2026-10-13T09:41:00-04:00');
+
+/** The part to run (`UI_PART`), of how many: the tests are dealt out in turn, so the parts take
+ *  about as long as each other. Each test opens its own page: none needs the one before it. */
+const [PART, PARTS] = (process.env.UI_PART || '1/1').split('/').map(Number);
+if (!(PART >= 1 && PART <= PARTS)) throw new Error(`UI_PART is “${process.env.UI_PART}”: it should be like 2/6.`);
+let dealt = 0;
+const test = (name, run) => {
+  if (dealt++ % PARTS === PART - 1) nodeTest(name, run);
+};
 
 let server;
 let browser;
