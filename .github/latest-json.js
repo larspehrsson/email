@@ -27,6 +27,8 @@ const KINDS = [
   ['.AppImage', ['linux-x86_64-appimage']],
   ['.deb', ['linux-x86_64-deb']],
   ['.rpm', ['linux-x86_64-rpm']],
+  // Fork: the phone app (app/src-tauri/src/mobile/android_updater.rs).
+  ['_android.apk', ['android-aarch64']],
 ];
 const isArm = (file) => /[._-](arm64|aarch64)[._-]/.test(file);
 

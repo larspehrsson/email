@@ -94,7 +94,7 @@ if (main) process.stdin.on('data', (d) => (input += d)).on('end', () => {
     '|---|---|---|',
     ...rows.map((r) => `| ${r.join(' | ')} |`),
     '',
-    'Installed copies update themselves (not on a phone). The other files (`.sig`, `.app.tar.gz`, `latest.json`) are for those updates: you don’t need to download them.',
+    'Installed copies update themselves (on Android, when you say so; not on an iPhone). The other files (`.sig`, `.app.tar.gz`, `latest.json`) are for those updates: you don’t need to download them.',
   ];
   process.stdout.write(out.join('\n') + '\n');
 });
