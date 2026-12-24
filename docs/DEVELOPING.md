@@ -350,7 +350,7 @@ The core's messages are still written where they're raised, in English; how they
 
 ## Android (a proof of concept)
 
-The same UI and core run on Android, in one window. It isn't released or built by CI. What's there and what isn't:
+The same UI and core run on Android, in one window. The fork's CI builds it with each release: an APK, signed with a key of its own. What's there and what isn't:
 
 - Works: accounts with a password, reading, writing and sending, attachments, chats, search, notifications.
 - Not there: updating itself, AI apps (the MCP server), searching in PDFs, opening `mailto:` links from other apps, a Save As that asks where (it saves to Downloads), other processors than 64-bit ARM.
@@ -386,7 +386,7 @@ adb shell run-as dev.mailclient.desktop cp /data/local/tmp/ca.crt files/test-ca.
 
 ## iOS (a proof of concept)
 
-The phone's version above, on an iPhone. Tried in the simulator only; it isn't released or built by CI. What's there and what isn't:
+The phone's version above, on an iPhone. Tried in the simulator only. The fork's CI builds it for a device with each release, unsigned. What's there and what isn't:
 
 - Works: accounts with a password or Microsoft's sign-in, reading, writing and sending, attachments (iOS shows them, and saves them in the app's folder in Files), notifications while the app runs.
 - Not there: new mail while the app isn't in front (below), updating itself, AI apps, opening `mailto:` links, a Save As that asks where, zooming with two fingers.
