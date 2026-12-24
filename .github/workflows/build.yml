@@ -649,6 +649,30 @@ jobs:
           node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('$f'));c.version='$v';fs.writeFileSync('$f',JSON.stringify(c,null,2)+'\n')"
           echo "APP_VERSION=$v" >> "$GITHUB_ENV"
 
+      # It looks for new versions here, as the desktop does, and downloads one when the user says
+      # so (app/src-tauri/src/mobile/android_updater.rs). Only with the update key, as below.
+      - name: Updater
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$KEY" ] || [ -z "$PUBKEY" ]; then
+            echo "No updater key: this build doesn't look for new versions"
+            exit 0
+          fi
+          f=app/src-tauri/tauri.conf.json
+          node -e "
+            const fs = require('fs');
+            const c = JSON.parse(fs.readFileSync('$f'));
+            c.plugins.updater = {
+              pubkey: process.env.PUBKEY,
+              endpoints: ['https://github.com/' + process.env.REPO + '/releases/download/latest/latest.json'],
+            };
+            fs.writeFileSync('$f', JSON.stringify(c, null, 2) + '\n');
+          "
+          echo "Updates on, from $REPO"
+
       - name: Build
         working-directory: app
         env:
@@ -677,6 +701,17 @@ jobs:
           "$tools/apksigner" verify --print-certs "$apk"
           rm -f "$apk.idsig"
 
+      # The update's own signature, for this version, in a file beside it (as the desktop's have):
+      # the app checks it before handing a new version to Android.
+      - name: Sign the update
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "No updater key: not signed as an update"; exit 0; fi
+          npx tauri signer sign --app-version "$APP_VERSION" "$RUNNER_TEMP/out/Email_${APP_VERSION}_android.apk" < /dev/null
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         continue-on-error: true
         with:
@@ -689,9 +724,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for a in $(gh release view latest --json assets --jq '.assets[].name'); do
-            case "$a" in *_android.apk) gh release delete-asset latest "$a" --yes ;; esac
+            case "$a" in *_android.apk | *_android.apk.sig) gh release delete-asset latest "$a" --yes ;; esac
           done
-          gh release upload latest "$RUNNER_TEMP"/out/*.apk --clobber
+          gh release upload latest "$RUNNER_TEMP"/out/*.apk* --clobber
 
   # iPhone and iPad: built for the device, but not signed. An iPhone installs only what Apple's
   # keys signed for it, so this .ipa has to be signed first (with an Apple developer account).

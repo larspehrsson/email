@@ -1001,6 +1001,19 @@ test('each Linux row links its architecture’s Flatpak, with how to install it'
 });
 
 // Fork: the phone apps.
+test('latest.json has the Android app of this version, never one left from before', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sigs-'));
+  try {
+    const android = () => JSON.parse(execFileSync('node', ['../.github/latest-json.js', dir, '0.1.9', 'abc1234', 'https://x'], { encoding: 'utf8' })).platforms['android-aarch64'];
+    writeFileSync(join(dir, 'Email_0.1.8_android.apk.sig'), 'old');
+    assert.equal(android(), undefined);
+    writeFileSync(join(dir, 'Email_0.1.9_android.apk.sig'), 'new');
+    assert.deepEqual(android(), { signature: 'new', url: 'https://x/Email_0.1.9_android.apk' });
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
 test('the release notes have a row for each phone app that is there', () => {
   const notes = (names) =>
     execFileSync('node', ['../.github/release-notes.js', '0.1.9', 'abc1234def', 'example/email', 'false'], {
