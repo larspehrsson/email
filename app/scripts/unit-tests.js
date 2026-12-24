@@ -1000,6 +1000,19 @@ test('each Linux row links its architecture’s Flatpak, with how to install it'
   for (const system of ['x86-64', 'ARM64']) assert.match(row(system), /flatpak install --user --reinstall/);
 });
 
+// Fork: the phone apps.
+test('the release notes have a row for each phone app that is there', () => {
+  const notes = (names) =>
+    execFileSync('node', ['../.github/release-notes.js', '0.1.9', 'abc1234def', 'example/email', 'false'], {
+      encoding: 'utf8',
+      input: JSON.stringify({ assets: names.map((name) => ({ name })) }),
+    });
+  const both = notes([...LINUX_FILES, 'Email_0.1.9_android.apk', 'Email_0.1.9_ios_unsigned.ipa']);
+  assert.match(both, /^\| \*\*Android\*\*.*\(https:[^)]*Email_0\.1\.9_android\.apk\)/m);
+  assert.match(both, /^\| \*\*iPhone and iPad\*\*.*\(https:[^)]*Email_0\.1\.9_ios_unsigned\.ipa\).*Not signed/m);
+  assert.doesNotMatch(notes(LINUX_FILES), /\*\*(Android|iPhone)/);
+});
+
 test('each user-select in the styles has its -webkit- form too (WebKit, the Linux app, reads only that)', () => {
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   const missing = [];

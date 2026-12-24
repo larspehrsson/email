@@ -600,10 +600,167 @@ jobs:
           # Pages builds from the branch; ask for it in case a push by this token doesn't start one.
           gh api -X POST "repos/${{ github.repository }}/pages/builds" >/dev/null || true
 
+  # Fork: the phone apps (the phones branch), from the same code and with the same version as the
+  # desktop's. Not for pull requests, and one failing doesn't hold back the release job.
+  #
+  # Android: an APK to download and install. Signed with the ANDROID_SIGNING_KEYSTORE secret's key
+  # (a PKCS #12 file, base64; its password in ANDROID_SIGNING_PASSWORD): Android takes an update
+  # only when it's signed with the same key as the app installed. Only the signing step sees it.
+  android:
+    needs: [test, ui]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      NDK_VERSION: 28.2.13676358
+      BUILD_TOOLS: 36.0.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      # The machine has the SDK's tools and a JDK 17; the NDK is the one the app was tried with.
+      - name: Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION" > /dev/null
+          {
+            echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION"
+            echo "JAVA_HOME=$JAVA_HOME_17_X64"
+          } >> "$GITHUB_ENV"
+
+      # The desktop's version (see the bundle job): the phone's comes from it.
+      - name: Set version
+        run: |
+          f=app/src-tauri/tauri.conf.json
+          v="$FORK_VERSION.$GITHUB_RUN_NUMBER"
+          node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('$f'));c.version='$v';fs.writeFileSync('$f',JSON.stringify(c,null,2)+'\n')"
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+
+      - name: Build
+        working-directory: app
+        env:
+          MAIL_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || secrets.MAIL_GOOGLE_CLIENT_ID }}
+          MAIL_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET || secrets.MAIL_GOOGLE_CLIENT_SECRET }}
+        run: |
+          npm ci
+          npm run tauri -- android build --apk --target aarch64 --ci
+
+      - name: Sign
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_SIGNING_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE" ]; then echo "::error::No ANDROID_SIGNING_KEYSTORE secret: Android installs no unsigned app"; exit 1; fi
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          built=$(find app/src-tauri/gen/android/app/build/outputs/apk -name '*-release-unsigned.apk' | head -1)
+          mkdir -p "$RUNNER_TEMP/out"
+          apk="$RUNNER_TEMP/out/Email_${APP_VERSION}_android.apk"
+          store="$RUNNER_TEMP/android.p12"
+          trap 'rm -f "$store"' EXIT
+          (umask 077; printf '%s' "$KEYSTORE" | base64 --decode > "$store")
+          "$tools/zipalign" -f -P 16 4 "$built" "$apk"
+          "$tools/apksigner" sign --ks "$store" --ks-type PKCS12 --ks-pass env:KEYSTORE_PASSWORD "$apk"
+          "$tools/apksigner" verify --print-certs "$apk"
+          rm -f "$apk.idsig"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        continue-on-error: true
+        with:
+          name: email-android-${{ env.APP_VERSION }}
+          path: ${{ runner.temp }}/out/*.apk
+
+      - name: Publish to the latest release
+        if: github.ref == 'refs/heads/release/current'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for a in $(gh release view latest --json assets --jq '.assets[].name'); do
+            case "$a" in *_android.apk) gh release delete-asset latest "$a" --yes ;; esac
+          done
+          gh release upload latest "$RUNNER_TEMP"/out/*.apk --clobber
+
+  # iPhone and iPad: built for the device, but not signed. An iPhone installs only what Apple's
+  # keys signed for it, so this .ipa has to be signed first (with an Apple developer account).
+  # On Lars's own Mac, like the macOS build, and after the desktop's: they go first there.
+  ios:
+    needs: bundle
+    if: ${{ !cancelled() && needs.bundle.result != 'skipped' && github.event_name != 'pull_request' }}
+    runs-on: [self-hosted, macOS, ARM64]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          clean: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-apple-ios
+
+      # The desktop's version (see the bundle job): the phone's comes from it.
+      - name: Set version
+        run: |
+          f=app/src-tauri/tauri.conf.json
+          v="$FORK_VERSION.$GITHUB_RUN_NUMBER"
+          node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('$f'));c.version='$v';fs.writeFileSync('$f',JSON.stringify(c,null,2)+'\n')"
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+
+      - name: Build
+        working-directory: app
+        env:
+          MAIL_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || secrets.MAIL_GOOGLE_CLIENT_ID }}
+          MAIL_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET || secrets.MAIL_GOOGLE_CLIENT_SECRET }}
+        run: |
+          # Tauri asks for Homebrew's xcodegen and CocoaPods.
+          export PATH="$PATH:/opt/homebrew/bin"
+          npm ci
+          npm run tauri -- ios build --target aarch64 --no-sign --ci
+          mkdir -p "$RUNNER_TEMP/out"
+          rm -f "$RUNNER_TEMP"/out/*
+          mv src-tauri/gen/apple/build/arm64/Email.ipa "$RUNNER_TEMP/out/Email_${APP_VERSION}_ios_unsigned.ipa"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        continue-on-error: true
+        with:
+          name: email-ios-${{ env.APP_VERSION }}
+          path: ${{ runner.temp }}/out/*.ipa
+
+      - name: Publish to the latest release
+        if: github.ref == 'refs/heads/release/current'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for a in $(gh release view latest --json assets --jq '.assets[].name'); do
+            case "$a" in *_ios_unsigned.ipa) gh release delete-asset latest "$a" --yes ;; esac
+          done
+          gh release upload latest "$RUNNER_TEMP"/out/*.ipa --clobber
+
   # The "latest" tag and notes follow the commit just published.
   release:
-    # After the Flatpaks too (their links in the notes), but not held back by them.
-    needs: [bundle, flatpak]
+    # After the Flatpaks and the phone apps too (their links in the notes), but not held back by
+    # them.
+    needs: [bundle, flatpak, android, ios]
     if: ${{ !cancelled() && needs.bundle.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/release/current' }}
     runs-on: ubuntu-latest
     permissions:
