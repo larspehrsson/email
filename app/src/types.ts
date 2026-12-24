@@ -163,6 +163,10 @@ export interface UpdateStatus {
   error: string | null;
   /** a Flatpak: updated by installing the next one, not by itself */
   flatpak: boolean;
+  /** Android only (not there elsewhere): the version there is, downloaded once the user says so,
+   *  and how much of it is (percent) while that goes on */
+  offered?: string | null;
+  downloading?: number | null;
 }
 
 export interface Addr {

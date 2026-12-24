@@ -18,7 +18,7 @@ import { ContactList } from './ContactsView';
 import { contactLinks, sourcesToChoose } from '../lib/contactSources';
 import { openAccountServices } from './Settings';
 import { PasswordDialog } from './PasswordPrompt';
-import { restartToUpdate, updateStatus } from '../lib/updates';
+import { restartToUpdate, updateAsks, updateStatus, updateWaiting } from '../lib/updates';
 import { showToast } from './Toast';
 import { setFlyout, toggleSidebar } from '../lib/layout';
 import { DRAG, platform } from '../lib/platform';
@@ -433,11 +433,12 @@ export function SyncFooter(props: { compact?: boolean }) {
           <div class="sp-version">{appVersion() ? t('sync.version', { version: appVersion()! }) : '\u00a0'}</div>
         </div>
       </Show>
-      <Show when={updateStatus()?.ready}>
+      <Show when={updateWaiting()}>
         {(v) => (
           <button
             class="sf-row sf-update"
-            title={t('sync.updateReady', { version: v() })}
+            title={t(updateAsks() ? 'sync.updateOffered' : 'sync.updateReady', { version: v() })}
+            disabled={updateStatus()?.downloading != null}
             onClick={() => restartToUpdate().catch((e) => showToast({ kind: 'error', text: errorMessage(e) }))}
           >
             <span class="sf-icon" aria-hidden="true">
@@ -447,7 +448,13 @@ export function SyncFooter(props: { compact?: boolean }) {
               </svg>
             </span>
             <Show when={!props.compact}>
-              <span class="sf-text">{t('sync.restart')}</span>
+              <span class="sf-text">
+                {updateStatus()?.downloading != null
+                  ? t('sync.updateDownloading', { percent: updateStatus()!.downloading! })
+                  : updateAsks()
+                    ? t('sync.update', { version: v() })
+                    : t('sync.restart')}
+              </span>
             </Show>
           </button>
         )}

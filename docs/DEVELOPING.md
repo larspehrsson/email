@@ -353,7 +353,7 @@ The core's messages are still written where they're raised, in English; how they
 The same UI and core run on Android, in one window. The fork's CI builds it with each release: an APK, signed with a key of its own. What's there and what isn't:
 
 - Works: accounts with a password, reading, writing and sending, attachments, chats, search, notifications.
-- Not there: updating itself, AI apps (the MCP server), searching in PDFs, opening `mailto:` links from other apps, a Save As that asks where (it saves to Downloads), other processors than 64-bit ARM.
+- Not there: AI apps (the MCP server), searching in PDFs, opening `mailto:` links from other apps, a Save As that asks where (it saves to Downloads), other processors than 64-bit ARM.
 - Not tried: signing in with Google or Microsoft, a real phone's battery use over a day.
 
 Building needs Android Studio's SDK (platform 36), a JDK 17 or later, an NDK (28.2 was used) and `rustup target add aarch64-linux-android`:
@@ -366,13 +366,14 @@ npx tauri android build --debug --target aarch64 --apk   # leave out --debug for
 adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 ```
 
-The Android project is in `app/src-tauri/gen/android` (made by `tauri android init`, then edited, so it's kept in git; its `generated` folders aren't). What only a desktop has is behind Tauri's `cfg(desktop)`; `src/mobile/updater.rs` stands in for the updater.
+The Android project is in `app/src-tauri/gen/android` (made by `tauri android init`, then edited, so it's kept in git; its `generated` folders aren't). What only a desktop has is behind Tauri's `cfg(desktop)`; `src/mobile/` has what stands in for the updater.
 
 - **Layout** (`lib/phone.ts`): the main window shows one thing at a time (`html.phone`, `phone.css`), whichever way the phone is turned, and on a tablet too: a layout for more room would need a place for a new message and Settings, which are windows on a desktop. A browser window below 640 px gets it as well, to try it with `npm run dev`. The reader slides over the list (`showReader`), the folders are the rail's flyout, and the views and Settings are along the bottom (`PhoneBar.tsx`). Settings is its in-page dialog, and a message is written in the same page (`PhoneCompose`; `composeHere` in `lib/windows.ts`), as there are no other windows.
 - **Back**: whatever opens over the list calls `backCloses`, which keeps the page's history as many steps in as there are things open; Android goes back in that. With nothing open, Back leaves the app as Home does (`MainActivity.kt`).
 - **Passwords** are in the app's own storage, encrypted with a key in Android's Keystore (`android-native-keyring-store`). The app is left out of Android's backup, which would copy the mail to Google.
 - **Certificates**: Android has no file of trusted roots, only a folder, which `use_system_certificates` points `SSL_CERT_DIR` at.
-- **Android itself** is asked through a small plugin (`src/phone.rs`, `PhonePlugin.kt`), which the page can't call: opening a file in another app, saving to Downloads, copying in a file chosen in the picker, notifications.
+- **Android itself** is asked through a small plugin (`src/phone.rs`, `PhonePlugin.kt`), which the page can't call: opening a file in another app, installing an update, saving to Downloads, copying in a file chosen in the picker, notifications.
+- **Updates** (`src/mobile/android_updater.rs`, `mail_core::phone_update`): Tauri's updater isn't there on a phone. A build made by CI with the update key (it writes the same `plugins.updater` as for a desktop) reads the same `latest.json`, whose `android-aarch64` is the APK. A newer version is only offered (`offered` in the status, `updateAsks` in `lib/updates.ts`): the sidebar's Update to… and Settings' Install… download it, showing how far it is, check its signature and that it was signed as that version, and hand it to Android's installer, which asks the user, and the first time whether Email may install apps (`REQUEST_INSTALL_PACKAGES`). That's for its own updates alone: an .apk in a message is never opened (`mime::is_openable`, and `openFile` in `PhonePlugin.kt`). Android takes only a file signed with the same key as the app installed, and no older version.
 - **A finger** scrolls: it never drags messages, favorites or accounts (`messageDrag.ts`, `Sidebar.tsx`). A tap is told to the page as a mouse press too, after the finger is up, so what a mouse press starts must not wait for its release.
 - **Links** in a message are followed by the page, not the frame they're in (`watchFrameLinks`): Android's web view opens no windows, and the sandboxed frame can't leave itself.
 - **In the background**: Android stops an app soon after another is in front. `MailService.kt` keeps it running, with the notification Android requires ("Watching for new mail"), so mail is still pushed. Swiping the app away stops it, and nothing starts it again until it's opened.

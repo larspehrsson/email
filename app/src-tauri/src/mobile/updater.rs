@@ -1,4 +1,4 @@
-//! The updater's commands on a phone: the app is updated by installing the next one, so it
+//! The updater's commands on an iPhone: the app is updated by installing the next one, so it
 //! answers that this build doesn't update itself (Settings says so).
 
 use serde::Serialize;
@@ -33,5 +33,5 @@ pub async fn check_for_update() -> Result<UpdateStatus, String> {
 
 #[tauri::command]
 pub async fn install_update() -> Result<(), String> {
-    Err("Updating from inside the app isn't there on Android: install the next version.".into())
+    Err("Updating from inside the app isn't there on an iPhone: install the next version.".into())
 }

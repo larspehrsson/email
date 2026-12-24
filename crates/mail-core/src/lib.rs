@@ -20,6 +20,8 @@ pub mod ocontacts;
 pub mod model;
 pub mod partial;
 pub mod pdf_helper;
+#[cfg(any(target_os = "android", test))]
+pub mod phone_update;
 pub mod search;
 pub mod settings_file;
 pub mod signatures;

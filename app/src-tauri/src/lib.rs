@@ -26,7 +26,8 @@ mod mcp;
 mod notify;
 #[cfg(target_os = "android")]
 mod phone;
-#[cfg_attr(mobile, path = "mobile/updater.rs")]
+#[cfg_attr(target_os = "android", path = "mobile/android_updater.rs")]
+#[cfg_attr(target_os = "ios", path = "mobile/updater.rs")]
 mod updater;
 #[cfg(desktop)]
 mod window_state;
@@ -2602,6 +2603,8 @@ pub fn run() {
     } else {
         builder
     };
+    #[cfg(target_os = "android")]
+    let builder = if updater::enabled(context.config()) { builder.manage(Arc::new(updater::UpdateState::default())) } else { builder };
     builder
         .setup(|app| {
             init_logging(app.path().app_log_dir().ok());

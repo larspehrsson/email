@@ -54,6 +54,9 @@ class OpenedArgs {
   lateinit var handler: Channel
 }
 
+/** An app's file (.apk): what Android's installer opens. */
+private const val APP = "application/vnd.android.package-archive"
+
 /** What the app asks of Android itself (src/phone.rs); the page never calls these. */
 @TauriPlugin
 class PhonePlugin(private val activity: Activity) : Plugin(activity) {
@@ -64,17 +67,39 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   private fun typeOf(file: File): String =
     MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
 
-  /** Show a file from the app's cache in the app Android has for its type. */
+  /** Show a file from the app's cache in the app Android has for `type`. */
+  private fun show(file: File, type: String) {
+    val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+    activity.startActivity(
+      Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, type)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
+  }
+
+  /** Android's installer, on a new version of this app: it asks the user, and the first time
+   *  whether Email may install apps. */
+  @Command
+  fun installUpdate(invoke: Invoke) {
+    try {
+      show(File(invoke.parseArgs(FileArgs::class.java).path), APP)
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject(e.message ?: e.toString())
+    }
+  }
+
   @Command
   fun openFile(invoke: Invoke) {
     val file = File(invoke.parseArgs(FileArgs::class.java).path)
+    val type = typeOf(file)
+    // Email may install apps, for its own updates only: never one that came in a message.
+    if (type == APP) {
+      invoke.reject("Email doesn't install apps")
+      return
+    }
     try {
-      val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-      activity.startActivity(
-        Intent(Intent.ACTION_VIEW)
-          .setDataAndType(uri, typeOf(file))
-          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-      )
+      show(file, type)
       invoke.resolve()
     } catch (e: ActivityNotFoundException) {
       invoke.reject("no app on this phone opens this type of file")

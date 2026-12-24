@@ -218,7 +218,7 @@ fn origin_of(url: &str) -> Option<String> {
 }
 
 /// `href` resolved against `base` (https only).
-fn absolute(href: &str, base: &str) -> Option<String> {
+pub(crate) fn absolute(href: &str, base: &str) -> Option<String> {
     let href = href.trim();
     if href.starts_with("https://") {
         return Some(href.to_string());

@@ -1,5 +1,5 @@
 //! What the app asks of Android itself, through a small plugin in the Android project
-//! (`gen/android/…/PhonePlugin.kt`): opening and saving files, notifications, and running on
+//! (`gen/android/…/PhonePlugin.kt`): opening and saving files, installing an update, notifications, and running on
 //! while another app is in front. The page can't call it.
 
 use serde::{Deserialize, Serialize};
@@ -91,6 +91,11 @@ pub fn notify(app: &AppHandle, title: String, body: String, folder_id: i64, mess
 
 pub fn open_file(app: &AppHandle, path: &std::path::Path) -> Result<(), String> {
     ask(app, "openFile", FileArgs { path: &path.to_string_lossy() })
+}
+
+/// Open Android's installer on a new version of the app, its signature checked (`updater`).
+pub fn install(app: &AppHandle, path: &std::path::Path) -> Result<(), String> {
+    ask(app, "installUpdate", FileArgs { path: &path.to_string_lossy() })
 }
 
 /// Save to the phone's Downloads, through a file in the app's cache: what it's called there.

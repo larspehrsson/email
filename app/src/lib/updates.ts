@@ -5,7 +5,8 @@ import { localSetting, onUnlessOff } from './settings';
 // Updates (app/src-tauri/src/updater.rs): a copy installed from the GitHub releases asks for a
 // newer version at start and every few hours (unless turned off in Settings), downloads it in
 // the background, and offers Restart to update. A copy built on this computer doesn't update
-// itself (`supported` false). Each window (the main one, Settings') keeps the status, and the
+// itself (`supported` false). On Android the version is only offered (`offered`): it's downloaded
+// when the user says so, and Android's installer asks them. Each window (the main one, Settings') keeps the status, and the
 // backend tells them all when it changes (`update-status`): a check from Settings shows Restart
 // in the sidebar, and one from the main window shows in Settings.
 
@@ -14,6 +15,10 @@ const EVERY_MS = 6 * 60 * 60 * 1000;
 
 const [status, setStatus] = createSignal<UpdateStatus | null>(null);
 export { status as updateStatus };
+/** The version to install: downloaded already or, on Android, to download first. */
+export const updateWaiting = () => status()?.ready ?? status()?.offered ?? null;
+/** The user downloads a new version, not the app on its own (Android). */
+export const updateAsks = () => status()?.offered !== undefined;
 
 export const [autoUpdates, setAutoUpdates] = localSetting('updates.auto', onUnlessOff, {
   tell: (on) => {
@@ -32,7 +37,8 @@ export async function checkForUpdate(): Promise<void> {
   }
 }
 
-/** Install the downloaded version and start it; a message when it can't. */
+/** Install the version waiting (downloaded first, on Android) and start it; a message when it
+ *  can't. */
 export async function restartToUpdate(): Promise<void> {
   await api.installUpdate();
 }
@@ -63,5 +69,12 @@ export function startUpdateChecks(): void {
       };
       setTimeout(tick, FIRST_CHECK_MS);
       setInterval(tick, EVERY_MS);
+      // A phone's timers stand still while another app is in front: looked for on coming back.
+      if (updateAsks()) {
+        document.addEventListener('visibilitychange', () => {
+          const last = status()?.checked;
+          if (document.visibilityState === 'visible' && last != null && Date.now() - last * 1000 > EVERY_MS) tick();
+        });
+      }
     });
 }

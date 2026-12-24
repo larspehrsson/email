@@ -38,6 +38,8 @@ keyring = "4.2.0"
 [target.'cfg(target_os = "android")'.dependencies]
 android-native-keyring-store = "2.0.0"
 keyring-core = "1.0.1"
+# The next version's signature (phone_update.rs), as the desktop's updater checks it.
+minisign-verify = "0.3.0"
 
 # iOS: the same entries in the phone's keychain. There's no list of trusted certificate authorities
 # to read there: iOS is asked about each certificate instead.
@@ -48,4 +50,5 @@ lettre = { version = "0.11", default-features = false, features = ["rustls-platf
 rustls-platform-verifier = "0.7.1"
 
 [dev-dependencies]
+minisign-verify = "0.3.0"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

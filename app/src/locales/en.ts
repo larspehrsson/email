@@ -255,6 +255,8 @@ export const en = {
       notifyDetailsNote: 'Off: notifications only say there’s new mail, for screens others can see.',
       updates: 'Updates',
       lookForUpdates: 'Look for new versions and download them',
+      /** On a phone, where a new version is downloaded once the user says so. */
+      lookOnly: 'Look for new versions',
       updatesNote: 'Each look asks GitHub, where Email’s releases are published, which tells it your IP address.',
       sending: 'Sending',
       undoSend: 'Undo send',
@@ -299,9 +301,12 @@ export const en = {
       flatpak: 'This copy is a Flatpak, so it doesn’t update itself: install the next one from the latest release the same way (flatpak install --user --reinstall Email_*.flatpak).',
       checkNow: 'Check now',
       restart: 'Restart to update',
+      install: 'Install…',
       update: {
         checking: 'Looking for a new version…',
         ready: 'Version {version} is downloaded. It’s used once Email restarts.',
+        offered: 'Version {version} is out.',
+        downloading: 'Downloading version {version}: {percent}%',
         error: 'Couldn’t look for a new version: {error}',
         upToDate: 'Up to date (looked {when}).',
         schedule: 'Looks shortly after Email starts, then every six hours.',
@@ -377,6 +382,10 @@ export const en = {
     version: 'Email {version}',
     updateReady: 'Email {version} is downloaded: restart to use it',
     restart: 'Restart to update',
+    /** On a phone: the version is downloaded first, then Android asks. */
+    updateOffered: 'Email {version} is out: download it and install it',
+    update: 'Update to {version}',
+    updateDownloading: 'Downloading: {percent}%',
     checkMail: 'Check for new mail',
     /** With Google or Outlook contacts connected. */
     syncContacts: 'Sync all contacts',

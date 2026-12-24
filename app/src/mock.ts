@@ -5,6 +5,7 @@
 // or `?limited` for a connection-limit refusal.
 
 import { joinName, splitName } from './lib/contactNames';
+import { ios, mobile } from './lib/platform';
 import type {
   ContactDetails,
   Addr,
@@ -2074,6 +2075,8 @@ export function createMockBackend(): Backend {
     error: null,
     // `?flatpak`: a Flatpak, which doesn't update itself.
     flatpak: typeof location !== 'undefined' && new URLSearchParams(location.search).has('flatpak'),
+    // Android: a new version is only offered, and downloaded when the user says so.
+    ...(mobile && !ios ? { offered: null, downloading: null } : {}),
   };
   // `?demo`: for screenshots (scripts/screenshots.js): no test samples, sync already done,
   // nothing arriving or changing on its own.
@@ -3549,13 +3552,20 @@ export function createMockBackend(): Backend {
     async check_for_update() {
       if (!mockUpdate.supported) return { ...mockUpdate };
       await sleep(200);
-      Object.assign(mockUpdate, { ready: '0.1.999', checked: Math.floor(Date.now() / 1000), error: null });
+      Object.assign(mockUpdate, { [mockUpdate.offered === undefined ? 'ready' : 'offered']: '0.1.999', checked: Math.floor(Date.now() / 1000), error: null });
       emit('update-status', { ...mockUpdate });
       return { ...mockUpdate };
     },
     async install_update() {
       await sleep(10);
-      (window as unknown as { __updateInstalled?: string }).__updateInstalled = mockUpdate.ready ?? '';
+      if (mockUpdate.offered) {
+        for (const downloading of [0, 42, 100, null]) {
+          mockUpdate.downloading = downloading;
+          emit('update-status', { ...mockUpdate });
+          await sleep(downloading === 42 ? 600 : 50);
+        }
+      }
+      (window as unknown as { __updateInstalled?: string }).__updateInstalled = mockUpdate.ready ?? mockUpdate.offered ?? '';
     },
     async reveal_path() {
       await sleep(5);

@@ -3183,6 +3183,7 @@ dependencies = [
  "libc",
  "mail-builder",
  "mail-parser",
+ "minisign-verify",
  "pdf-extract",
  "rusqlite",
  "rustls-native-certs",

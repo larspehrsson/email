@@ -8817,6 +8817,43 @@ describe('updates', () => {
     }
   });
 
+  test('on Android a new version is offered, and downloaded and installed when the user says so', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&updates', viewport: PHONE, platform: 'android' });
+    try {
+      await page.locator('.phone-tab', { hasText: 'Settings' }).tap();
+      await page.locator('.st-nav-item', { hasText: 'Troubleshooting' }).tap();
+      // It says only that it looks: nothing is downloaded unasked.
+      await page.locator('.st-field', { hasText: 'Look for new versions' }).waitFor();
+      assert.equal(await page.getByText('and download them').count(), 0);
+      await page.getByRole('button', { name: 'Check now' }).tap();
+      const state = page.locator('.st-update-state');
+      await state.getByText('Version 0.1.999 is out.').waitFor();
+      assert.equal(await page.evaluate(() => window.__updateInstalled), undefined, 'not installed on its own');
+      await page.getByRole('button', { name: 'Install…' }).tap();
+      await state.getByText('Downloading version 0.1.999: 42%').waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Install…' }).isDisabled(), true, 'once at a time');
+      await page.waitForFunction(() => window.__updateInstalled === '0.1.999');
+      // Not installed after all (Android asks): still offered, and in the folders too.
+      await state.getByText('Version 0.1.999 is out.').waitFor();
+      await page.evaluate(() => delete window.__updateInstalled);
+      while (await page.locator('.st-body, .st-nav').count()) {
+        await page.goBack();
+        await page.waitForTimeout(300);
+      }
+      await page.locator('.phone-menu').tap();
+      const row = page.locator('.flyout .sf-update');
+      await row.getByText('Update to 0.1.999').waitFor();
+      const height = (await row.boundingBox()).height;
+      await row.tap();
+      await row.getByText('Downloading: 42%').waitFor();
+      assert.equal((await row.boundingBox()).height, height, 'nothing moves');
+      await page.waitForFunction(() => window.__updateInstalled === '0.1.999');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a Flatpak says it’s updated by installing the next one', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&flatpak' });
     try {
