@@ -729,7 +729,8 @@ function moveFavByKey(e: KeyboardEvent, key: string | null) {
 /** Press on a favorite (a folder or a saved search): a click opens it; moving 5px up or down
  *  drags it to a new place. */
 function startFavDrag(e: PointerEvent, key: string | null) {
-  if (e.button !== 0 || key == null) return;
+  // (A finger scrolls the list instead.)
+  if (e.button !== 0 || e.pointerType === 'touch' || key == null) return;
   const list = (e.currentTarget as HTMLElement).closest('.favorites');
   if (!list) return;
   const rows = [...list.querySelectorAll<HTMLElement>(':scope > [data-fav-key]')];
@@ -808,7 +809,8 @@ let suppressClick = false;
 
 /** Press on an account header: a click toggles it; moving 5px drags it to a new place. */
 function startAccountDrag(e: PointerEvent, id: number, index: number) {
-  if (e.button !== 0) return;
+  // (A finger scrolls the list instead.)
+  if (e.button !== 0 || e.pointerType === 'touch') return;
   const container = (e.currentTarget as HTMLElement).closest('.sidebar-scroll');
   if (!container) return;
   const sections = [...container.querySelectorAll<HTMLElement>(':scope > .account')];
