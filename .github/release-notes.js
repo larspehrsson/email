@@ -68,6 +68,11 @@ if (main) process.stdin.on('data', (d) => (input += d)).on('end', () => {
       'Unsigned: if SmartScreen warns, More info › Run anyway'],
     ['**Linux** (x86-64)', links(linux, (n) => !isArm(n)), flatpakNote(false)],
     ['**Linux** (ARM64)', links(linux, isArm), flatpakNote(true)],
+    // Fork: the phone apps (the phones branch).
+    ['**Android** (10 or later)', links([['_android.apk', 'App (.apk)']]),
+      'Open it on the phone, and let the browser install apps when it asks. A newer one goes over it and keeps your accounts'],
+    ['**iPhone and iPad**', links([['_ios_unsigned.ipa', 'Unsigned app (.ipa)']]),
+      'Not signed: it has to be signed with an Apple developer account before a device takes it'],
   ].filter(([, l]) => l);
 
   const sha = commit.slice(0, 7);
@@ -89,7 +94,7 @@ if (main) process.stdin.on('data', (d) => (input += d)).on('end', () => {
     '|---|---|---|',
     ...rows.map((r) => `| ${r.join(' | ')} |`),
     '',
-    'Installed copies update themselves. The other files (`.sig`, `.app.tar.gz`, `latest.json`) are for those updates: you don’t need to download them.',
+    'Installed copies update themselves (not on a phone). The other files (`.sig`, `.app.tar.gz`, `latest.json`) are for those updates: you don’t need to download them.',
   ];
   process.stdout.write(out.join('\n') + '\n');
 });
