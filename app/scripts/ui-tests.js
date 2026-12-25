@@ -14305,6 +14305,58 @@ describe('on a phone', () => {
     }
   });
 
+  test('a tap on a link leaves no address on the screen; a mouse still shows it', async () => {
+    const { page, errors, context, close } = await open({ threaded: true, query: '&chat', viewport: PHONE, platform: 'android' });
+    try {
+      await context.route('https://maps.example.com/**', (r) => r.fulfill({ body: 'map' }));
+      await page.locator('.folder-layer .row', { hasText: 'Saturday' }).first().tap();
+      await page.locator('.conv-head .chat-switch').waitFor();
+      if (!(await page.locator('.chat-row').count())) await page.locator('.conv-head .chat-switch').tap();
+      const link = page.locator('.chat-row a[href="https://maps.example.com/market"]');
+      const opened = context.waitForEvent('page');
+      await link.tap();
+      await (await opened).close();
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('.link-peek').count(), 0, 'after a tap');
+      await link.hover();
+      await page.locator('.link-peek').waitFor();
+      await page.mouse.move(5, 5);
+      await page.locator('.link-peek').waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('why a message wasn\u2019t sent is there in full, and Send again moves nothing', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'android' });
+    try {
+      const reason = 'smtp.example.com refused the message: 550 5.7.1 the sender address john.doe@example.com is not allowed for this account; ask whoever runs the server';
+      const subject = await page.evaluate((r) => window.__failedSend(r), reason);
+      await page.locator('.phone-menu').tap();
+      await page.locator('div.flyout .folder', { hasText: 'Sent' }).first().tap();
+      await page.locator('.folder-layer .row', { hasText: subject }).tap();
+      const banner = page.locator('.reader .unsent-banner');
+      await banner.getByRole('button', { name: 'Edit' }).waitFor();
+      await page.waitForTimeout(300);
+      const why = banner.locator('.unsent-why');
+      assert.equal((await why.innerText()).trim(), reason);
+      const cut = await why.evaluate((e) => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight);
+      assert.equal(cut, false, 'nothing of it is cut off');
+      const before = await banner.boundingBox();
+      assert.ok(before.x >= 0 && before.x + before.width <= PHONE.width, 'on the screen');
+      await page.evaluate(() => window.__failSends(null));
+      await banner.getByRole('button', { name: 'Send again' }).tap();
+      await banner.getByText('Sending…').waitFor();
+      assert.deepEqual(await banner.boundingBox(), before, 'sending: the same place and size');
+      await banner.getByText('Message sent').waitFor({ timeout: 5000 });
+      assert.deepEqual(await banner.boundingBox(), before, 'sent: the same place and size');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a dialog opened from Settings, which closes for it, closes with Back too', async () => {
     const { page, errors, close } = await open({ threaded: false, viewport: PHONE });
     try {

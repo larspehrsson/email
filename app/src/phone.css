@@ -265,6 +265,24 @@ html.phone .reader-subject {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* why it wasn't sent, in full, on lines of its own: there's no tooltip to read the rest in */
+html.phone .unsent-banner {
+  flex-wrap: wrap;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+html.phone .unsent-what {
+  margin-right: auto;
+}
+html.phone .unsent-why {
+  order: 1;
+  flex: 1 0 100%;
+  /* (one line's place, before it's there) */
+  min-height: 1lh;
+  margin-right: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 html.phone .conv-scroll {
   padding-left: 8px;
   padding-right: 8px;

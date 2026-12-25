@@ -5,7 +5,8 @@ import { t } from '../locales';
 // Where a link goes, shown at the bottom of the message while the pointer is over it (or the
 // link has the keyboard's focus), as a browser's status bar does: an email's link text can say
 // anything, the address is what counts. Text that's an address for another site gets a warning
-// (lib/linkCheck.ts).
+// (lib/linkCheck.ts). A finger never points: its tap opens the link, and nothing would say that it
+// left, so the address would stay.
 
 interface Peek {
   info: LinkInfo;
@@ -50,6 +51,8 @@ function show(a: Element, area: DOMRect, sender: string | null, offset = { x: 0,
   setPeek({ info: describeLink(url, a.textContent ?? '', WORDS, { sender, targetExists }), area, link });
 }
 
+const byFinger = (e: PointerEvent) => e.pointerType === 'touch';
+
 export function hidePeek() {
   setPeek(null);
 }
@@ -64,17 +67,17 @@ export function watchFrameLinks(frame: HTMLIFrameElement, sender: string | null 
     const area = frame.getBoundingClientRect();
     show(a, area, sender, { x: area.left, y: area.top });
   };
-  doc.addEventListener('mouseover', (e) => {
+  doc.addEventListener('pointerover', (e) => {
     const a = linkOf(e.target);
-    if (a) at(a);
+    if (a && !byFinger(e)) at(a);
   });
-  doc.addEventListener('mouseout', (e) => {
+  doc.addEventListener('pointerout', (e) => {
     const a = linkOf(e.target);
     if (a && !a.contains(e.relatedTarget as Node | null)) setPeek(null);
   });
   doc.addEventListener('focusin', (e) => {
     const a = linkOf(e.target);
-    if (a) at(a);
+    if (a?.matches(':focus-visible')) at(a);
   });
   doc.addEventListener('focusout', () => setPeek(null));
   // Android's web view opens no windows, and a link in the sandboxed frame can't leave it any other
@@ -103,13 +106,14 @@ export function watchFrameLinks(frame: HTMLIFrameElement, sender: string | null 
  *  it's in, whose bottom the address is shown at. */
 export function peekHandlers(area: string) {
   return {
-    onMouseEnter: (e: MouseEvent) => {
+    onPointerEnter: (e: PointerEvent) => {
+      if (byFinger(e)) return;
       const a = e.currentTarget as Element;
       // The sender, from the message body around it (PlainBody's data-sender).
       const sender = a.closest('[data-sender]')?.getAttribute('data-sender') ?? null;
       show(a, (a.closest(area) ?? a).getBoundingClientRect(), sender);
     },
-    onMouseLeave: () => setPeek(null),
+    onPointerLeave: () => setPeek(null),
   };
 }
 

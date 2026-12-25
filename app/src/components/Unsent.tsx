@@ -47,19 +47,35 @@ function createUnsent(messageId: number, failed: () => boolean) {
 }
 
 /** Over a message of ours that couldn't be sent: why, with Send again and Edit. Sent again, it
- *  says how that goes in the same place, so the message under it doesn't move. */
+ *  says how that goes in the same place and height (on a phone the reason has lines of its own), so
+ *  the message under it doesn't move. */
 export function UnsentBanner(props: { messageId: number; failed: boolean; class?: string }) {
   const u = createUnsent(props.messageId, () => props.failed);
+  const [height, setHeight] = createSignal<number>();
+  let el!: HTMLDivElement;
   return (
     <Show when={u.shown()}>
-      <div class={`remote-banner unsent-banner ${props.class ?? ''}`} classList={{ failed: u.state() == null }} role="status">
+      <div
+        ref={el}
+        class={`remote-banner unsent-banner ${props.class ?? ''}`}
+        classList={{ failed: u.state() == null }}
+        style={{ 'min-height': height() && `${height()}px` }}
+        role="status"
+      >
         <Show when={u.state() == null} fallback={<span>{t(u.state() === 'sent' ? 'composer.sent' : 'composer.sending')}</span>}>
           <AlertIcon size={14} />
           <span class="unsent-what">{t('messageList.notSent')}</span>
           <span class="unsent-why" title={u.info()?.reason}>
             {u.info()?.reason}
           </span>
-          <button class="link-btn" disabled={!u.info()} onClick={() => u.again()}>
+          <button
+            class="link-btn"
+            disabled={!u.info()}
+            onClick={() => {
+              setHeight(el.getBoundingClientRect().height);
+              u.again();
+            }}
+          >
             {t('composer.sendAgain')}
           </button>
           <Show when={u.info()?.editable}>
