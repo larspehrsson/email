@@ -4580,6 +4580,24 @@ describe('sorting', () => {
     }
   });
 
+  test('pointing at a row\'s date says it in full, the time included', async () => {
+    for (const threaded of [false, true]) {
+      const { page, errors, close } = await open({ threaded });
+      try {
+        await page.locator('.folder-layer .list-scroll').evaluate((el) => (el.scrollTop = 20000));
+        // (An old one: its row has the date alone.)
+        const date = page.locator('.folder-layer .row-date', { hasText: /^[A-Z][a-z]{2} \d+$/ }).first();
+        await date.waitFor();
+        await date.hover(); // (fails if something of the row's covers it)
+        const [month, day] = (await date.textContent()).split(' ');
+        assert.match(await date.getAttribute('title'), new RegExp(`^\\w+day, ${month}\\w* ${day}, 2026 at \\d\\d?:\\d\\d\\s[AP]M$`));
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
   test('by sender: one header per sender over their messages; conversations are off; N follows the order', async () => {
     const { page, errors, close } = await open({ threaded: true });
     try {
