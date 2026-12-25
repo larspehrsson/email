@@ -4530,6 +4530,46 @@ describe('sorting', () => {
     }
   });
 
+  test('a row says when on its day, not only the day its header names', async () => {
+    for (const threaded of [false, true]) {
+      for (const h23 of [false, true]) {
+        const { page, errors, close } = await open({ threaded, init: h23 ? () => (window.__MAIL_HOUR_CYCLE__ = 'h23') : undefined });
+        try {
+          // Down the list, header by header: what its rows' dates look like.
+          const seen = {};
+          for (let y = 0; y < 6000; y += 500) {
+            await page.locator('.folder-layer .list-scroll').evaluate((el, y) => (el.scrollTop = y), y);
+            await page.waitForTimeout(60);
+            const rows = await page.locator('.folder-layer .list-canvas').evaluate((c) =>
+              [...c.children]
+                .map((el) => ({ y: new DOMMatrix(getComputedStyle(el).transform).f, head: el.querySelector('.group-label')?.textContent, date: el.querySelector('.row-date:not(.send-state)')?.textContent }))
+                .sort((a, b) => a.y - b.y || (a.head ? -1 : 1)),
+            );
+            let head = null;
+            for (const r of rows) {
+              if (r.head) head = r.head;
+              else if (head && r.date) (seen[head] ??= new Set()).add(r.date);
+            }
+          }
+          const time = h23 ? '\\d\\d:\\d\\d' : '\\d\\d?:\\d\\d\\s[AP]M';
+          const all = (head, re) => {
+            const dates = [...(seen[head] ?? [])];
+            assert.ok(dates.length > 0, `${head} is among ${Object.keys(seen)}`);
+            for (const d of dates) assert.match(d, re, head);
+          };
+          // (The tests' today is a Tuesday.)
+          all('Today', new RegExp(`^${time}$`));
+          all('Yesterday', new RegExp(`^Mon ${time}$`));
+          for (const d of seen['Last week'] ?? []) assert.match(d, new RegExp(`^((Wed|Thu|Fri|Sat|Sun) ${time}|Oct \\d+)$`), 'Last week');
+          for (const d of seen['Two weeks ago'] ?? []) assert.match(d, /^(Sep|Oct) \d+$/, 'further back: the date');
+          assert.deepEqual(errors, []);
+        } finally {
+          await close();
+        }
+      }
+    }
+  });
+
   test('by sender: one header per sender over their messages; conversations are off; N follows the order', async () => {
     const { page, errors, close } = await open({ threaded: true });
     try {

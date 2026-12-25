@@ -4,7 +4,7 @@ import { api, type Account, type Addr, type Folder, type ListSort, type MessageS
 import { createPagedList } from '../lib/messageList';
 import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
-import { clock, dayStart, fmtNum, fmtSize, smartDate } from '../lib/format';
+import { clock, dayStart, fmtNum, fmtSize, rowDate } from '../lib/format';
 import {
   datePeriods,
   insertRow,
@@ -266,7 +266,7 @@ function RowContent(props: {
         <Show when={props.showSize}>
           <span class="row-size">{fmtSize(props.m.size ?? 0)}</span>
         </Show>
-        <SendState m={props.m} fallback={<span class="row-date">{smartDate(props.m.date)}</span>} />
+        <SendState m={props.m} fallback={<span class="row-date">{rowDate(props.m.date)}</span>} />
       </div>
       <div class="row-line2">
         <span class="row-subject">
@@ -353,7 +353,7 @@ function ThreadRowContent(props: { t: ThreadSummary; me: { name: string; email: 
           </Show>
           <SnoozeMark until={props.t.snoozedUntil} />
         </span>
-        <SendState m={props.t} fallback={<span class="row-date">{smartDate(props.t.date)}</span>} />
+        <SendState m={props.t} fallback={<span class="row-date">{rowDate(props.t.date)}</span>} />
       </div>
       <div class="row-line2">
         <span class="row-subject">{props.t.subject || t('common.noSubject')}</span>
