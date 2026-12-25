@@ -5,8 +5,8 @@ import { intlLocale, t } from '../locales';
 // ------------------------------------------------------------- the clock
 
 /** The system's clock, 24-hour or 12-hour, as the app found it at start (`src-tauri/src/
- *  clock.rs`: macOS's own setting, which the webview's Intl doesn't follow: it goes by the
- *  language and region alone); undefined: the language's own (the browser preview, Linux). */
+ *  clock.rs`: macOS's or a phone's own setting, which the webview's Intl doesn't follow: it goes
+ *  by the language and region alone); undefined: the language's own (the browser preview, Linux). */
 export const HOUR_CYCLE: 'h12' | 'h23' | undefined = (() => {
   const v = (globalThis as { __MAIL_HOUR_CYCLE__?: unknown }).__MAIL_HOUR_CYCLE__;
   return v === 'h12' || v === 'h23' ? v : undefined;

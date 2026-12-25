@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.text.format.DateFormat
 import android.webkit.MimeTypeMap
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
@@ -217,6 +218,10 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject(e.message ?: e.toString())
     }
   }
+
+  /** The clock setting, which the web view doesn't follow. */
+  @Command
+  fun clock(invoke: Invoke) = invoke.resolve(JSObject().put("is24Hour", DateFormat.is24HourFormat(activity)))
 
   @Command
   fun onOpened(invoke: Invoke) {

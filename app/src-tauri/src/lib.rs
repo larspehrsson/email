@@ -1684,8 +1684,11 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
             }
             open_link(&nav_opener, "main", url.as_str());
             false
-        })
-        .build()?;
+        });
+    // (iOS is asked with the desktops, in `clock`.)
+    #[cfg(target_os = "android")]
+    let window = window.initialization_script(phone::is_24_hour(app.handle()).map(clock::script_for).unwrap_or_default());
+    let window = window.build()?;
     // iOS stops the app while another is in front: its connections are dead when it's back.
     #[cfg(target_os = "ios")]
     window.on_window_event(|event| match event {

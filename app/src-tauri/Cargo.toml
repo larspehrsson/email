@@ -59,6 +59,7 @@ objc2-user-notifications = { version = "0.3.2", features = ["block2", "UNNotific
 
 # What iOS is asked (iphone.rs), and notifications (notify.rs, as on macOS).
 [target.'cfg(target_os = "ios")'.dependencies]
+core-foundation = "0.10.1"
 block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", features = ["NSBundle", "NSDate", "NSError", "NSObject", "NSSet", "NSString", "NSURL", "NSValue"] }

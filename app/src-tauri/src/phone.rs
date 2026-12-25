@@ -1,6 +1,6 @@
 //! What the app asks of Android itself, through a small plugin in the Android project
-//! (`gen/android/…/PhonePlugin.kt`): opening and saving files, installing an update, notifications, and running on
-//! while another app is in front. The page can't call it.
+//! (`gen/android/…/PhonePlugin.kt`): opening and saving files, installing an update, its clock
+//! setting, notifications, and running on while another app is in front. The page can't call it.
 
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -87,6 +87,16 @@ pub fn notify(app: &AppHandle, title: String, body: String, folder_id: i64, mess
     if let Err(e) = ask::<()>(app, "notify", Notice { title, body, folder_id, message_id, sound }) {
         tracing::warn!("showing a notification: {e}");
     }
+}
+
+/// Android's clock setting (Settings › System › Date & time): 24-hour or not. None: no answer.
+pub fn is_24_hour(app: &AppHandle) -> Option<bool> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Clock {
+        is_24_hour: bool,
+    }
+    ask::<Clock>(app, "clock", NoArgs {}).map_err(|e| tracing::warn!("asking for the clock setting: {e}")).ok().map(|c| c.is_24_hour)
 }
 
 pub fn open_file(app: &AppHandle, path: &std::path::Path) -> Result<(), String> {
