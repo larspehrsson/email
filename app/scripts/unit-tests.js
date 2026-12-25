@@ -1014,6 +1014,14 @@ test('latest.json has the Android app of this version, never one left from befor
   }
 });
 
+test('the phone apps of the build before go once this build has its own, and stay where it has none', () => {
+  const old = (names) =>
+    execFileSync('node', ['../.github/old-files.js', '0.2.9'], { encoding: 'utf8', input: JSON.stringify({ assets: names.map((name) => ({ name })) }) }).split('\n').filter(Boolean).sort();
+  const before = ['Email_0.2.8_android.apk', 'Email_0.2.8_android.apk.sig', 'Email_0.2.8_ios_unsigned.ipa'];
+  assert.deepEqual(old(before), []);
+  assert.deepEqual(old([...before, ...before.map((n) => n.replace('0.2.8', '0.2.9'))]), before);
+});
+
 test('the release notes have a row for each phone app that is there', () => {
   const notes = (names) =>
     execFileSync('node', ['../.github/release-notes.js', '0.1.9', 'abc1234def', 'example/email', 'false'], {

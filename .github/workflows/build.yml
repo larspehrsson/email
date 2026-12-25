@@ -723,9 +723,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for a in $(gh release view latest --json assets --jq '.assets[].name'); do
-            case "$a" in *_android.apk | *_android.apk.sig) gh release delete-asset latest "$a" --yes ;; esac
-          done
+          # (The release job takes the older ones off, once latest.json names this one.)
           gh release upload latest "$RUNNER_TEMP"/out/*.apk* --clobber
 
   # iPhone and iPad: built for the device, but not signed. An iPhone installs only what Apple's
@@ -786,9 +784,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for a in $(gh release view latest --json assets --jq '.assets[].name'); do
-            case "$a" in *_ios_unsigned.ipa) gh release delete-asset latest "$a" --yes ;; esac
-          done
+          # (The release job takes the older ones off.)
           gh release upload latest "$RUNNER_TEMP"/out/*.ipa --clobber
 
   # The "latest" tag and notes follow the commit just published.
