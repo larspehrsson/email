@@ -1230,9 +1230,6 @@ async fn mailpit_subjects(base: &str) -> Vec<String> {
     v["messages"].as_array().into_iter().flatten().filter_map(|m| m["Subject"].as_str().map(str::to_string)).collect()
 }
 
-// TODO: hangs before anything is logged (not even the core's debug lines), with nothing reaching
-// Mailpit; to be investigated. Run it alone with `-- --ignored`.
-#[ignore = "hangs; under investigation"]
 #[tokio::test(flavor = "multi_thread")]
 async fn sent_mail_goes_out_and_into_sent_once() {
     let Some(s) = servers() else { return };

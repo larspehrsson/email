@@ -2788,7 +2788,9 @@ impl Core {
     pub fn set_smtp_server(&self, account_id: i64, server: Option<(&str, u16)>) -> Result<()> {
         self.store.set_smtp_server(account_id, server)?;
         let account = self.store.accounts()?.into_iter().find(|a| a.id == account_id).ok_or_else(|| anyhow!("no such account"))?;
-        if let Some(old) = self.running.lock().unwrap().remove(&account_id) {
+        // (Not in the `if let`: it'd hold the lock while `start_account` waits for it.)
+        let old = self.running.lock().unwrap().remove(&account_id);
+        if let Some(old) = old {
             old.stop();
             self.start_account(account)?;
         }
