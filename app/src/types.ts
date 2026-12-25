@@ -85,6 +85,16 @@ export interface Folder {
   total: number;
   unread: number;
   syncedCount: number;
+  /** messages of ours in it that couldn't be sent (Sent's red badge) */
+  unsent: number;
+}
+
+/** Why a message of ours wasn't sent: its queue entry (sendAgain, cancelSend), the reason, and
+ *  whether it can go back into the composer. */
+export interface Unsent {
+  id: number;
+  reason: string;
+  editable: boolean;
 }
 
 /** What empty_folder did: how many messages, and the action, to undo while it waits. */
@@ -1061,6 +1071,8 @@ export interface CommandMap {
   show_log: { args: undefined; ret: void };
   send_message: { args: { request: SendRequest }; ret: SendQueued };
   cancel_send: { args: { id: number }; ret: unknown | null };
+  unsent: { args: { id: number }; ret: Unsent | null };
+  send_again: { args: { id: number }; ret: void };
   reply_context: { args: { id: number; mode: ReplyMode }; ret: ReplyContext };
   save_draft: { args: { id: number | null; request: SendRequest }; ret: number };
   open_draft: { args: { id: number }; ret: unknown };

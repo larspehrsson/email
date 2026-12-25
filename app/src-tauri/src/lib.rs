@@ -2478,6 +2478,16 @@ async fn cancel_send(core: State<'_, Arc<Core>>, id: i64) -> Res<Option<serde_js
 }
 
 #[tauri::command]
+async fn unsent(core: State<'_, Arc<Core>>, id: i64) -> Res<Option<mail_core::model::Unsent>> {
+    core.unsent(id).map_err(err)
+}
+
+#[tauri::command]
+async fn send_again(core: State<'_, Arc<Core>>, id: i64) -> Res<()> {
+    core.send_again(id).map_err(err)
+}
+
+#[tauri::command]
 async fn show_log(app: tauri::AppHandle) -> Res<()> {
     let path = app.path().app_log_dir().map_err(|e| e.to_string())?.join(LOG_FILE);
     app.opener().reveal_item_in_dir(&path).map_err(|e| e.to_string())
@@ -2587,7 +2597,10 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder.plugin(phone::init());
     let builder = builder
-        .plugin(tauri_plugin_opener::init())
+        // (On Linux without its click handler for links in the page, a chat's or a plain-text
+        // message's: it starts xdg-open, so the browser didn't come forward. They're new windows
+        // then, as the links in a message's frame are: `open_link`.)
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(!cfg!(target_os = "linux")).build())
         .plugin(tauri_plugin_dialog::init())
         // Paste as plain text (⇧⌘V / Ctrl+Shift+V) reads the clipboard's text itself.
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -2833,6 +2846,8 @@ pub fn run() {
             open_devtools,
             suggest_addresses,
             cancel_send,
+            unsent,
+            send_again,
             list_tags,
             set_tag,
             delete_tag,

@@ -310,6 +310,7 @@ export const de = {
     matchesUnread: { one: '{count} Nachricht, {unread} ungelesen', other: '{count} Nachrichten, {unread} ungelesen' },
     connectionLimit: 'Verbindungslimit erreicht · neuer Versuch',
     muted: 'Stumm: keine Benachrichtigungen, ungelesene Zahlen in Grau',
+    unsent: { one: '{count} Nachricht wurde nicht gesendet', other: '{count} Nachrichten wurden nicht gesendet' },
   },
   sync: {
     connecting: 'Verbindung wird hergestellt…',
@@ -1222,6 +1223,7 @@ export const de = {
     sent: 'Nachricht gesendet',
     sendFailed: 'Senden nicht möglich: {message}',
     unknownError: 'unbekannter Fehler',
+    sendAgain: 'Erneut senden',
     edit: 'Bearbeiten',
     notAddress: '„{addr}“ ist keine E-Mail-Adresse.',
     noRecipients: 'Fügen Sie mindestens einen Empfänger hinzu.',

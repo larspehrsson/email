@@ -37,6 +37,7 @@ import { t } from '../locales';
 import { commandFor } from '../lib/shortcuts';
 import { isTextInput } from './ShortcutsSheet';
 import { InviteCard } from './InviteCard';
+import { UnsentBanner } from './Unsent';
 import { SettingsBanner, SETTINGS_ATTACHMENT } from './SettingsImport';
 import { UnsubscribeButton } from './Unsubscribe';
 import { SenderCheckMark } from './SenderCheck';
@@ -247,6 +248,8 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
       <Show when={detail()?.attachments.some((a) => a.name.toLowerCase() === SETTINGS_ATTACHMENT)}>
         <SettingsBanner messageId={id} class="cm-banner" />
       </Show>
+      {/* One of ours that couldn't be sent, as in the single message's reader. */}
+      <UnsentBanner messageId={id} failed={props.m.sendFailed} class="cm-banner" />
       <Show when={body.shown()?.d.hasRemoteContent && !body.shown()?.remote}>
         <div class="remote-banner cm-banner">
           <ImageIcon size={14} />

@@ -307,6 +307,7 @@ export const zhCN = {
     matchesUnread: { other: '{count} 封邮件，{unread} 封未读' },
     connectionLimit: '已达连接上限 · 正在重试',
     muted: '已静音：不显示通知，未读数显示为灰色',
+    unsent: { one: '{count} 封邮件未发送', other: '{count} 封邮件未发送' },
   },
   sync: {
     connecting: '正在连接…',
@@ -1219,6 +1220,7 @@ export const zhCN = {
     sent: '邮件已发送',
     sendFailed: '无法发送：{message}',
     unknownError: '未知错误',
+    sendAgain: '重新发送',
     edit: '编辑',
     notAddress: '“{addr}”不是电子邮件地址。',
     noRecipients: '请至少添加一位收件人。',

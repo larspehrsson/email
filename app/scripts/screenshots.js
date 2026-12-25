@@ -124,6 +124,19 @@ const SCENES = [
     },
   },
   {
+    // A message that couldn't be sent: Sent's red badge, and why, with Send again and Edit.
+    name: 'unsent',
+    async run({ page, shot }) {
+      await page.evaluate(() => window.__failedSend('smtp.example.com stopped answering'));
+      await page.locator('.sidebar .account').first().locator('.folder', { hasText: 'Sent' }).first().click();
+      await openRow(page, '.folder-layer .row:has-text("Lunch on Friday")');
+      await page.locator('.toast .toast-close').click();
+      await page.locator('.toast').waitFor({ state: 'detached' });
+      await page.locator('.unsent-banner .link-btn >> nth=1').waitFor();
+      await shot(page);
+    },
+  },
+  {
     // A table in a message, and what its button does with it.
     name: 'table',
     async run({ page, context, shot }) {

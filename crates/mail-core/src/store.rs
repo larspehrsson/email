@@ -2042,6 +2042,16 @@ impl Store {
 
     pub fn folders(&self, account_id: i64) -> Result<Vec<Folder>> {
         let db = self.rdb();
+        // (CROSS JOIN: from the queue, nearly always empty, not from every message.)
+        let unsent: std::collections::HashMap<i64, u32> = db
+            .prepare_cached(
+                "SELECT e.folder_id, count(*) FROM outgoing o
+                 CROSS JOIN messages m ON m.account_id=o.account_id AND m.local_copy=1 AND m.pending_send=o.id
+                 CROSS JOIN entries e ON e.message_id=m.id
+                 WHERE o.account_id=?1 AND o.failed IS NOT NULL GROUP BY e.folder_id",
+            )?
+            .query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
         let mut stmt = db.prepare(
             "SELECT f.id, f.account_id, f.raw_name, f.path, f.role, f.selectable, f.total, f.unread,
                     (SELECT count(*) FROM entries e WHERE e.folder_id = f.id)
@@ -2065,6 +2075,7 @@ impl Store {
                 total: r.get(6)?,
                 unread: r.get(7)?,
                 synced_count: r.get(8)?,
+                unsent: unsent.get(&r.get(0)?).copied().unwrap_or(0),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -5507,6 +5518,46 @@ impl Store {
     pub fn fail_outgoing(&self, id: i64, message: &str) -> Result<()> {
         self.db().execute("UPDATE outgoing SET started=0, failed=?2 WHERE id=?1", params![id, message])?;
         Ok(())
+    }
+
+    /// Why message `message_id` (its copy in Sent) wasn't sent, if it failed.
+    pub fn unsent(&self, message_id: i64) -> Result<Option<crate::model::Unsent>> {
+        Ok(self
+            .rdb()
+            .query_row(
+                "SELECT o.id, o.failed, coalesce(o.draft, '') <> '' FROM messages m JOIN outgoing o ON o.id = m.pending_send
+                 WHERE m.id=?1 AND m.local_copy=1 AND o.failed IS NOT NULL AND o.started=0",
+                [message_id],
+                |r| Ok(crate::model::Unsent { id: r.get(0)?, reason: r.get(1)?, editable: r.get(2)? }),
+            )
+            .optional()?)
+    }
+
+    /// Queue a message that failed to go out now, dated now (its copy in Sent too): days may have
+    /// passed, and it would arrive under the old date. One tried before keeps a try counted, so
+    /// Sent Items is looked in first where that's possible (`send_one`): it may have gone after
+    /// all. Its account, or None if it didn't fail or is gone.
+    pub fn send_again(&self, id: i64, now_ms: i64) -> Result<Option<i64>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let row: Option<(i64, Vec<u8>)> = tx
+            .query_row("SELECT account_id, raw FROM outgoing WHERE id=?1 AND failed IS NOT NULL AND started=0", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((account_id, raw)) = row else { return Ok(None) };
+        let now = now_ms / 1000;
+        tx.execute(
+            "UPDATE outgoing SET raw=?2, failed=NULL, attempts=min(attempts, 1), not_before=?3 WHERE id=?1",
+            params![id, crate::compose::redated(&raw, now), now_ms],
+        )?;
+        let copy: Option<i64> = tx
+            .query_row("SELECT id FROM messages WHERE account_id=?1 AND local_copy=1 AND pending_send=?2", [account_id, id], |r| r.get(0))
+            .optional()?;
+        if let Some(copy) = copy {
+            tx.execute("UPDATE messages SET date=?2 WHERE id=?1", [copy, now])?;
+            tx.execute("UPDATE entries SET date=?2 WHERE message_id=?1", [copy, now])?;
+        }
+        tx.commit()?;
+        Ok(Some(account_id))
     }
 
     /// When the next waiting message is due (ms), if any.

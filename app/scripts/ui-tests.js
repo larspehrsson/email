@@ -6852,6 +6852,7 @@ describe('images', () => {
       const subject = (await row.locator('.row-subject').textContent()).trim();
       await row.click();
       await hasText(reader(page), subject, 'the reply-to-be is open');
+      const replyDate = await page.locator('.reader .band-meta time').getAttribute('datetime');
       await page.locator('[aria-label="Move to…"]').first().click();
       await page.locator('.move-picker .mp-filter').fill('Sent');
       await page.locator('.move-picker .mp-row', { hasText: 'Sent' }).first().click();
@@ -6859,21 +6860,27 @@ describe('images', () => {
       await page.fill('.search-field input', '');
       const sent = page.locator('.sidebar .account').first().locator('.folder', { hasText: /^Sent/ }).first();
       const banner = page.locator('.reader .remote-banner');
+      // Each message is waited for, by its date: the reader follows a click a moment later, and
+      // what's in it until then (its banner, a menu opened on that) is the message before's.
+      const openReply = async () => {
+        await sent.click();
+        await page.locator(`.folder-layer .row[data-id="${reply}"]`).click();
+        await page.locator(`.reader .band-meta time[datetime="${replyDate}"]`).waitFor();
+        await page.locator('.reader iframe').waitFor();
+      };
       // The original's images don't load yet: nor the reply's.
-      await sent.click();
-      await page.locator(`.folder-layer .row[data-id="${reply}"]`).click();
+      await openReply();
       await banner.waitFor();
       // Always from the original's sender: the reply's load too (a rule for its own sender, the
       // user, wouldn't).
       await page.fill('.search-field input', 'from:lumengoods');
       await page.locator(`.search-layer .row[data-id="${original}"]`).click();
+      await page.locator(`.reader .band-meta time:not([datetime="${replyDate}"])`).waitFor();
       await choose(banner.locator('.sel.remote-always'), 'From news@lumengoods.com');
       await banner.waitFor({ state: 'detached' });
       await page.fill('.search-field input', '');
-      await sent.click();
-      await page.locator(`.folder-layer .row[data-id="${reply}"]`).click();
+      await openReply();
       await hasText(reader(page), subject, 'the reply is open');
-      await page.locator('.reader iframe').waitFor();
       await banner.waitFor({ state: 'detached', timeout: 3000 }).catch(() => assert.fail('the banner stays: its images are blocked'));
       assert.deepEqual(errors, []);
     } finally {
@@ -8363,6 +8370,9 @@ describe('notifications', () => {
 });
 
 describe('language', () => {
+  /** The list's groups are there: until they come, a single one holds their place. */
+  const groupsShown = (page) => page.locator('.folder-layer .group-label').nth(1).waitFor();
+
   test('Settings › General › Language: Simplified Chinese (a draft, English where it has no text yet), and back', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -8435,7 +8445,7 @@ describe('language', () => {
       const started = page.waitForEvent('load');
       await choose(page.locator('.sel.st-language'), 'Dansk');
       await started;
-      await page.waitForSelector('.folder-layer .row');
+      await groupsShown(page);
       // The list's groups by date: their names, not English's.
       const heads = () => page.locator('.folder-layer .group-head .group-label').allTextContents();
       const dated = await heads();
@@ -8620,6 +8630,7 @@ describe('language', () => {
       const placeholder = await page.locator('.search-field input').getAttribute('placeholder');
       assert.match(placeholder, / durchsuchen · Alles$/);
       // The list's groups by date.
+      await groupsShown(page);
       const dated = await page.locator('.folder-layer .group-head .group-label').allTextContents();
       assert.ok(dated.some((h) => ['Heute', 'Gestern', 'Letzte Woche'].includes(h)), `German periods among ${dated}`);
       // View options.
@@ -10378,6 +10389,117 @@ describe('a message that failed to send', () => {
       await page.locator('.sidebar .account .folder', { hasText: 'Trash' }).first().click();
       await page.locator('.folder-layer .row').first().waitFor();
       assert.equal(await page.locator('.folder-layer .row', { hasText: subject }).count(), 0, 'not in Trash either');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Sent has a red badge; opened, the message says why, and Send again sends it without anything moving', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const account = page.locator('.sidebar .account').first();
+      const sentFolder = account.locator('.folder', { hasText: 'Sent' }).first();
+      assert.equal(await sentFolder.locator('.badge.unsent').count(), 0);
+      const subject = await page.evaluate(() => window.__failedSend('graph.example.com stopped answering'));
+      await sentFolder.locator('.badge.unsent').waitFor();
+      assert.equal(await sentFolder.locator('.badge.unsent').innerText(), '1');
+      assert.equal(await sentFolder.locator('.badge').count(), 1, 'one badge');
+      await sentFolder.click();
+      const row = page.locator('.folder-layer .row', { hasText: subject });
+      await row.click();
+      const banner = page.locator('.reader .unsent-banner');
+      await banner.waitFor();
+      await banner.getByRole('button', { name: 'Edit' }).waitFor();
+      assert.match(await banner.innerText(), /Not sent\s+graph\.example\.com stopped answering\s*Send again\s*·\s*Edit/);
+      // Refused again: the new reason, in the same place, and the badge is back.
+      const before = await banner.boundingBox();
+      await page.evaluate(() => window.__failSends('535 Authentication failed'));
+      await banner.getByRole('button', { name: 'Send again' }).click();
+      await banner.getByText('Sending…').waitFor();
+      await sentFolder.locator('.badge.unsent').waitFor({ state: 'detached' });
+      assert.deepEqual(await banner.boundingBox(), before, 'sending: the same place and size');
+      await banner.getByText('535 Authentication failed').waitFor({ timeout: 5000 });
+      await sentFolder.locator('.badge.unsent').waitFor();
+      assert.deepEqual(await banner.boundingBox(), before, 'refused: the same place and size');
+      // Taken this time.
+      await page.evaluate(() => window.__failSends(null));
+      await banner.getByRole('button', { name: 'Send again' }).click();
+      await banner.getByText('Message sent').waitFor({ timeout: 5000 });
+      assert.deepEqual(await banner.boundingBox(), before, 'sent: the same place and size');
+      assert.equal(await sentFolder.locator('.badge.unsent').count(), 0);
+      await row.locator('.send-state').waitFor({ state: 'detached' });
+      // Opened later, it's a message like the others.
+      await page.locator('.folder-layer .row').nth(1).click();
+      await banner.waitFor({ state: 'detached' });
+      await row.click();
+      await page.locator('.reader', { hasText: subject }).waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(await banner.count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Edit takes it back into a compose window, and Sent’s red badge goes', async () => {
+    const { page, errors, context, close } = await open({ threaded: true });
+    try {
+      const subject = await page.evaluate(() => window.__failedSend('535 refused'));
+      const sentFolder = page.locator('.sidebar .account').first().locator('.folder', { hasText: 'Sent' }).first();
+      await sentFolder.click();
+      const row = page.locator('.folder-layer .row', { hasText: subject });
+      await row.click();
+      // In a conversation, on the message's card.
+      const banner = page.locator('.unsent-banner.cm-banner');
+      const popup = context.waitForEvent('page');
+      await banner.getByRole('button', { name: 'Edit' }).click();
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      await w.locator('.cmp-editor .ProseMirror').waitFor();
+      assert.equal(await w.locator('input.cmp-subject').inputValue(), subject);
+      await row.waitFor({ state: 'detached' });
+      assert.equal(await sentFolder.locator('.badge.unsent').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the account folded away, and the rail, show the red badge too', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => window.__failedSend('535 refused'));
+      const account = page.locator('.sidebar .account').first();
+      await account.locator('.badge.unsent').waitFor();
+      await account.locator('.account-head').click();
+      const badge = account.locator('.account-head .badge.unsent');
+      await badge.waitFor();
+      assert.equal(await badge.innerText(), '1');
+      await account.locator('.account-head').click();
+      await page.locator('.sidebar-toggle').click();
+      await page.waitForSelector('.app.rail-mode');
+      const railBadge = page.locator('.rail-acct').first().locator('.rail-badge.unsent');
+      await railBadge.waitFor();
+      assert.equal(await railBadge.innerText(), '1');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('in a chat, Send again and Edit are on its bubble', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      const subject = await page.evaluate(() => window.__failedSend('535 refused'));
+      await page.locator('.sidebar .account').first().locator('.folder', { hasText: 'Sent' }).first().click();
+      await page.locator('.folder-layer .row', { hasText: subject }).click();
+      await page.locator('.conv-head .chat-switch').click();
+      const meta = page.locator('.chat-row').last().locator('.chat-meta');
+      await meta.getByRole('button', { name: 'Edit' }).waitFor();
+      await meta.getByRole('button', { name: 'Send again' }).click();
+      await meta.locator('time').waitFor({ timeout: 5000 });
+      assert.equal(await meta.getByRole('button', { name: 'Send again' }).count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -12965,7 +13087,7 @@ describe('a conversation as a chat', () => {
       await box.press('Enter');
       const failed = page.locator('.chat-row').last().locator('.chat-meta', { hasText: "Couldn't send" });
       await failed.waitFor({ timeout: 10000 });
-      assert.match(await failed.innerText(), /^Couldn't send: 535 Authentication failed\s*·\s*Edit$/);
+      assert.match(await failed.innerText(), /^Couldn't send: 535 Authentication failed\s*·\s*Send again\s*·\s*Edit$/);
       assert.equal(await page.locator('.toast', { hasText: "Couldn't send" }).count(), 0);
       // Edit: taken back, its text in the box again.
       await failed.getByRole('button', { name: 'Edit' }).click();
@@ -13742,7 +13864,7 @@ describe('a conversation as a chat', () => {
       await box.press('Enter');
       const failed = mine.locator('.chat-meta', { hasText: "Couldn't send" });
       await failed.waitFor({ timeout: 15000 });
-      assert.match(await failed.innerText(), /^Couldn't send: 535 Authentication failed\s*·\s*Edit$/);
+      assert.match(await failed.innerText(), /^Couldn't send: 535 Authentication failed\s*·\s*Send again\s*·\s*Edit$/);
       assert.match(await mine.locator('.chat-bubble').innerText(), /7:30 at the trailhead/);
       assert.equal(await mine.locator('.chat-edited').count(), 0);
       await failed.getByRole('button', { name: 'Edit' }).click();
