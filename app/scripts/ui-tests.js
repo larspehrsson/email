@@ -14791,6 +14791,14 @@ describe('on a phone', () => {
       return row.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
     });
 
+  /** To a folder. (Clicked without aiming: as the folders slide in, the count of what's out of sight
+   *  can come up over the one meant.) */
+  const toFolder = async (page, name) => {
+    await page.locator('.phone-menu').tap();
+    await page.locator('div.flyout .folder', { hasText: name }).first().dispatchEvent('click');
+    await page.locator('div.flyout').waitFor({ state: 'detached' });
+  };
+
   test('a message opens over the list, and Back returns to it', async () => {
     const { page, errors, close } = await open({ threaded: false, viewport: PHONE });
     try {
@@ -14966,8 +14974,7 @@ describe('on a phone', () => {
     try {
       const reason = 'smtp.example.com refused the message: 550 5.7.1 the sender address john.doe@example.com is not allowed for this account; ask whoever runs the server';
       const subject = await page.evaluate((r) => window.__failedSend(r), reason);
-      await page.locator('.phone-menu').tap();
-      await page.locator('div.flyout .folder', { hasText: 'Sent' }).first().tap();
+      await toFolder(page, 'Sent');
       await page.locator('.folder-layer .row', { hasText: subject }).tap();
       const banner = page.locator('.reader .unsent-banner');
       await banner.getByRole('button', { name: 'Edit' }).waitFor();
@@ -14999,11 +15006,6 @@ describe('on a phone', () => {
         await composer.locator('.cmp-to input').first().fill('jane.doe@example.org');
         await composer.locator('.cmp-subject').fill(subject);
       };
-      const folder = async (name) => {
-        await page.locator('.phone-menu').tap();
-        await page.locator('div.flyout .folder', { hasText: name }).first().tap();
-        await page.locator('div.flyout').waitFor({ state: 'detached' });
-      };
       for (const subject of ['Lunch on Friday', 'Lunch on Saturday']) {
         await write(subject);
         await composer.locator('.cmp-send').tap();
@@ -15020,9 +15022,9 @@ describe('on a phone', () => {
       await page.goBack();
       await composer.waitFor({ state: 'detached' });
       await listOnTop(page);
-      await folder(/^Sent/);
+      await toFolder(page, /^Sent/);
       for (const subject of ['Lunch on Friday', 'Lunch on Saturday']) await page.locator('.folder-layer .row', { hasText: subject }).waitFor();
-      await folder(/^Drafts/);
+      await toFolder(page, /^Drafts/);
       const draft = page.locator('.folder-layer .row', { hasText: 'Lunch on' });
       await draft.waitFor();
       assert.match(await draft.innerText(), /Lunch on Sunday/, 'the one draft');
@@ -15046,7 +15048,7 @@ describe('on a phone', () => {
       threaded: false,
       viewport: PHONE,
       platform: 'android',
-      init: `localStorage.setItem('mock.takeBackDelay', '300'); localStorage.setItem('send.undoSeconds', '1'); if (!localStorage.getItem('mock.scheduled')) localStorage.setItem('mock.scheduled', JSON.stringify({ 7: { request: {
+      init: `localStorage.setItem('mock.takeBackDelay', '1000'); localStorage.setItem('send.undoSeconds', '1'); if (!localStorage.getItem('mock.scheduled')) localStorage.setItem('mock.scheduled', JSON.stringify({ 7: { request: {
         accountId: 1, to: [{ name: 'Jane Doe', addr: 'jane.doe@example.org' }], cc: [], bcc: [], subject: 'Lunch on Friday',
         html: '<p>Are you free?</p>', attachments: [], replyingTo: null, forwarding: null, draft: null }, sendAt: Date.now() + 86400_000, elsewhere: true } }));`,
     });
@@ -15054,8 +15056,7 @@ describe('on a phone', () => {
       const composer = page.locator('.phone-compose');
       const banner = page.locator('.scheduled-banner');
       const when = banner.locator('.scheduled-when');
-      await page.locator('.phone-menu').tap();
-      await page.locator('div.flyout .folder', { hasText: /^Drafts/ }).first().tap();
+      await toFolder(page, /^Drafts/);
       const row = page.locator('.folder-layer .row', { hasText: 'Lunch on Friday' });
       await row.tap();
       await banner.getByRole('button', { name: 'Edit' }).waitFor();
