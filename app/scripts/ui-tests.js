@@ -56,11 +56,12 @@ const PLATFORMS = {
  *  whatever this computer is (else as this one), for a test of one system's chrome.
  *  `graphQuestion`: the mock's Microsoft account on IMAP is asked, a few seconds after start,
  *  whether to get its mail through Microsoft Graph, as the app does once; else it's taken as
- *  asked, so the question can't come over a slow test's steps. `touch`: it has a touch screen. */
-async function open({ threaded, query = '', init, platform, graphQuestion = false, touch = false }) {
+ *  asked, so the question can't come over a slow test's steps. `touch`: it has a touch screen.
+ *  `viewport`: the window's size, for a phone's (`PHONE`). */
+async function open({ threaded, query = '', init, platform, graphQuestion = false, touch = false, viewport = { width: 1400, height: 850 } }) {
   const as = platform ? PLATFORMS[platform] : null;
   const context = await browser.newContext({
-    viewport: { width: 1400, height: 850 },
+    viewport,
     ...(touch ? { hasTouch: true } : {}),
     locale: 'en-US',
     timezoneId: 'America/New_York',
@@ -98,6 +99,9 @@ async function open({ threaded, query = '', init, platform, graphQuestion = fals
   await page.waitForTimeout(300);
   return { page, errors, context, close: () => context.close() };
 }
+
+/** A phone's screen: the main window shows one thing at a time (`lib/phone.ts`). */
+const PHONE = { width: 412, height: 860 };
 
 const selected = (page) => page.locator('.folder-layer .row.selected .row-subject').first();
 const reader = (page) => page.locator('h1').first();
@@ -8930,6 +8934,43 @@ describe('updates', () => {
     }
   });
 
+  test('on Android a new version is offered, and downloaded and installed when the user says so', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&updates', viewport: PHONE, platform: 'android' });
+    try {
+      await page.locator('.phone-tab', { hasText: 'Settings' }).tap();
+      await page.locator('.st-nav-item', { hasText: 'Troubleshooting' }).tap();
+      // It says only that it looks: nothing is downloaded unasked.
+      await page.locator('.st-field', { hasText: 'Look for new versions' }).waitFor();
+      assert.equal(await page.getByText('and download them').count(), 0);
+      await page.getByRole('button', { name: 'Check now' }).tap();
+      const state = page.locator('.st-update-state');
+      await state.getByText('Version 0.1.999 is out.').waitFor();
+      assert.equal(await page.evaluate(() => window.__updateInstalled), undefined, 'not installed on its own');
+      await page.getByRole('button', { name: 'Install…' }).tap();
+      await state.getByText('Downloading version 0.1.999: 42%').waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Install…' }).isDisabled(), true, 'once at a time');
+      await page.waitForFunction(() => window.__updateInstalled === '0.1.999');
+      // Not installed after all (Android asks): still offered, and in the folders too.
+      await state.getByText('Version 0.1.999 is out.').waitFor();
+      await page.evaluate(() => delete window.__updateInstalled);
+      while (await page.locator('.st-body, .st-nav').count()) {
+        await page.goBack();
+        await page.waitForTimeout(300);
+      }
+      await page.locator('.phone-menu').tap();
+      const row = page.locator('.flyout .sf-update');
+      await row.getByText('Update to 0.1.999').waitFor();
+      const height = (await row.boundingBox()).height;
+      await row.tap();
+      await row.getByText('Downloading: 42%').waitFor();
+      assert.equal((await row.boundingBox()).height, height, 'nothing moves');
+      await page.waitForFunction(() => window.__updateInstalled === '0.1.999');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a Flatpak says it’s updated by installing the next one', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&flatpak' });
     try {
@@ -14692,7 +14733,6 @@ describe('a conversation as a chat', () => {
   });
 });
 
-// (Only what's left out there: the app isn't laid out for a phone yet.)
 describe('on a phone', () => {
   for (const platform of ['android', 'ios', 'macos']) {
     const phone = platform !== 'macos';
@@ -14715,6 +14755,7 @@ describe('on a phone', () => {
         assert.equal((await prints(menu)) > 0, !phone);
         await page.keyboard.press('Escape');
         await row.click();
+        if (phone) await page.waitForTimeout(400); // it slides in
         await page.locator('.card-msg .card-acts [aria-label="More actions"]').last().click({ force: true });
         const card = page.locator('.card-menu');
         await card.waitFor();
@@ -14741,4 +14782,457 @@ describe('on a phone', () => {
       }
     });
   }
+
+  /** The list is what's on screen: nothing is over it where its first row is. */
+  const listOnTop = (page) =>
+    page.waitForFunction(() => {
+      const row = document.querySelector('.folder-layer .row');
+      const b = row.getBoundingClientRect();
+      return row.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+    });
+
+  /** To a folder. (Clicked without aiming: as the folders slide in, the count of what's out of sight
+   *  can come up over the one meant.) */
+  const toFolder = async (page, name) => {
+    await page.locator('.phone-menu').tap();
+    await page.locator('div.flyout .folder', { hasText: name }).first().dispatchEvent('click');
+    await page.locator('div.flyout').waitFor({ state: 'detached' });
+  };
+
+  test('a message opens over the list, and Back returns to it', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE });
+    try {
+      await listOnTop(page);
+      const row = page.locator('.folder-layer .row').nth(1);
+      const subject = (await row.locator('.row-subject').textContent()).trim();
+      await row.click();
+      await page.waitForSelector('.phone-back');
+      assert.equal((await reader(page).textContent()).trim(), subject);
+      const { width } = await page.locator('.reader').first().boundingBox();
+      // (Rounded: while it slides in, Chrome gives it a millionth more or less.)
+      assert.equal(Math.round(width), PHONE.width, 'the message has the whole width');
+      // The phone's own Back, then the arrow.
+      await page.goBack();
+      await listOnTop(page);
+      await row.click();
+      await page.locator('.phone-back button').click();
+      await listOnTop(page);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), PHONE.width, 'nothing sticks out at the side');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the folders, Settings and a new message open in the same page, and Back closes each', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, viewport: PHONE });
+    try {
+      await page.locator('.phone-menu').click();
+      await page.waitForTimeout(400);
+      assert.ok((await page.locator('.sidebar').first().boundingBox()).x >= 0, 'the folders are on screen');
+      await page.goBack();
+      await listOnTop(page);
+
+      await page.locator('.phone-tab').last().click();
+      await page.waitForSelector('.st-nav-item');
+      assert.ok(!(await page.locator('.st-nav-item').allTextContents()).includes('AI apps'), 'nothing a phone can\'t do');
+      await page.goBack();
+      await page.waitForSelector('.st-nav-item', { state: 'detached' });
+      await listOnTop(page);
+
+      await page.locator('.search-compose').click();
+      await page.waitForSelector('.phone-compose .cmp-fields');
+      const attach = await page.locator('.phone-compose .fmt-attach').boundingBox();
+      assert.ok(attach.x >= 0 && attach.x + attach.width <= PHONE.width, 'Attach is on screen');
+      await page.goBack();
+      await page.waitForSelector('.phone-compose', { state: 'detached' });
+      await listOnTop(page);
+      assert.equal(context.pages().length, 1, 'no window of its own for any of them');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the folders close when one is picked, the one already open too, or with a tap beside them', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'android' });
+    try {
+      const folders = page.locator('div.flyout');
+      const show = async () => {
+        await page.locator('.phone-menu').tap();
+        await folders.waitFor();
+        await page.waitForTimeout(250);
+      };
+      await show();
+      await folders.locator('.folder.selected').first().tap();
+      await folders.waitFor({ state: 'detached' });
+      await listOnTop(page);
+
+      await show();
+      await page.touchscreen.tap(PHONE.width - 15, 300);
+      await folders.waitFor({ state: 'detached' });
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('.phone-reading').count(), 0, 'the message under the tap stays closed');
+      await listOnTop(page);
+
+      // Each closing took its step of the history with it: Back has nothing left to close.
+      await show();
+      await page.goBack();
+      await folders.waitFor({ state: 'detached' });
+      await listOnTop(page);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a finger on the list scrolls it, and never drags a message', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, query: '&many', viewport: PHONE, platform: 'android' });
+    try {
+      const touch = await context.newCDPSession(page);
+      const at = (type, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 200, y }] });
+      const swipe = async () => {
+        await at('touchStart', 600);
+        for (let y = 580; y >= 300; y -= 20) await at('touchMove', y);
+        await at('touchEnd');
+        await page.waitForTimeout(100);
+      };
+      // Seen at any moment, not only at the end.
+      await page.evaluate(() => {
+        window.dragged = 0;
+        new MutationObserver(() => {
+          if (document.querySelector('.drag-ghost') || document.body.classList.contains('dragging-message')) window.dragged++;
+        }).observe(document.body, { childList: true, attributes: true });
+      });
+      // A tap comes to the page as a mouse press once the finger is already up.
+      await page.locator('.folder-layer .row').nth(1).tap();
+      await page.waitForSelector('.phone-back');
+      await page.goBack();
+      await listOnTop(page);
+      await swipe();
+      await swipe();
+      assert.equal(await page.evaluate(() => window.dragged), 0);
+      assert.ok((await page.locator('.folder-layer .list-scroll').first().evaluate((e) => e.scrollTop)) > 0, 'it scrolled');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a link in a message is opened by the page: Android\'s web view has no windows to open', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, viewport: PHONE, platform: 'android' });
+    try {
+      await page.locator('.folder-layer .row').first().click();
+      const frame = page.frameLocator('.reader iframe').first();
+      await frame.locator('body').evaluate((b) => {
+        b.insertAdjacentHTML('afterbegin', '<a id="here" href="https://example.com/booking">See your booking</a>');
+      });
+      // What follows the link: the page itself (its click is what Android passes to the browser).
+      await page.evaluate(() => {
+        window.followed = [];
+        document.addEventListener('click', (e) => {
+          const a = e.target.closest?.('a[href]');
+          if (a) window.followed.push(a.href);
+          e.preventDefault();
+        });
+      });
+      await frame.locator('#here').click();
+      assert.deepEqual(await page.evaluate(() => window.followed), ['https://example.com/booking']);
+      await page.waitForTimeout(300);
+      assert.equal(context.pages().length, 1, 'and not the frame as well');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a tap on a link leaves no address on the screen; a mouse still shows it', async () => {
+    const { page, errors, context, close } = await open({ threaded: true, query: '&chat', viewport: PHONE, platform: 'android' });
+    try {
+      await context.route('https://maps.example.com/**', (r) => r.fulfill({ body: 'map' }));
+      await page.locator('.folder-layer .row', { hasText: 'Saturday' }).first().tap();
+      await page.locator('.conv-head .chat-switch').waitFor();
+      if (!(await page.locator('.chat-row').count())) await page.locator('.conv-head .chat-switch').tap();
+      const link = page.locator('.chat-row a[href="https://maps.example.com/market"]');
+      const opened = context.waitForEvent('page');
+      await link.tap();
+      await (await opened).close();
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('.link-peek').count(), 0, 'after a tap');
+      await link.hover();
+      await page.locator('.link-peek').waitFor();
+      await page.mouse.move(5, 5);
+      await page.locator('.link-peek').waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('why a message wasn\u2019t sent is there in full, and Send again moves nothing', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'android' });
+    try {
+      const reason = 'smtp.example.com refused the message: 550 5.7.1 the sender address john.doe@example.com is not allowed for this account; ask whoever runs the server';
+      const subject = await page.evaluate((r) => window.__failedSend(r), reason);
+      await toFolder(page, 'Sent');
+      await page.locator('.folder-layer .row', { hasText: subject }).tap();
+      const banner = page.locator('.reader .unsent-banner');
+      await banner.getByRole('button', { name: 'Edit' }).waitFor();
+      await page.waitForTimeout(300);
+      const why = banner.locator('.unsent-why');
+      assert.equal((await why.innerText()).trim(), reason);
+      const cut = await why.evaluate((e) => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight);
+      assert.equal(cut, false, 'nothing of it is cut off');
+      const before = await banner.boundingBox();
+      assert.ok(before.x >= 0 && before.x + before.width <= PHONE.width, 'on the screen');
+      await page.evaluate(() => window.__failSends(null));
+      await banner.getByRole('button', { name: 'Send again' }).tap();
+      await banner.getByText('Sending…').waitFor();
+      assert.deepEqual(await banner.boundingBox(), before, 'sending: the same place and size');
+      await banner.getByText('Message sent').waitFor({ timeout: 5000 });
+      assert.deepEqual(await banner.boundingBox(), before, 'sent: the same place and size');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('one message after another: each is sent, kept or let go of for itself', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'android', init: () => localStorage.setItem('send.undoSeconds', '0') });
+    try {
+      const composer = page.locator('.phone-compose');
+      const write = async (subject) => {
+        await page.locator('.search-compose').tap();
+        await composer.locator('.cmp-to input').first().fill('jane.doe@example.org');
+        await composer.locator('.cmp-subject').fill(subject);
+      };
+      for (const subject of ['Lunch on Friday', 'Lunch on Saturday']) {
+        await write(subject);
+        await composer.locator('.cmp-send').tap();
+        await composer.waitFor({ state: 'detached' });
+      }
+      // Kept as a draft, with what was written.
+      await write('Lunch on Sunday');
+      await page.goBack();
+      await page.locator('.cmp-close .btn.primary').tap();
+      await composer.waitFor({ state: 'detached' });
+      // Nothing written: nothing to ask, whatever came before.
+      await page.locator('.search-compose').tap();
+      await composer.locator('.cmp-fields').waitFor();
+      await page.goBack();
+      await composer.waitFor({ state: 'detached' });
+      await listOnTop(page);
+      await toFolder(page, /^Sent/);
+      for (const subject of ['Lunch on Friday', 'Lunch on Saturday']) await page.locator('.folder-layer .row', { hasText: subject }).waitFor();
+      await toFolder(page, /^Drafts/);
+      const draft = page.locator('.folder-layer .row', { hasText: 'Lunch on' });
+      await draft.waitFor();
+      assert.match(await draft.innerText(), /Lunch on Sunday/, 'the one draft');
+      // Changed, and the changes let go of: as it was.
+      await draft.tap();
+      await composer.locator('.cmp-subject').fill('Lunch on Monday');
+      await page.goBack();
+      await page.getByRole('button', { name: 'Discard changes' }).tap();
+      await composer.waitFor({ state: 'detached' });
+      await draft.filter({ hasText: 'Lunch on Sunday' }).waitFor();
+      await listOnTop(page);
+      assert.equal(await page.evaluate(() => history.state?.layers ?? 0), 0, 'nothing left for Back to close');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('sent later: when it goes is there in full and nothing moves as it does; Back while it\'s edited puts it back', async () => {
+    const { page, errors, close } = await open({
+      threaded: false,
+      viewport: PHONE,
+      platform: 'android',
+      init: `localStorage.setItem('mock.takeBackDelay', '1000'); localStorage.setItem('send.undoSeconds', '1'); if (!localStorage.getItem('mock.scheduled')) localStorage.setItem('mock.scheduled', JSON.stringify({ 7: { request: {
+        accountId: 1, to: [{ name: 'Jane Doe', addr: 'jane.doe@example.org' }], cc: [], bcc: [], subject: 'Lunch on Friday',
+        html: '<p>Are you free?</p>', attachments: [], replyingTo: null, forwarding: null, draft: null }, sendAt: Date.now() + 86400_000, elsewhere: true } }));`,
+    });
+    try {
+      const composer = page.locator('.phone-compose');
+      const banner = page.locator('.scheduled-banner');
+      const when = banner.locator('.scheduled-when');
+      await toFolder(page, /^Drafts/);
+      const row = page.locator('.folder-layer .row', { hasText: 'Lunch on Friday' });
+      await row.tap();
+      await banner.getByRole('button', { name: 'Edit' }).waitFor();
+      await page.waitForTimeout(300);
+      const goes = /^Goes out Wed, Oct 14 at 9:41\sAM$/;
+      assert.match(await when.innerText(), goes);
+      assert.equal(await when.evaluate((e) => e.scrollWidth > e.clientWidth), false, 'nothing of it is cut off');
+      const before = await banner.boundingBox();
+      for (const b of await banner.getByRole('button').all()) {
+        const { x, width } = await b.boundingBox();
+        assert.ok(x >= 0 && x + width <= PHONE.width, 'each button is on the screen');
+      }
+      // Twice: the second isn't taken for the first, already closed. Its line keeps its height.
+      for (let i = 0; i < 2; i++) {
+        await banner.getByRole('button', { name: 'Edit' }).tap();
+        const line = composer.locator('.cmp-unscheduled');
+        await line.getByText('Taking it off the schedule…').waitFor();
+        const { height } = await line.boundingBox(); // (rounded: it slides in)
+        await line.getByText('Not scheduled while you edit it.').waitFor();
+        assert.equal(Math.round((await line.boundingBox()).height), Math.round(height));
+        assert.equal(await line.locator('.cmp-unscheduled-what').evaluate((e) => e.scrollWidth > e.clientWidth), false);
+        await page.locator('.reader').getByRole('button', { name: 'Edit draft' }).waitFor(); // (under it, the draft it is now)
+        await page.goBack();
+        await composer.waitFor({ state: 'detached' });
+        await banner.getByRole('button', { name: 'Edit' }).waitFor();
+        assert.match(await when.innerText(), goes, 'scheduled as it was');
+      }
+      await banner.getByRole('button', { name: 'Send now' }).tap();
+      await banner.getByText('Sending…').waitFor();
+      assert.deepEqual(await banner.boundingBox(), before, 'the same place and size');
+      await banner.waitFor({ state: 'detached' });
+      assert.equal(await row.count(), 0, 'sent');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a reply on a narrow phone: which it is, the trash and Send beside each other, whatever the language', async () => {
+    for (const lang of ['en', 'de']) {
+      const { page, errors, close } = await open({
+        threaded: false,
+        viewport: { width: 360, height: 760 },
+        platform: 'android',
+        init: `localStorage.setItem('ui.language', JSON.stringify('${lang}'))`,
+      });
+      try {
+        await page.locator('.folder-layer .row').first().tap();
+        await page.waitForSelector('.phone-back');
+        await page.waitForTimeout(300);
+        await page.locator('.reader button', { has: page.locator('svg') }).and(page.locator('[aria-label^="Reply all"], [aria-label^="Allen antworten"]')).first().tap();
+        const bar = page.locator('.phone-compose .cmp-bar');
+        await bar.locator('.cmp-mode').waitFor();
+        await page.waitForTimeout(300);
+        let right = 0;
+        for (const part of ['.cmp-back', '.cmp-mode', '.cmp-actions > .icon-btn', '.cmp-send', '.cmp-send-later']) {
+          const { x, width } = await bar.locator(part).boundingBox();
+          assert.ok(x >= right, `${lang}: ${part} starts where what's before it has ended`);
+          right = x + width;
+        }
+        assert.ok(right <= 360, `${lang}: all on the screen`);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
+  test('a dialog opened from Settings, which closes for it, closes with Back too', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE });
+    try {
+      const steps = () => page.evaluate(() => history.state?.layers ?? 0);
+      assert.equal(await steps(), 0);
+      await page.locator('.phone-tab').last().click();
+      await page.locator('.st-nav-item', { hasText: 'Accounts' }).first().click();
+      await page.getByRole('button', { name: /Add account/ }).first().click();
+      await page.waitForSelector('.st-nav-item', { state: 'detached' });
+      const dialog = page.locator('.modal');
+      await dialog.waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(await steps(), 1, 'one thing is open, one step in');
+      await page.goBack();
+      await dialog.waitFor({ state: 'detached' });
+      await page.waitForTimeout(300);
+      assert.equal(await steps(), 0, 'nothing left for Back to close');
+      await listOnTop(page);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('on an iPhone: no window bar to drag, files go to Files, and the page makes room for the keyboard', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'ios' });
+    try {
+      const root = page.locator('html');
+      assert.match(await root.getAttribute('class'), /\bios\b/);
+      assert.doesNotMatch(await root.getAttribute('class'), /\bmacos\b/);
+      assert.equal(await page.locator('[data-tauri-drag-region="true"]').count(), 0);
+
+      await page.locator('button[aria-label="View options"]').first().tap();
+      await page.locator('.vm-item', { hasText: 'With attachments only' }).tap();
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(300);
+      await page.locator('.folder-layer .row').first().tap();
+      await page.waitForSelector('.phone-back');
+      await page.locator('.reader .att-chip-menu').first().tap();
+      await page.locator('.ctx-menu [role="menuitem"]', { hasText: 'Save to Files' }).waitFor();
+      await page.keyboard.press('Escape');
+      await page.goBack();
+      await listOnTop(page);
+
+      await page.locator('.search-compose').tap();
+      await page.waitForSelector('.phone-compose .cmp-fields');
+      await page.waitForTimeout(400); // it slides in
+      // The keyboard, as iOS tells of it: the part of the page in view gets shorter.
+      await page.evaluate(() => {
+        const full = innerHeight;
+        Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => full - 340 });
+        visualViewport.dispatchEvent(new Event('resize'));
+      });
+      const { y, height } = await page.locator('.phone-compose').boundingBox();
+      assert.equal(Math.round(y + height), PHONE.height - 340, 'the message ends where the keyboard starts');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  for (const platform of ['android', 'ios']) {
+    test(`turned sideways (${platform}), it stays a phone: a message being written stays, and Settings opens in the page`, async () => {
+      const { page, errors, context, close } = await open({ threaded: false, viewport: PHONE, platform });
+      try {
+        await page.locator('.search-compose').tap();
+        await page.waitForSelector('.phone-compose .cmp-fields');
+        await page.locator('.phone-compose .cmp-subject').fill('Lunch on Friday');
+        const text = page.locator('.phone-compose .ProseMirror');
+        await text.tap();
+        await page.keyboard.type('How about noon?');
+        // Sideways, and so short with the keyboard that the fields alone would fill it.
+        await page.setViewportSize({ width: PHONE.height, height: 190 });
+        await page.waitForTimeout(300);
+        assert.equal(await page.locator('.phone-compose .cmp-subject').inputValue(), 'Lunch on Friday');
+        await page.keyboard.type(' At the usual place.');
+        const line = await text.locator('p').first().boundingBox();
+        const bar = await page.locator('.phone-compose .cmp-bar').boundingBox();
+        assert.ok(line.y >= bar.y + bar.height && line.y + line.height <= 190, 'what is written is in sight, under the bar with Send');
+        assert.equal(Math.round(bar.y), 0, 'which stays');
+
+        await page.setViewportSize({ width: PHONE.height, height: PHONE.width });
+        await page.goBack();
+        await page.locator('.cmp-close .btn.primary').tap(); // it asks: keep the draft
+        await page.waitForSelector('.phone-compose', { state: 'detached' });
+        await listOnTop(page);
+        await page.locator('.phone-tab').last().tap();
+        await page.waitForSelector('.st-nav-item');
+        await page.goBack();
+        await page.waitForSelector('.st-nav-item', { state: 'detached' });
+        assert.equal(context.pages().length, 1, 'no window of its own for either');
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+  }
+
+  test('a wider window keeps its panes', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('.folder-layer .row').nth(1).click();
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('.phone-back, .phone-tabs').count(), 0);
+      await listOnTop(page);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 });

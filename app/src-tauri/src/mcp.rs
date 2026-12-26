@@ -133,6 +133,7 @@ impl Host for AppHost {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.state.pending.lock().unwrap().insert(id, tx);
         if let Some(w) = self.app.get_webview_window("main") {
+            #[cfg(desktop)]
             let _ = w.unminimize();
             let _ = w.show();
             let _ = w.set_focus();

@@ -20,6 +20,8 @@ pub mod ocontacts;
 pub mod model;
 pub mod partial;
 pub mod pdf_helper;
+#[cfg(any(target_os = "android", test))]
+pub mod phone_update;
 pub mod search;
 pub mod settings_file;
 pub mod signatures;
@@ -35,6 +37,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow, bail};
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use keyring_core as keyring;
 use tokio::sync::broadcast;
 
 use crate::imap::{Credentials, ServerConfig};
@@ -269,6 +273,16 @@ impl Secrets {
     /// The OS keychain, for the app whose data folder is `data_dir` (where it notes that its
     /// keychain item exists).
     pub fn keyring(data_dir: &Path) -> Secrets {
+        #[cfg(target_os = "android")]
+        match android_native_keyring_store::Store::new() {
+            Ok(store) => keyring_core::set_default_store(store),
+            Err(e) => tracing::error!("the phone's key store can't be used; passwords can't be saved or read: {e}"),
+        }
+        #[cfg(target_os = "ios")]
+        match apple_native_keyring_store::protected::Store::new() {
+            Ok(store) => keyring_core::set_default_store(store),
+            Err(e) => tracing::error!("the phone's keychain can't be used; passwords can't be saved or read: {e}"),
+        }
         Secrets::Keyring(Mutex::new(Vault { cache: None, marker: data_dir.join(VAULT_MARKER), waited: false }))
     }
 

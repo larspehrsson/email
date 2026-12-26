@@ -5,6 +5,7 @@ import { accountMarks, type AccountMark } from './lib/accountMarks';
 import { loadPref, savePref } from './lib/format';
 import { localSetting, onChanged, onUnlessOff, tellChanged } from './lib/settings';
 import { isComposeWindow } from './lib/windows';
+import { showReader } from './lib/phone';
 import { googleStatus, syncGoogle } from './lib/googleContacts';
 import { showToast } from './components/Toast';
 import { t } from './locales';
@@ -818,6 +819,7 @@ export async function initApp(): Promise<void> {
     }),
     events.onOpenMessage(({ folderId, id, gone }) => {
       revealMessage(folderId, id);
+      if (id != null && !gone) showReader();
       if (gone) showToast({ kind: 'ok', text: t('messageList.gone') });
     }),
   ];

@@ -473,7 +473,7 @@ impl std::error::Error for CutOff {}
 /// Status, head and body of an HTTP/1.1 response (plain or chunked). One shorter than its
 /// Content-Length, or without its last (empty) chunk, is `CutOff`. An answer that gives neither
 /// ends with the connection, so there's no telling: it's taken as it is.
-fn parse_response(raw: &[u8]) -> Result<(u16, String, Vec<u8>)> {
+pub(crate) fn parse_response(raw: &[u8]) -> Result<(u16, String, Vec<u8>)> {
     let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| anyhow!("incomplete answer"))?;
     let head = String::from_utf8_lossy(&raw[..split]).to_string();
     let mut body = raw[split + 4..].to_vec();

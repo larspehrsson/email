@@ -38,7 +38,7 @@ import { fmtSize, loadPref, savePref, smartDate } from '../lib/format';
 import { AccountDot } from './FolderSwitcher';
 import { SignaturesSection } from './SignatureSettings';
 import { SendAsGroup } from './SendAs';
-import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateStatus, watchUpdateStatus } from '../lib/updates';
+import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateAsks, updateStatus, updateWaiting, watchUpdateStatus } from '../lib/updates';
 import { AiSection } from './AiSettings';
 import { platform } from '../lib/platform';
 import { phone } from '../lib/phone';
@@ -1401,7 +1401,7 @@ function GeneralSection() {
             <Choice
               checked={autoUpdates()}
               onChange={setAutoUpdates}
-              label={t('settings.general.lookForUpdates')}
+              label={t(updateAsks() ? 'settings.general.lookOnly' : 'settings.general.lookForUpdates')}
               note={t('settings.general.updatesNote')}
             />
           </Field>
@@ -1545,7 +1545,9 @@ function updateText(): string {
   const s = updateStatus();
   if (!s) return '';
   if (s.checking) return t('settings.troubleshooting.update.checking');
+  if (s.downloading != null) return t('settings.troubleshooting.update.downloading', { version: s.offered ?? '', percent: s.downloading });
   if (s.ready) return t('settings.troubleshooting.update.ready', { version: s.ready });
+  if (s.offered) return t('settings.troubleshooting.update.offered', { version: s.offered });
   if (s.error) return t('settings.troubleshooting.update.error', { error: s.error });
   if (s.checked) return t('settings.troubleshooting.update.upToDate', { when: smartDate(s.checked) });
   return t('settings.troubleshooting.update.schedule');
@@ -1569,7 +1571,7 @@ function TroubleshootingSection() {
         >
           <label class="st-check">
             <input type="checkbox" checked={autoUpdates()} onChange={(e) => setAutoUpdates(e.currentTarget.checked)} />
-            {t('settings.general.lookForUpdates')}
+            {t(updateAsks() ? 'settings.general.lookOnly' : 'settings.general.lookForUpdates')}
           </label>
         </Show>
       </Field>
@@ -1577,15 +1579,15 @@ function TroubleshootingSection() {
         <Field label="">
           <span class="st-muted st-update-state">{updateText()}</span>
           <Show
-            when={updateStatus()?.ready}
+            when={updateWaiting()}
             fallback={
               <button class="link-btn st-field-action" disabled={!!updateStatus()?.checking} onClick={() => void checkForUpdate()}>
                 {t('settings.troubleshooting.checkNow')}
               </button>
             }
           >
-            <button class="link-btn st-field-action" onClick={act(() => restartToUpdate())}>
-              {t('settings.troubleshooting.restart')}
+            <button class="link-btn st-field-action" disabled={updateStatus()?.downloading != null} onClick={act(() => restartToUpdate())}>
+              {t(updateAsks() ? 'settings.troubleshooting.install' : 'settings.troubleshooting.restart')}
             </button>
           </Show>
         </Field>

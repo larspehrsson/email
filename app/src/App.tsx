@@ -9,6 +9,7 @@ import {
   onAccountAdded,
   searchActive,
   searchQuery,
+  setSearchQuery,
   searchScopeNow,
   searchFieldsNow,
   searchTrashNow,
@@ -84,6 +85,8 @@ import { MultiPane } from './components/MultiPane';
 import { openSource, SourceHost } from './components/SourceView';
 import { printConversation, printMessage } from './components/BodyMenu';
 import { DRAG, platform } from './lib/platform';
+import { backCloses, hideReader, phone, reading, showReader } from './lib/phone';
+import { PhoneBackBar, PhoneCompose, PhoneTabs } from './components/PhoneBar';
 import { t } from './locales';
 
 const SIDEBAR = { min: 180, max: 420, def: 236 };
@@ -307,6 +310,12 @@ export function App() {
     onCleanup(() => void un.then((f) => f()));
   });
 
+  // A phone: Back closes what's open over the list, then a search. Another folder or view has its
+  // list first.
+  backCloses(reading, hideReader);
+  backCloses(searchActive, () => setSearchQuery(''));
+  createEffect(on([mainView, selectedFolderId], hideReader, { defer: true }));
+
   const folder = createMemo(() => folderById(selectedFolderId()));
 
   // Quick search: debounce typing into a spec; the results view stays mounted while a query
@@ -362,6 +371,7 @@ export function App() {
       return;
     }
     flushReader(); // a reader switch still pending: do it now, so focus lands in the right one
+    showReader();
     // Focus the reader so Space / arrows scroll the body; iframe takes focus if present.
     if (readerEl?.classList.contains('conv-scroll') && readerEl.isConnected) {
       readerEl.focus();
@@ -396,7 +406,7 @@ export function App() {
       <Match when={true}>
         <div
           class="app"
-          classList={{ 'rail-mode': sidebarMode() === 'rail', 'with-sender': senderPane() && !contacts(), 'view-contacts': contacts(), 'list-aside': listAside() }}
+          classList={{ 'rail-mode': sidebarMode() === 'rail', 'with-sender': senderPane() && !contacts() && !phone(), 'view-contacts': contacts(), 'list-aside': listAside(), 'phone-reading': reading() }}
           style={{ '--sidebar-w': `${sidebarMode() === 'rail' ? RAIL_W : sidebarW()}px`, '--list-w': `${listAside() ? 0 : listW()}px` }}
         >
           <div class="pane pane-sidebar">
@@ -477,6 +487,9 @@ export function App() {
             />
           </div>
           <div class="pane pane-reader">
+            <Show when={phone()}>
+              <PhoneBackBar />
+            </Show>
             <Show
               when={multiPicked()}
               fallback={
@@ -490,7 +503,9 @@ export function App() {
             <Show when={findOpen() && !multiPicked() && !contacts()}>
               <FindBar />
             </Show>
-            <AttachmentToast />
+            <Show when={!phone()}>
+              <AttachmentToast />
+            </Show>
             {/* The contact chosen, over the message (kept as it is underneath). */}
             <Show when={contacts()}>
               <div class="reader-layer contacts-card-layer">
@@ -498,7 +513,13 @@ export function App() {
               </div>
             </Show>
           </div>
-          <Show when={senderPane() && !contacts()}>
+          <Show when={phone()}>
+            <PhoneTabs />
+            <PhoneCompose />
+            {/* Over the list and what's open from it, whichever is showing. */}
+            <AttachmentToast />
+          </Show>
+          <Show when={senderPane() && !contacts() && !phone()}>
             <div class="pane pane-sender">
               <SenderPane />
             </div>

@@ -1,0 +1,136 @@
+//! What the app asks of Android itself, through a small plugin in the Android project
+//! (`gen/android/…/PhonePlugin.kt`): opening and saving files, installing an update, its clock
+//! setting, notifications, and running on while another app is in front. The page can't call it.
+
+use serde::{Deserialize, Serialize};
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::plugin::{PluginHandle, TauriPlugin};
+use tauri::{AppHandle, Manager, Wry};
+
+struct Phone(PluginHandle<Wry>);
+
+#[derive(Serialize)]
+struct NoArgs {}
+
+#[derive(Serialize)]
+struct FileArgs<'a> {
+    path: &'a str,
+}
+
+#[derive(Serialize)]
+struct CopyArgs<'a> {
+    uri: &'a str,
+    dir: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Notice {
+    title: String,
+    body: String,
+    folder_id: i64,
+    message_id: Option<i64>,
+    sound: bool,
+}
+
+#[derive(Serialize)]
+struct OnOpened {
+    handler: Channel,
+}
+
+/// The notification tapped.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Opened {
+    folder_id: i64,
+    message_id: Option<i64>,
+}
+
+pub fn init() -> TauriPlugin<Wry> {
+    tauri::plugin::Builder::new("phone")
+        .setup(|app, api| {
+            let handle = api.register_android_plugin("dev.mailclient.desktop", "PhonePlugin")?;
+            app.manage(Phone(handle));
+            Ok(())
+        })
+        .build()
+}
+
+fn ask<T: serde::de::DeserializeOwned>(app: &AppHandle, what: &str, args: impl Serialize) -> Result<T, String> {
+    app.state::<Phone>().0.run_mobile_plugin(what, args).map_err(|e| e.to_string())
+}
+
+/// Tell `f` which folder and message a tapped notification is about.
+pub fn on_opened(app: &AppHandle, f: impl Fn(i64, Option<i64>) + Send + Sync + 'static) {
+    let handler = Channel::new(move |event| {
+        if let InvokeResponseBody::Json(json) = event {
+            if let Ok(o) = serde_json::from_str::<Opened>(&json) {
+                f(o.folder_id, o.message_id);
+            }
+        }
+        Ok(())
+    });
+    if let Err(e) = ask::<()>(app, "onOpened", OnOpened { handler }) {
+        tracing::warn!("listening for tapped notifications: {e}");
+    }
+}
+
+/// Go on while another app is in front (from here on: with an account to watch, or a sign-in in
+/// the browser to wait for). Asks once whether notifications may show.
+pub fn keep_running(app: &AppHandle) {
+    if let Err(e) = ask::<()>(app, "keepRunning", NoArgs {}) {
+        tracing::warn!("running on in the background: {e}");
+    }
+}
+
+pub fn notify(app: &AppHandle, title: String, body: String, folder_id: i64, message_id: Option<i64>, sound: bool) {
+    if let Err(e) = ask::<()>(app, "notify", Notice { title, body, folder_id, message_id, sound }) {
+        tracing::warn!("showing a notification: {e}");
+    }
+}
+
+/// Android's clock setting (Settings › System › Date & time): 24-hour or not. None: no answer.
+pub fn is_24_hour(app: &AppHandle) -> Option<bool> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Clock {
+        is_24_hour: bool,
+    }
+    ask::<Clock>(app, "clock", NoArgs {}).map_err(|e| tracing::warn!("asking for the clock setting: {e}")).ok().map(|c| c.is_24_hour)
+}
+
+pub fn open_file(app: &AppHandle, path: &std::path::Path) -> Result<(), String> {
+    ask(app, "openFile", FileArgs { path: &path.to_string_lossy() })
+}
+
+/// Open Android's installer on a new version of the app, its signature checked (`updater`).
+pub fn install(app: &AppHandle, path: &std::path::Path) -> Result<(), String> {
+    ask(app, "installUpdate", FileArgs { path: &path.to_string_lossy() })
+}
+
+/// Save to the phone's Downloads, through a file in the app's cache: what it's called there.
+pub fn save_to_downloads(app: &AppHandle, name: &str, data: &[u8]) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct Saved {
+        name: String,
+    }
+    let dir = crate::make_opened_attachments_dir(app)?.join("saving");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = crate::write_unique(&dir, name, data)?;
+    let saved = ask::<Saved>(app, "saveToDownloads", FileArgs { path: &path.to_string_lossy() });
+    let _ = std::fs::remove_file(&path);
+    saved.map(|s| format!("Downloads/{}", s.name)).map_err(|e| format!("Couldn't save {name} to Downloads: {e}"))
+}
+
+pub fn show_downloads(app: &AppHandle) -> Result<(), String> {
+    ask(app, "showDownloads", NoArgs {})
+}
+
+/// A file chosen in Android's picker (`content://…`), as a file of the app's own in `dir`.
+pub fn copy_in(app: &AppHandle, uri: &str, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    #[derive(Deserialize)]
+    struct Copied {
+        path: std::path::PathBuf,
+    }
+    ask::<Copied>(app, "copyIn", CopyArgs { uri, dir: &dir.to_string_lossy() }).map(|c| c.path)
+}

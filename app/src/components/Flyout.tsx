@@ -1,5 +1,6 @@
-import { createEffect, on, onCleanup, onMount } from 'solid-js';
+import { createEffect, on, onCleanup, onMount, Show } from 'solid-js';
 import { flyout, RAIL_W, setFlyout } from '../lib/layout';
+import { backCloses, phone } from '../lib/phone';
 import { folderById, selectedFolderId } from '../state';
 import { msgDrag } from '../lib/messageDrag';
 import { Sidebar } from './Sidebar';
@@ -11,6 +12,8 @@ import { Sidebar } from './Sidebar';
 export function Flyout(props: { width: number }) {
   let el!: HTMLDivElement;
   const close = () => setFlyout(false);
+
+  backCloses(() => true, close);
 
   // Another folder opened closes it (picking one in it does too, the open one as well: Sidebar).
   createEffect(on(selectedFolderId, close, { defer: true }));
@@ -27,7 +30,7 @@ export function Flyout(props: { width: number }) {
     }
     // The rail's own buttons toggle/switch the flyout themselves.
     const inside = (t: EventTarget | null) =>
-      t instanceof Element && !!t.closest('.flyout, .rail, .modal-backdrop, .sync-popover, .move-picker, .view-menu');
+      t instanceof Element && !!t.closest('.flyout, .flyout-scrim, .rail, .modal-backdrop, .sync-popover, .move-picker, .view-menu');
     const onDown = (e: MouseEvent) => {
       if (inside(e.target)) return;
       // A press on a message row may become a drag into the flyout: decide on release.
@@ -68,8 +71,14 @@ export function Flyout(props: { width: number }) {
   });
 
   return (
-    <div class="flyout" ref={el} style={{ left: `${RAIL_W}px`, width: `${props.width}px` }}>
-      <Sidebar flyout />
-    </div>
+    <>
+      {/* A phone: a tap beside it only closes it, and doesn't reach what it's over. */}
+      <Show when={phone()}>
+        <div class="flyout-scrim" aria-hidden="true" onClick={close} />
+      </Show>
+      <div class="flyout" ref={el} style={phone() ? { left: '0', width: 'min(330px, 86%)' } : { left: `${RAIL_W}px`, width: `${props.width}px` }}>
+        <Sidebar flyout />
+      </div>
+    </>
   );
 }

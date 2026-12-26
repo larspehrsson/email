@@ -1367,7 +1367,7 @@ pub(crate) mod tests {
         assert_eq!(safe_file_name("a\u{0}b?.pdf"), "a_b_.pdf");
         assert_eq!(safe_file_name(""), "attachment");
         assert!(is_openable("Report.PDF") && !is_openable("setup.exe") && !is_openable("run.command"));
-        for risky in ["a.msc", "b.url", "c.iso", "d.html", "e.svg", "f.docm", "g.xlsm", "h.chm", "i.scf", "j.application", "noext", "k.dmg", "l.deb"] {
+        for risky in ["a.msc", "b.url", "c.iso", "d.html", "e.svg", "f.docm", "g.xlsm", "h.chm", "i.scf", "j.application", "noext", "k.dmg", "l.deb", "m.apk"] {
             assert!(!is_openable(risky), "{risky}");
         }
         for fine in ["photo.JPG", "notes.docx", "data.csv", "clip.mov", "invite.ics"] {

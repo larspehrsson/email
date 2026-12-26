@@ -3,6 +3,7 @@ import { errorMessage, type Addr, type ThreadSummary } from '../api';
 import { t } from '../locales';
 import { chatAccount, chats, nameChat } from '../lib/chats';
 import { smartDate } from '../lib/format';
+import { showReader } from '../lib/phone';
 import { chatsAccount, selectedThreadId, selectThread } from '../state';
 import { promptDialog } from './Actions';
 import { Avatar } from './Avatar';
@@ -111,7 +112,10 @@ export function ChatList(props: { aside?: boolean }) {
               data-tid={c.id}
               role="option"
               aria-selected={selectedThreadId() === c.id}
-              onClick={() => pick(c)}
+              onClick={() => {
+                pick(c);
+                showReader();
+              }}
               onDblClick={() => opener()}
               onContextMenu={(e) => openContextMenu(e, [{ label: t('chat.rename'), run: () => renameChat(c) }], e.currentTarget)}
             >

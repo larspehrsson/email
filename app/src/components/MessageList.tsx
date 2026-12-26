@@ -65,6 +65,7 @@ import {
   type QuickFilter,
 } from '../state';
 import { platform } from '../lib/platform';
+import { phone } from '../lib/phone';
 import { ChevronIcon, ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, ShieldAlertIcon, StarFilledIcon, TrashIcon } from './Icons';
 import { confirmDialog, useRowMenu, type ActionTarget } from './Actions';
 import { pickedInfo, pickedTarget, pickedTargetShown, type Picked, type PickedRows } from './MultiPane';
@@ -1695,6 +1696,10 @@ export function MessageList(props: {
                         onClick: dragItems ? choose : undefined,
                       });
                     }
+                  }}
+                  // A phone: a tap opens it over the list (chosen as it was pressed, above).
+                  onClick={(e) => {
+                    if (phone() && !e.shiftKey && !modKey(e)) props.onOpen();
                   }}
                   onDblClick={() => props.onOpen()}
                   onContextMenu={(e) => {

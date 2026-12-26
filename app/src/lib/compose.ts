@@ -678,8 +678,12 @@ export { compose };
 
 /** Load this window's draft. */
 export async function loadDraft(): Promise<void> {
-  if (composeDraftId == null) return;
-  const { reopened, ...was } = (await api.openDraft(composeDraftId)) as ComposeState;
+  const id = composeDraftId;
+  if (id == null) return;
+  const { reopened, ...was } = (await api.openDraft(id)) as ComposeState;
+  // (On a phone: closed again meanwhile. It mustn't be taken back then.)
+  if (composeDraftId !== id) return;
+  forgetLast();
   if (!reopened && (was.edited || was.replaces != null || was.takingBack != null)) opened = was;
   // A chat's draft (#164) is an ordinary reply here: the chat leaves it alone once it's been
   // saved from this window.
@@ -811,6 +815,16 @@ export async function saveNow(): Promise<void> {
   } catch (e) {
     console.warn('saving draft', e);
   }
+}
+
+/** On a phone one window has one message after another: nothing of the last one's is left, or this
+ *  one would count as sent already. */
+function forgetLast() {
+  clearTimeout(saveTimer);
+  saving = takingDone = Promise.resolve();
+  changedHere = tookBack = sending = left = false;
+  opened = asItWas = null;
+  setTaking(null);
 }
 
 /** Attach files (each once). */

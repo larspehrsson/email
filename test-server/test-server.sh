@@ -33,7 +33,8 @@ certs() {
     -keyout "$DIR/ca.key" -out "$DIR/ca.crt" 2>/dev/null
   openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout "$DIR/tls.key" -out "$DIR/tls.csr" 2>/dev/null
   printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$DIR/ext.cnf"
-  openssl x509 -req -in "$DIR/tls.csr" -CA "$DIR/ca.crt" -CAkey "$DIR/ca.key" -CAcreateserial -days 3650 \
+  # 800 days: iOS and macOS take a server's certificate for 825 at most
+  openssl x509 -req -in "$DIR/tls.csr" -CA "$DIR/ca.crt" -CAkey "$DIR/ca.key" -CAcreateserial -days 800 \
     -extfile "$DIR/ext.cnf" -out "$DIR/tls.crt" 2>/dev/null
   chmod 644 "$DIR/tls.key"   # read by the containers' own users
 }

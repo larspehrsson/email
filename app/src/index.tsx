@@ -6,6 +6,7 @@ import { isComposeWindow, isPrintWindow, isSettingsWindow } from './lib/windows'
 import { limitNativeMenu } from './lib/nativeMenu';
 import { followPointerInMenus } from './lib/menuHighlight';
 import './styles.css';
+import './phone.css';
 
 limitNativeMenu();
 followPointerInMenus();
