@@ -14990,6 +14990,140 @@ describe('on a phone', () => {
     }
   });
 
+  test('one message after another: each is sent, kept or let go of for itself', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'android', init: () => localStorage.setItem('send.undoSeconds', '0') });
+    try {
+      const composer = page.locator('.phone-compose');
+      const write = async (subject) => {
+        await page.locator('.search-compose').tap();
+        await composer.locator('.cmp-to input').first().fill('jane.doe@example.org');
+        await composer.locator('.cmp-subject').fill(subject);
+      };
+      const folder = async (name) => {
+        await page.locator('.phone-menu').tap();
+        await page.locator('div.flyout .folder', { hasText: name }).first().tap();
+        await page.locator('div.flyout').waitFor({ state: 'detached' });
+      };
+      for (const subject of ['Lunch on Friday', 'Lunch on Saturday']) {
+        await write(subject);
+        await composer.locator('.cmp-send').tap();
+        await composer.waitFor({ state: 'detached' });
+      }
+      // Kept as a draft, with what was written.
+      await write('Lunch on Sunday');
+      await page.goBack();
+      await page.locator('.cmp-close .btn.primary').tap();
+      await composer.waitFor({ state: 'detached' });
+      // Nothing written: nothing to ask, whatever came before.
+      await page.locator('.search-compose').tap();
+      await composer.locator('.cmp-fields').waitFor();
+      await page.goBack();
+      await composer.waitFor({ state: 'detached' });
+      await listOnTop(page);
+      await folder(/^Sent/);
+      for (const subject of ['Lunch on Friday', 'Lunch on Saturday']) await page.locator('.folder-layer .row', { hasText: subject }).waitFor();
+      await folder(/^Drafts/);
+      const draft = page.locator('.folder-layer .row', { hasText: 'Lunch on' });
+      await draft.waitFor();
+      assert.match(await draft.innerText(), /Lunch on Sunday/, 'the one draft');
+      // Changed, and the changes let go of: as it was.
+      await draft.tap();
+      await composer.locator('.cmp-subject').fill('Lunch on Monday');
+      await page.goBack();
+      await page.getByRole('button', { name: 'Discard changes' }).tap();
+      await composer.waitFor({ state: 'detached' });
+      await draft.filter({ hasText: 'Lunch on Sunday' }).waitFor();
+      await listOnTop(page);
+      assert.equal(await page.evaluate(() => history.state?.layers ?? 0), 0, 'nothing left for Back to close');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('sent later: when it goes is there in full and nothing moves as it does; Back while it\'s edited puts it back', async () => {
+    const { page, errors, close } = await open({
+      threaded: false,
+      viewport: PHONE,
+      platform: 'android',
+      init: `localStorage.setItem('mock.takeBackDelay', '300'); localStorage.setItem('send.undoSeconds', '1'); if (!localStorage.getItem('mock.scheduled')) localStorage.setItem('mock.scheduled', JSON.stringify({ 7: { request: {
+        accountId: 1, to: [{ name: 'Jane Doe', addr: 'jane.doe@example.org' }], cc: [], bcc: [], subject: 'Lunch on Friday',
+        html: '<p>Are you free?</p>', attachments: [], replyingTo: null, forwarding: null, draft: null }, sendAt: Date.now() + 86400_000, elsewhere: true } }));`,
+    });
+    try {
+      const composer = page.locator('.phone-compose');
+      const banner = page.locator('.scheduled-banner');
+      const when = banner.locator('.scheduled-when');
+      await page.locator('.phone-menu').tap();
+      await page.locator('div.flyout .folder', { hasText: /^Drafts/ }).first().tap();
+      const row = page.locator('.folder-layer .row', { hasText: 'Lunch on Friday' });
+      await row.tap();
+      await banner.getByRole('button', { name: 'Edit' }).waitFor();
+      await page.waitForTimeout(300);
+      const goes = /^Goes out Wed, Oct 14 at 9:41\sAM$/;
+      assert.match(await when.innerText(), goes);
+      assert.equal(await when.evaluate((e) => e.scrollWidth > e.clientWidth), false, 'nothing of it is cut off');
+      const before = await banner.boundingBox();
+      for (const b of await banner.getByRole('button').all()) {
+        const { x, width } = await b.boundingBox();
+        assert.ok(x >= 0 && x + width <= PHONE.width, 'each button is on the screen');
+      }
+      // Twice: the second isn't taken for the first, already closed. Its line keeps its height.
+      for (let i = 0; i < 2; i++) {
+        await banner.getByRole('button', { name: 'Edit' }).tap();
+        const line = composer.locator('.cmp-unscheduled');
+        await line.getByText('Taking it off the schedule…').waitFor();
+        const { height } = await line.boundingBox(); // (rounded: it slides in)
+        await line.getByText('Not scheduled while you edit it.').waitFor();
+        assert.equal(Math.round((await line.boundingBox()).height), Math.round(height));
+        assert.equal(await line.locator('.cmp-unscheduled-what').evaluate((e) => e.scrollWidth > e.clientWidth), false);
+        await page.locator('.reader').getByRole('button', { name: 'Edit draft' }).waitFor(); // (under it, the draft it is now)
+        await page.goBack();
+        await composer.waitFor({ state: 'detached' });
+        await banner.getByRole('button', { name: 'Edit' }).waitFor();
+        assert.match(await when.innerText(), goes, 'scheduled as it was');
+      }
+      await banner.getByRole('button', { name: 'Send now' }).tap();
+      await banner.getByText('Sending…').waitFor();
+      assert.deepEqual(await banner.boundingBox(), before, 'the same place and size');
+      await banner.waitFor({ state: 'detached' });
+      assert.equal(await row.count(), 0, 'sent');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a reply on a narrow phone: which it is, the trash and Send beside each other, whatever the language', async () => {
+    for (const lang of ['en', 'de']) {
+      const { page, errors, close } = await open({
+        threaded: false,
+        viewport: { width: 360, height: 760 },
+        platform: 'android',
+        init: `localStorage.setItem('ui.language', JSON.stringify('${lang}'))`,
+      });
+      try {
+        await page.locator('.folder-layer .row').first().tap();
+        await page.waitForSelector('.phone-back');
+        await page.waitForTimeout(300);
+        await page.locator('.reader button', { has: page.locator('svg') }).and(page.locator('[aria-label^="Reply all"], [aria-label^="Allen antworten"]')).first().tap();
+        const bar = page.locator('.phone-compose .cmp-bar');
+        await bar.locator('.cmp-mode').waitFor();
+        await page.waitForTimeout(300);
+        let right = 0;
+        for (const part of ['.cmp-back', '.cmp-mode', '.cmp-actions > .icon-btn', '.cmp-send', '.cmp-send-later']) {
+          const { x, width } = await bar.locator(part).boundingBox();
+          assert.ok(x >= right, `${lang}: ${part} starts where what's before it has ended`);
+          right = x + width;
+        }
+        assert.ok(right <= 360, `${lang}: all on the screen`);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
   test('a dialog opened from Settings, which closes for it, closes with Back too', async () => {
     const { page, errors, close } = await open({ threaded: false, viewport: PHONE });
     try {

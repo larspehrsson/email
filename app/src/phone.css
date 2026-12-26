@@ -194,6 +194,36 @@ html.phone .toast-host {
 html.phone .cmp-hint {
   display: none;
 }
+/* Reply | Reply all: the other one by its icon, and the chosen one's name gives way, so there's room
+   for Send and what's beside it */
+html.phone .cmp-mode {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+html.phone .cmp-mode button {
+  flex: none;
+  padding: 0 12px;
+}
+html.phone .cmp-mode button:not(.on) {
+  gap: 0;
+  font-size: 0;
+}
+html.phone .cmp-mode button.on {
+  flex: 0 1 auto;
+  min-width: 38px;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.phone .cmp-mode .on svg {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+html.phone .cmp-bar .cmp-actions {
+  flex: none;
+  margin-left: auto;
+}
 html.phone .cmp-toolbar {
   flex-wrap: nowrap;
   overflow-x: auto;
@@ -209,6 +239,18 @@ html.phone .modal-backdrop {
 }
 html.phone .modal-backdrop:has(> .modal.settings) {
   padding: 0;
+}
+/* three buttons, a line each: the one to choose first, the one that throws away last */
+@media (max-width: 500px) {
+  html.phone .modal.confirm.cmp-close {
+    width: min(340px, 100%);
+  }
+  html.phone .cmp-close-btns {
+    flex-flow: column-reverse nowrap;
+  }
+  html.phone .cmp-close-gap {
+    flex: none;
+  }
 }
 html.phone .modal.settings {
   width: 100%;
@@ -280,6 +322,32 @@ html.phone .unsent-why {
   /* (one line's place, before it's there) */
   min-height: 1lh;
   margin-right: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* when it's to be sent, in full, and what can be done about that under it: as much room once it
+   goes, and there's less to say */
+html.phone .scheduled-banner {
+  flex-wrap: wrap;
+  align-content: center;
+  row-gap: 4px;
+  min-height: calc(2lh + 18px);
+  padding: 7px 16px;
+}
+html.phone .scheduled-when {
+  flex: 1 0 calc(100% - 20px);
+  margin-right: 0;
+}
+html.phone .scheduled-when + .link-btn {
+  margin-left: 18px;
+}
+/* in the composer: two lines from the start, as it says more once it's off the schedule */
+html.phone .cmp-unscheduled {
+  margin: 10px 16px 4px;
+}
+html.phone .cmp-unscheduled-what {
+  min-height: 2lh;
+  align-content: center;
   white-space: normal;
   overflow-wrap: anywhere;
 }

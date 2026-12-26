@@ -105,8 +105,10 @@ let askCompose: (() => Promise<boolean>) | undefined;
 /** Close the message being written on a phone, as a compose window's close button does. False:
  *  it stays open after all. */
 export async function askToCloseCompose(): Promise<boolean> {
-  if (composeHere() == null) return true;
-  if (askCompose && !(await askCompose())) return false;
+  const id = composeHere();
+  if (id == null) return true;
+  // (The composer closes itself, once it's settled what becomes of the message.)
+  if (askCompose && !(await askCompose())) return composeHere() !== id;
   await closeThisWindow();
   return true;
 }
