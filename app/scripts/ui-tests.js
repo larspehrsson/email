@@ -8777,7 +8777,8 @@ describe('notifications of each account', () => {
       const grays = (a) => a.locator('.badge').evaluateAll((els) => els.map((e) => e.classList.contains('muted')));
       const teamGray = await grays(team);
       assert.ok(teamGray.length > 0 && teamGray.every(Boolean), `gray: ${teamGray}`);
-      assert.ok((await grays(acct('john.doe@example.com'))).every((g) => !g), 'the other accounts not');
+      // (But for Drafts, gray in any account.)
+      assert.equal((await grays(acct('john.doe@example.com'))).filter(Boolean).length, 1, 'the other accounts not');
       // N from another account passes it by.
       await page.locator('.folder-layer .list-scroll').focus();
       await page.keyboard.press('n');
@@ -10791,6 +10792,19 @@ describe('a message that failed to send', () => {
       await draftsOf(page).click();
       await page.locator('.folder-layer .row').first().waitFor();
       assert.equal(await page.locator('.folder-layer .row', { hasText: 'Lunch on Friday' }).count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Drafts\' count is gray, as it isn\'t new mail; the Inbox\'s isn\'t', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await draftsOf(page).locator('.badge').waitFor();
+      assert.equal(await draftsOf(page).locator('.badge.muted').count(), 1);
+      const inbox = page.locator('.sidebar .account').first().locator('.folder', { hasText: /^Inbox/ }).first();
+      assert.equal(await inbox.locator('.badge:not(.muted)').count(), 1);
       assert.deepEqual(errors, []);
     } finally {
       await close();

@@ -5000,7 +5000,7 @@ html.macos .rail-top {
 .rail-btn.on {
   background: var(--sidebar-sel);
 }
-/* A muted account's counts (#110): there, but not asking for attention. The gray is laid on the
+/* A muted account's counts (#110), and Drafts': there, but not asking for attention. The gray is laid on the
    sidebar's color so it stays solid where a folded account's count sits over its letter. */
 .badge.muted,
 .rail-badge.muted {
