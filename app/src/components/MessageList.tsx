@@ -4,7 +4,8 @@ import { api, type Account, type Addr, type Folder, type ListSort, type MessageS
 import { createPagedList } from '../lib/messageList';
 import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
-import { clock, dayStart, fmtNum, fmtSize, longDate, rowDate } from '../lib/format';
+import { fmtWake } from './Snooze';
+import { clock, dayStart, fmtNum, fmtSendAt, fmtSize, longDate, rowDate } from '../lib/format';
 import {
   datePeriods,
   insertRow,
@@ -162,10 +163,22 @@ function Hl(props: { text: string; re: RegExp | null }) {
   );
 }
 
-/** "Sending…" / "Not sent" in place of the date for our own outgoing mail. */
-export function SendState(props: { m: { sending: boolean; sendFailed: boolean }; fallback: JSX.Element; class?: string }) {
+/** "Sending…" / "Not sent" in place of the date for our own outgoing mail, or when it goes out
+ *  (sent later, #26). */
+export function SendState(props: { m: { sending: boolean; sendFailed: boolean; sendAt?: number | null }; fallback: JSX.Element; class?: string }) {
   return (
-    <Show when={props.m.sending || props.m.sendFailed} fallback={props.fallback}>
+    <Show
+      when={props.m.sending || props.m.sendFailed}
+      fallback={
+        <Show when={props.m.sendAt} fallback={props.fallback}>
+          {(at) => (
+            <span class={`send-state scheduled ${props.class ?? 'row-date'}`} title={t('sendLater.goesOut', { when: fmtSendAt(at()) })}>
+              {t('sendLater.sends', { when: fmtWake(at()) })}
+            </span>
+          )}
+        </Show>
+      }
+    >
       <span class={`send-state ${props.class ?? 'row-date'}`} classList={{ failed: props.m.sendFailed }}>
         {props.m.sendFailed ? t('messageList.notSent') : t('messageList.sending')}
       </span>

@@ -124,6 +124,24 @@ const SCENES = [
     },
   },
   {
+    // Send later (#26): its menu beside Send, in a compose window.
+    name: 'send-later',
+    async run({ page, context, shot }) {
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('c');
+      const w = await popup;
+      await w.locator('.cmp-editor .ProseMirror').waitFor();
+      await w.locator('.cmp-to input').first().fill('jane.doe@example.org');
+      await w.keyboard.press('Enter');
+      await w.locator('#cmp-subject').fill('Lunch on Friday');
+      await w.locator('.cmp-editor .ProseMirror').click();
+      await w.keyboard.type('Hi Jane, are you free for lunch on Friday?');
+      await w.getByRole('button', { name: 'Send later' }).click();
+      await w.locator('.snooze-menu').waitFor();
+      await shot(w);
+    },
+  },
+  {
     // A message that couldn't be sent: Sent's red badge, and why, with Send again and Edit.
     name: 'unsent',
     async run({ page, shot }) {

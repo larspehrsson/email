@@ -779,6 +779,37 @@ export const en = {
     /** The day and time chosen. */
     dayAt: '{day} at {time}',
   },
+  /** Send later (#26): the menu beside Send, and a message waiting for its time in Drafts. */
+  sendLater: {
+    title: 'Send later',
+    /** Takes the day and time chosen. */
+    schedule: 'Schedule',
+    /** At the menu's foot. */
+    note: 'Email has to be open then, on any of your computers. If not, it goes out the next time you open it.',
+    /** The time it had, taken back to edit. */
+    asBefore: 'As before',
+    /** Once the compose window has closed. */
+    scheduled: 'Scheduled for {when}',
+    /** In the list, in the date's place. */
+    sends: 'Sends {when}',
+    /** Over the message, with what can be done about it. */
+    goesOut: 'Goes out {when}',
+    now: 'Send now',
+    change: 'Change time',
+    /** In the composer, taken back from there. */
+    editing: 'Not scheduled while you edit it.',
+    /** `go`: the button's name. */
+    again: '“{go}” sets it for {when} again.',
+    /** There, while it's taken back; when that didn't work (and why); and when it was gone. */
+    taking: 'Taking it off the schedule…',
+    still: 'It’s still scheduled.',
+    tryAgain: 'Try again',
+    gone: 'It isn’t scheduled any more: it was sent, edited or deleted elsewhere. This is a copy.',
+    /** `composer.hint`, when the button schedules. */
+    hint: '{keys} to schedule · Esc to close',
+    /** Removing the account. */
+    removing: { one: '{count} message to be sent later won’t go out from this computer.', other: '{count} messages to be sent later won’t go out from this computer.' },
+  },
   /** The ☆ in the search results' header: a search into Favorites. */
   saveSearch: {
     add: 'Add search to favorites',

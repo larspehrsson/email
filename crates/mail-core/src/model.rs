@@ -187,9 +187,33 @@ pub struct Folder {
     pub synced_count: u32,
     /// Messages of ours in it that couldn't be sent (`Store::unsent`): Sent's red badge.
     pub unsent: u32,
+    /// Messages of ours in it to be sent later (#26), not at their time yet.
+    pub scheduled: u32,
     /// Raw (modified UTF-7) mailbox name used in IMAP commands.
     #[serde(skip)]
     pub raw_name: String,
+}
+
+/// A message of ours to be sent later (#26).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Scheduled {
+    /// Its queue entry, as the send events name it.
+    pub id: i64,
+    /// Unix seconds.
+    pub send_at: i64,
+}
+
+/// A message to be sent later (#26), taken back to edit.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TakenBack {
+    /// The composer's state, if it was written on this computer.
+    pub draft: Option<serde_json::Value>,
+    /// The message is still in Drafts, as a draft that isn't sent: what's edited replaces it.
+    pub in_drafts: bool,
+    /// The message it answers, for one opened from Drafts.
+    pub replying_to: Option<i64>,
 }
 
 /// Why a message of ours wasn't sent, and what can be done about it.
@@ -227,6 +251,8 @@ pub struct MessageSummary {
     pub sending: bool,
     /// Our message, refused by the server: not sent.
     pub send_failed: bool,
+    /// Our message, to be sent later (#26): then, Unix seconds.
+    pub send_at: Option<i64>,
     /// A draft being written here (open it with `open_draft`).
     pub draft_id: Option<i64>,
     /// Snoozed until then (a reminder still to go off), Unix seconds (see `tags::snooze_keyword`).
@@ -345,6 +371,8 @@ pub struct ThreadSummary {
     /// The newest message is ours, waiting to be sent / refused by the server.
     pub sending: bool,
     pub send_failed: bool,
+    /// The newest message is ours, to be sent later (see `MessageSummary::send_at`).
+    pub send_at: Option<i64>,
     /// The latest snooze time among its messages (see `MessageSummary::snoozed_until`).
     pub snoozed_until: Option<i64>,
     /// Listed in All Mail, Important or Starred: the folder its messages are otherwise in, as
@@ -728,6 +756,9 @@ pub struct SendRequest {
     /// user's choice in Settings, for mail and for a chat's replies; at most `MAX_SEND_DELAY_MS`.
     #[serde(default)]
     pub delay_secs: Option<u32>,
+    /// Send it later (#26): at this time, Unix milliseconds. It waits in Drafts till then.
+    #[serde(default)]
+    pub send_at: Option<i64>,
 }
 
 fn yes() -> bool {

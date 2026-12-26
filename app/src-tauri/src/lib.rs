@@ -2307,6 +2307,30 @@ async fn send_again(core: State<'_, Arc<Core>>, id: i64) -> Res<()> {
     core.send_again(id).map_err(err)
 }
 
+/// When message `id` goes out, if it's to be sent later (#26) and its time hasn't come.
+#[tauri::command]
+async fn scheduled(core: State<'_, Arc<Core>>, id: i64) -> Res<Option<mail_core::model::Scheduled>> {
+    core.scheduled(id).map_err(err)
+}
+
+/// Message `id`, to be sent later (#26), at another time (Unix ms), or now (none): its queue entry.
+#[tauri::command]
+async fn reschedule_send(core: State<'_, Arc<Core>>, id: i64, send_at: Option<i64>) -> Res<Option<i64>> {
+    core.reschedule_send(id, send_at).await.map_err(err)
+}
+
+/// Message `id`, to be sent later, for the composer to show while it's taken back.
+#[tauri::command]
+async fn scheduled_draft(core: State<'_, Arc<Core>>, id: i64) -> Res<mail_core::model::TakenBack> {
+    core.scheduled_draft(id).map_err(err)
+}
+
+/// Take back message `id`, to be sent later, to edit it.
+#[tauri::command]
+async fn edit_scheduled(core: State<'_, Arc<Core>>, id: i64) -> Res<mail_core::model::TakenBack> {
+    core.edit_scheduled(id).await.map_err(err)
+}
+
 #[tauri::command]
 async fn show_log(app: tauri::AppHandle) -> Res<()> {
     let path = app.path().app_log_dir().map_err(|e| e.to_string())?.join(LOG_FILE);
@@ -2623,6 +2647,10 @@ pub fn run() {
             cancel_send,
             unsent,
             send_again,
+            scheduled,
+            reschedule_send,
+            scheduled_draft,
+            edit_scheduled,
             list_tags,
             set_tag,
             delete_tag,

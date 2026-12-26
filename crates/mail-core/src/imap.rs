@@ -1005,6 +1005,97 @@ impl Connection {
         Ok(())
     }
 
+    /// The messages of `folder` with this Message-ID, not marked deleted: UID, keywords, and change
+    /// counter where the server has one. The folder is opened anew, so they're as the server has
+    /// them now: a server may go on showing an open folder as it was.
+    pub async fn waiting(&mut self, folder: &str, message_id: &str) -> Result<Vec<(u32, Vec<String>, Option<u64>)>> {
+        self.select(folder).await?;
+        let query = format!("HEADER Message-ID {}", crate::actions::quote(&format!("<{message_id}>")));
+        let uids: Vec<u32> = self.session.uid_search(query).await?.into_iter().collect();
+        // (An answer cut short by a closed connection looks like none: only a live one proves it.)
+        self.session.noop().await.context("looking for a message: the connection closed")?;
+        if uids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let items = if self.caps.condstore { "(UID FLAGS MODSEQ)" } else { "(UID FLAGS)" };
+        let found: Vec<Fetch> = self.session.uid_fetch(uid_set(&uids), items).await?.try_collect().await?;
+        self.session.noop().await.context("looking for a message: the connection closed")?;
+        let mut out: Vec<(u32, Vec<String>, Option<u64>)> = Vec::new();
+        for f in &found {
+            let Some(uid) = f.uid.filter(|u| uids.contains(u)) else { continue };
+            // (One that changed meanwhile may be told of twice: as last told.)
+            out.retain(|o| o.0 != uid);
+            if f.flags().any(|x| matches!(x, async_imap::types::Flag::Deleted)) {
+                continue;
+            }
+            let marks = f.flags().filter_map(|x| if let async_imap::types::Flag::Custom(k) = x { Some(crate::tags::normalize(&k)) } else { None }).collect();
+            out.push((uid, marks, f.modseq));
+        }
+        Ok(out)
+    }
+
+    /// Add and remove keywords on messages `at` (UID, change counter) of `folder`. Adding to a
+    /// single one leaves it alone if it has changed since (CONDSTORE's UNCHANGEDSINCE).
+    pub async fn mark_waiting(&mut self, folder: &str, at: &[(u32, Option<u64>)], add: &[String], remove: &[String]) -> Result<()> {
+        if at.is_empty() {
+            return Ok(());
+        }
+        self.ensure_selected(folder).await?;
+        let set = uid_set(&at.iter().map(|a| a.0).collect::<Vec<_>>());
+        if !add.is_empty() {
+            let plain = format!("+FLAGS.SILENT ({})", add.join(" "));
+            let mut done = false;
+            if let [(_, Some(changed))] = at {
+                let guarded = format!("(UNCHANGEDSINCE {changed}) {plain}");
+                let r: Result<Vec<Fetch>, _> = async { self.session.uid_store(&set, guarded).await?.try_collect().await }.await;
+                match r {
+                    Ok(_) => done = true,
+                    // A server that doesn't know it after all.
+                    Err(async_imap::error::Error::Bad(e)) => tracing::info!("UNCHANGEDSINCE wasn't taken: {e}"),
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            if !done {
+                let r: Vec<Fetch> = self.session.uid_store(&set, plain).await?.try_collect().await?;
+                drop(r);
+            }
+        }
+        if !remove.is_empty() {
+            let r: Vec<Fetch> = self.session.uid_store(&set, format!("-FLAGS.SILENT ({})", remove.join(" "))).await?.try_collect().await?;
+            drop(r);
+        }
+        Ok(())
+    }
+
+    /// Take messages `uids` out of `folder` for good; on Gmail by way of `trash`, as one only
+    /// taken out of Drafts stays in All Mail.
+    pub async fn remove_waiting(&mut self, folder: &str, trash: Option<&str>, uids: &[u32]) -> Result<()> {
+        if !self.caps.uidplus {
+            return Err(OpRejected("this server can't take one message out of Drafts (it has no UIDPLUS)".into()).into());
+        }
+        self.ensure_selected(folder).await?;
+        let mut uids = uids.to_vec();
+        if let Some(trash) = trash.filter(|_| self.caps.gmail) {
+            // Which they are in Trash: by their Message-ID, read before they go.
+            let heads: Vec<Fetch> = self.session.uid_fetch(uid_set(&uids), "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])").await?.try_collect().await?;
+            let ids: Vec<String> = heads.iter().filter_map(|f| mime::parse_header_block(f.header()?).message_id).collect();
+            self.move_uids(folder, &uids, trash).await?;
+            uids.clear();
+            for id in ids {
+                uids.extend(self.waiting(trash, &id).await?.into_iter().map(|w| w.0));
+            }
+            if uids.is_empty() {
+                return Ok(());
+            }
+        }
+        let set = uid_set(&uids);
+        let r: Vec<_> = self.session.uid_store(&set, "+FLAGS.SILENT (\\Deleted)").await?.try_collect().await?;
+        drop(r);
+        let r: Vec<_> = self.session.uid_expunge(set).await?.try_collect().await?;
+        drop(r);
+        Ok(())
+    }
+
     /// Add a whole message to `folder` (#107: one moved or copied from another account), with
     /// these flags (an IMAP flag list) and its date as the internal date. With `look_first`, its
     /// Message-ID: an APPEND tried before may have got there, so one with that Message-ID and

@@ -79,6 +79,16 @@ export function rowDate(ts: number): string {
   return ts < today && ts >= today - 6 * 86400 ? dayTimeFmt.format(new Date(ts * 1000)) : smartDate(ts);
 }
 
+/** When a message goes out, in full: "Fri, Oct 16 at 8:00 AM". */
+export function fmtSendAt(at: number): string {
+  const d = new Date(at * 1000);
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
+  return t('snooze.dayAt', {
+    day: d.toLocaleDateString(intlLocale, { weekday: 'short', month: 'short', day: 'numeric', year }),
+    time: d.toLocaleTimeString(intlLocale, clock({ hour: 'numeric', minute: '2-digit' })),
+  });
+}
+
 /** A day, written out whichever it is (on paper "Today" says nothing). */
 export function longDay(ts: number): string {
   return longDayFmt.format(new Date(ts * 1000));

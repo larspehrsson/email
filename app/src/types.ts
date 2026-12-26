@@ -87,6 +87,25 @@ export interface Folder {
   syncedCount: number;
   /** messages of ours in it that couldn't be sent (Sent's red badge) */
   unsent: number;
+  /** messages of ours in it to be sent later (#26) */
+  scheduled: number;
+}
+
+/** A message of ours to be sent later (#26): its queue entry, as the send events name it (0: it
+ *  was written on another computer), and when it goes (Unix seconds). */
+export interface Scheduled {
+  id: number;
+  sendAt: number;
+}
+
+/** A message to be sent later, taken back to edit. */
+export interface TakenBack {
+  /** the composer's state, if it was written on this computer */
+  draft: unknown | null;
+  /** the message is still in Drafts, as a draft that isn't sent: what's edited replaces it */
+  inDrafts: boolean;
+  /** the message it answers, for one opened from Drafts */
+  replyingTo: number | null;
 }
 
 /** Why a message of ours wasn't sent: its queue entry (sendAgain, cancelSend), the reason, and
@@ -135,6 +154,8 @@ export interface MessageSummary {
   sending: boolean;
   /** our message, refused by the server: not sent */
   sendFailed: boolean;
+  /** our message (a conversation's newest), to be sent later (#26): then, Unix seconds */
+  sendAt?: number | null;
   /** a draft being written here (open it in a compose window) */
   draftId: number | null;
   /** snoozed until then (a reminder still to go off), Unix seconds */
@@ -565,6 +586,8 @@ export interface ThreadSummary {
   /** the newest message is ours, waiting to be sent / refused by the server */
   sending: boolean;
   sendFailed: boolean;
+  /** our message (a conversation's newest), to be sent later (#26): then, Unix seconds */
+  sendAt?: number | null;
   /** the latest snooze time among its messages, Unix seconds */
   snoozedUntil?: number | null;
   /** Listed in All Mail, Important or Starred: the folder it's otherwise in (shown on its row) */
@@ -704,6 +727,8 @@ export interface SendRequest {
   replaces?: number | null;
   /** send_message: seconds it waits for Undo (0: at once); none: 10. At most 60. */
   delaySecs?: number;
+  /** send_message: send it later (#26), at this time (Unix ms); it waits in Drafts till then */
+  sendAt?: number | null;
   /** a reaction to `replyingTo` (#131): this emoji, in Gmail's format; the core puts what other
    *  mail programs show over `html` (the quote) */
   reaction?: string | null;
@@ -1069,6 +1094,10 @@ export interface CommandMap {
   cancel_send: { args: { id: number }; ret: unknown | null };
   unsent: { args: { id: number }; ret: Unsent | null };
   send_again: { args: { id: number }; ret: void };
+  scheduled: { args: { id: number }; ret: Scheduled | null };
+  reschedule_send: { args: { id: number; sendAt: number | null }; ret: number | null };
+  scheduled_draft: { args: { id: number }; ret: TakenBack };
+  edit_scheduled: { args: { id: number }; ret: TakenBack };
   reply_context: { args: { id: number; mode: ReplyMode }; ret: ReplyContext };
   save_draft: { args: { id: number | null; request: SendRequest }; ret: number };
   open_draft: { args: { id: number }; ret: unknown };

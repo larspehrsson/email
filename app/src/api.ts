@@ -9,6 +9,7 @@ import type {
   ActionResult,
   FolderEmptied,
   Addr,
+  TakenBack,
   UpdateStatus,
   FileInfo,
   NextUnread,
@@ -27,6 +28,7 @@ import type {
   ListFilter,
   SelectionInfo,
   DirectoryPerson,
+  Scheduled,
   Unsent,
   GoogleStatus,
   ContactDetails,
@@ -343,6 +345,14 @@ export const api = {
   unsent: (id: number): Promise<Unsent | null> => call('unsent', { id }),
   /** Send a message that failed again, now (`id`: its queue entry, `Unsent.id`). */
   sendAgain: (id: number): Promise<void> => call('send_again', { id }),
+  /** When message `id` goes out (null: it isn't to be sent later, or its time has come). */
+  scheduled: (id: number): Promise<Scheduled | null> => call('scheduled', { id }),
+  /** Message `id`, to be sent later (#26), at another time (Unix ms), or now (null). */
+  rescheduleSend: (id: number, sendAt: number | null): Promise<number | null> => call('reschedule_send', { id, sendAt }),
+  /** What `editScheduled` will answer, at once and changing nothing: for the composer to show meanwhile. */
+  scheduledDraft: (id: number): Promise<TakenBack> => call('scheduled_draft', { id }),
+  /** Take back message `id`, to be sent later, to edit it (some seconds, for one on the server). */
+  editScheduled: (id: number): Promise<TakenBack> => call('edit_scheduled', { id }),
   /** Reveal the app's log file in the file manager. */
   showLog: (): Promise<void> => call('show_log', undefined),
   messageInFolder: (id: number, folderId: number | null): Promise<boolean> =>

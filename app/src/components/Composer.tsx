@@ -23,14 +23,18 @@ import { accounts } from '../state';
 import {
   addFiles,
   attachedBytes,
+  closeUnchanged,
   compose,
   discardAndClose,
   hasContent,
   isAddress,
+  keepCopy,
   parseAddresses,
   saveAndClose,
   saveNow,
   send,
+  takeBack,
+  taking,
   untouchedQuote,
   updateCompose,
   type ComposeState,
@@ -42,7 +46,9 @@ import { GMAIL_LIMIT } from '../lib/compose';
 import { MOD } from '../lib/shortcuts';
 import { DRAG, platform } from '../lib/platform';
 import { confirmDialog } from './Actions';
-import { CloseIcon, ForwardIcon, HighlighterIcon, LinkIcon, MailIcon, PaperclipIcon, ReplyAllIcon, ReplyIcon, SmileIcon, TableIcon, TrashIcon } from './Icons';
+import { fmtSendAt } from '../lib/format';
+import { SendLaterMenu } from './Snooze';
+import { ChevronIcon, ClockIcon, CloseIcon, ForwardIcon, HighlighterIcon, LinkIcon, MailIcon, PaperclipIcon, ReplyAllIcon, ReplyIcon, SmileIcon, TableIcon, TrashIcon } from './Icons';
 import { AutoHeightFrame } from './AutoHeightFrame';
 import { buildSrcdoc } from './Reader';
 import { fmtSize } from '../lib/format';
@@ -1168,7 +1174,9 @@ export function Composer() {
   const track = (field: 'to' | 'cc' | 'bcc') => (text: string, focus: () => void) => {
     typing[field] = { text, focus };
   };
-  const trySend = () => {
+  const [laterMenu, setLaterMenu] = createSignal<HTMLElement | null>(null);
+  /** `at`: to be sent then (#26), Unix seconds. */
+  const trySend = (at?: number) => {
     let cur = c();
     for (const field of ['to', 'cc', 'bcc'] as const) {
       const typed = typing[field];
@@ -1182,7 +1190,23 @@ export function Composer() {
       }
       cur = { ...cur, [field]: [...cur[field], ...parsed] };
     }
-    void send(cur);
+    void send(cur, at);
+  };
+  // Taken back from being sent later (#26): Send schedules it again for the time it had, until
+  // that has passed.
+  const [clock, setClock] = createSignal(Date.now());
+  createEffect(() => {
+    const left = (c().wasFor ?? 0) * 1000 - Date.now();
+    if (left <= 0) return;
+    // (Looked at again every half minute: timers stand still while the computer sleeps.)
+    const timer = setInterval(() => setClock(Date.now()), Math.min(30_000, left + 50));
+    onCleanup(() => clearInterval(timer));
+  });
+  const again = () => ((c().wasFor ?? 0) * 1000 > clock() ? c().wasFor! : undefined);
+  const held = () => c().takingBack != null;
+  const failed = () => {
+    const how = taking();
+    return how && typeof how === 'object' ? how.failed : null;
   };
 
   // Emoji by name (`:win`): offered at the cursor, and put in when typed in full (`:wink:`).
@@ -1366,15 +1390,19 @@ export function Composer() {
     setAsking(null);
   };
   const close = async () => {
+    if (await closeUnchanged()) return;
     const d = await decide();
     if (d === 'save') await saveAndClose();
     else if (d === 'discard') await discardAndClose();
   };
   onCloseRequested(async () => {
+    if (await closeUnchanged()) return false;
     const d = await decide();
     if (d === 'cancel') return false;
-    if (d === 'save') await saveNow();
-    else if (composeDraftId != null) await api.deleteDraft(composeDraftId).catch(() => {});
+    if (d === 'save') {
+      keepCopy();
+      await saveNow();
+    } else if (composeDraftId != null) await api.deleteDraft(composeDraftId).catch(() => {});
     return true;
   });
   const discard = async () => {
@@ -1396,7 +1424,7 @@ export function Composer() {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key === 'Enter') {
       e.preventDefault();
-      trySend();
+      trySend(again());
     } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'k' && editorEl.contains(document.activeElement)) {
       e.preventDefault();
       setLinking(true);
@@ -1585,7 +1613,7 @@ export function Composer() {
           </div>
         </Show>
         <div class="cmp-actions" data-tauri-drag-region={DRAG}>
-          <span class="cmp-hint">{t('composer.hint', { keys: MOD === '⌘' ? '⌘↵' : 'Ctrl+Enter' })}</span>
+          <span class="cmp-hint">{t(again() ? 'sendLater.hint' : 'composer.hint', { keys: MOD === '⌘' ? '⌘↵' : 'Ctrl+Enter' })}</span>
           <Show when={asking()}>
             <Modal label={t('composer.closeLabel')} class="confirm cmp-close" onClose={() => answer('cancel')}>
               <p>{t('composer.keepDraft')}</p>
@@ -1606,11 +1634,72 @@ export function Composer() {
           <button class="icon-btn" title={t('composer.discard')} aria-label={t('composer.discard')} onClick={() => void discard()}>
             <TrashIcon />
           </button>
-          <button class="btn primary cmp-send" onClick={trySend}>
-            {t('composer.send')}
-          </button>
+          <div class="cmp-send-split">
+            <button class="btn primary cmp-send" disabled={held()} onClick={() => trySend(again())}>
+              {t(again() ? 'sendLater.schedule' : 'composer.send')}
+            </button>
+            <button
+              class="btn primary cmp-send-later"
+              title={t('sendLater.title')}
+              aria-label={t('sendLater.title')}
+              aria-haspopup="menu"
+              aria-expanded={!!laterMenu()}
+              disabled={held()}
+              onClick={(e) => setLaterMenu(laterMenu() ? null : e.currentTarget)}
+            >
+              <ChevronIcon size={12} />
+            </button>
+          </div>
+          <Show when={laterMenu()}>
+            {(anchor) => (
+              <SendLaterMenu
+                anchor={anchor()}
+                before={c().wasFor}
+                onNow={again() ? () => (setLaterMenu(null), trySend()) : undefined}
+                onPick={(at) => {
+                  setLaterMenu(null);
+                  trySend(at);
+                }}
+                onClose={(refocus) => {
+                  const a = laterMenu();
+                  setLaterMenu(null);
+                  if (refocus) a?.focus();
+                }}
+              />
+            )}
+          </Show>
         </div>
       </header>
+      {/* Taken back from being sent later (#26): it isn't going out until it's scheduled again or
+          sent. One line, so what it says can change without the message moving. */}
+      <Show when={c0.wasFor}>
+        <div class="cmp-unscheduled" role="status">
+          <Show when={taking() !== 'now'} fallback={<span class="spinner" />}>
+            <ClockIcon size={14} />
+          </Show>
+          <Show
+            when={failed()}
+            fallback={
+              <span class="cmp-unscheduled-what">
+                {taking() === 'now'
+                  ? t('sendLater.taking')
+                  : taking() === 'gone'
+                    ? t('sendLater.gone')
+                    : `${t('sendLater.editing')}${again() ? ` ${t('sendLater.again', { go: t('sendLater.schedule'), when: fmtSendAt(again()!) })}` : ''}`}
+              </span>
+            }
+          >
+            {(why) => (
+              <>
+                <span class="cmp-unscheduled-what" title={why()}>{`${t('sendLater.still')} ${why()}`}</span>
+                <button class="link-btn" onClick={takeBack}>
+                  {t('sendLater.tryAgain')}
+                </button>
+              </>
+            )}
+          </Show>
+        </div>
+      </Show>
       <div class="cmp-fields">
         <div class="cmp-row">
           <label class="cmp-label">{t('composer.from')}</label>
