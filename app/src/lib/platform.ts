@@ -21,8 +21,9 @@ export const platform: Platform = detect();
  *  Mac has a touch screen.) */
 export const ios = platform === 'macos' && navigator.maxTouchPoints > 1;
 document.documentElement.classList.add(ios ? 'ios' : platform);
+export const android = /Android/.test(navigator.userAgent);
 /** A phone or tablet, Android's or Apple's (see `lib/phone.ts`). */
-export const mobile = ios || /Android/.test(navigator.userAgent);
+export const mobile = ios || android;
 
 if (ios) {
   // The page fills the screen, under the clock and the bar at the bottom too: the styles keep

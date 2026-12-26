@@ -9,10 +9,12 @@ import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.text.format.DateFormat
 import android.webkit.MimeTypeMap
 import androidx.core.app.ActivityCompat
@@ -64,6 +66,10 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   private var opened: Channel? = null
   /** A notification the app was started by, before it listened. */
   private var waiting: JSObject? = null
+  /** Which app opens email links was asked once: see `chosen`. */
+  private var askedOnce = false
+  /** Android suggests another app first each time, so it doesn't offer Always for Email. */
+  private var stuck = false
 
   private fun typeOf(file: File): String =
     MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
@@ -223,6 +229,58 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun clock(invoke: Invoke) = invoke.resolve(JSObject().put("is24Hour", DateFormat.is24HourFormat(activity)))
 
+  /** An email link, as a browser opens one. */
+  private fun emailLink() = Intent(Intent.ACTION_VIEW, "mailto:".toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+
+  /** The app that opens email links. None: not chosen, so Android asks each time (its question is
+   *  then what would open, which isn't one of the apps that can). */
+  private fun mailApp(): ActivityInfo? {
+    val apps = activity.packageManager
+    val opens = apps.resolveActivity(emailLink(), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo ?: return null
+    return opens.takeIf { o ->
+      apps.queryIntentActivities(emailLink(), PackageManager.MATCH_DEFAULT_ONLY).any { it.activityInfo.packageName == o.packageName }
+    }
+  }
+
+  @Command
+  fun defaultMail(invoke: Invoke) {
+    val app = mailApp()
+    val own = app?.packageName == activity.packageName
+    val answer = JSObject().put("isDefault", own)
+    if (app != null && !own) answer.put("other", app.loadLabel(activity.packageManager).toString())
+    if (app != null) stuck = false
+    answer.put("stuck", stuck)
+    invoke.resolve(answer)
+  }
+
+  /** An app can't make itself the one: Android asks the user, on opening a link. Not once another
+   *  is chosen: that's cleared in the other's settings, which this opens then. */
+  @Command
+  fun makeDefaultMail(invoke: Invoke) {
+    val other = mailApp()?.packageName?.takeIf { it != activity.packageName }
+    try {
+      if (other == null) askMailApp()
+      else activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$other".toUri()))
+      askedOnce = other == null
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject(e.message ?: e.toString())
+    }
+  }
+
+  private fun askMailApp() = activity.startActivity(emailLink().putExtra(CHOOSING, true))
+
+  /** Email was chosen in Android's question. With another app suggested first, that was for once:
+   *  only the one suggested has Always beside it. Email is suggested from then on, so ask again;
+   *  unless the other was once chosen for once: Android stays with the first one that was, until
+   *  it's chosen for always and that's cleared. */
+  private fun chosen() {
+    if (mailApp() == null) {
+      if (askedOnce) askMailApp() else stuck = true
+    }
+    askedOnce = false
+  }
+
   @Command
   fun onOpened(invoke: Invoke) {
     opened = invoke.parseArgs(OpenedArgs::class.java).handler
@@ -232,7 +290,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
-  override fun onNewIntent(intent: Intent) = take(intent)
+  override fun onNewIntent(intent: Intent) = if (intent.hasExtra(CHOOSING)) chosen() else take(intent)
 
   private fun take(intent: Intent) {
     if (!intent.hasExtra("folderId")) return

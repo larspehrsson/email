@@ -1,6 +1,7 @@
 //! What the app asks of Android itself, through a small plugin in the Android project
 //! (`gen/android/…/PhonePlugin.kt`): opening and saving files, installing an update, its clock
-//! setting, notifications, and running on while another app is in front. The page can't call it.
+//! setting, the default mail app, notifications, and running on while another app is in front.
+//! The page can't call it.
 
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -97,6 +98,26 @@ pub fn is_24_hour(app: &AppHandle) -> Option<bool> {
         is_24_hour: bool,
     }
     ask::<Clock>(app, "clock", NoArgs {}).map_err(|e| tracing::warn!("asking for the clock setting: {e}")).ok().map(|c| c.is_24_hour)
+}
+
+/// Whether Email opens email links.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultMail {
+    pub is_default: bool,
+    /// The app that does. None: Android asks each time.
+    pub other: Option<String>,
+    /// Asking, Android offers Always only for another app.
+    pub stuck: bool,
+}
+
+pub fn default_mail(app: &AppHandle) -> Result<DefaultMail, String> {
+    ask(app, "defaultMail", NoArgs {})
+}
+
+/// Have Android ask which app opens email links, or, with another one chosen, open its settings.
+pub fn make_default_mail(app: &AppHandle) -> Result<(), String> {
+    ask(app, "makeDefaultMail", NoArgs {})
 }
 
 pub fn open_file(app: &AppHandle, path: &std::path::Path) -> Result<(), String> {

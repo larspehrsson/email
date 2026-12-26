@@ -14734,6 +14734,48 @@ describe('a conversation as a chat', () => {
 });
 
 describe('on a phone', () => {
+  // Android asks which app opens email links, unless one is chosen: then it's undone in that one's settings.
+  // Android may offer to keep the choice only for another app: that one is chosen and undone first.
+  for (const [what, query, says, button] of [
+    ['none chosen', '', /choose Email, then Always/, 'Make Email the default'],
+    ['with another one chosen', '&mailapp', /open Post\. In its settings, clear/, 'Open Post’s settings'],
+    ['with Always only for another', '&mailstuck', /Choose that one, then Always/, 'Make Email the default'],
+  ]) {
+    test(`android: the default mail app, ${what}`, async () => {
+      const { page, errors, close } = await open({ threaded: true, platform: 'android', query });
+      try {
+        await page.keyboard.press('ControlOrMeta+,');
+        await page.locator('.st-nav-item', { hasText: 'General' }).click();
+        const field = page.locator('.st-field', { hasText: 'Default mail app' });
+        await field.getByText(says).waitFor();
+        await field.getByRole('button', { name: button }).click();
+        await field.getByText('Email opens email links (mailto:).').waitFor();
+        assert.equal(await field.getByRole('button').count(), 0);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+  }
+
+  test('android: the default mail app, chosen outside the app, shows on the way back', async () => {
+    const { page, errors, close } = await open({ threaded: true, platform: 'android' });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      const field = page.locator('.st-field', { hasText: 'Default mail app' });
+      await field.getByRole('button', { name: 'Make Email the default' }).waitFor();
+      await page.evaluate(() => {
+        window.__mailDefault = true;
+        window.dispatchEvent(new Event('focus'));
+      });
+      await field.getByText('Email opens email links (mailto:).').waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   for (const platform of ['android', 'ios', 'macos']) {
     const phone = platform !== 'macos';
     test(`${platform}: what needs another window, a keyboard or a computer is ${phone ? 'left out' : 'there'}`, async () => {
@@ -14771,7 +14813,9 @@ describe('on a phone', () => {
         assert.ok(sections.includes('Notifications'), String(sections));
         await nav.locator('.st-nav-item', { hasText: 'General' }).click();
         await page.locator('.st-field', { hasText: 'Setup questions' }).waitFor();
-        for (const f of ['At login', 'Default mail app']) assert.equal((await page.locator('.st-field', { hasText: f }).count()) > 0, !phone, f);
+        const there = async (f) => (await page.locator('.st-field', { hasText: f }).count()) > 0;
+        assert.equal(await there('At login'), !phone);
+        assert.equal(await there('Default mail app'), platform !== 'ios');
 
         // An iPhone has a Mac's keys, not its window: no title bar over the page to drag it by.
         assert.equal(await page.evaluate(() => document.documentElement.classList.contains('macos')), !phone);

@@ -4,5 +4,17 @@
     "android": {
       "minSdkVersion": 29
     }
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": [
+            "mailto"
+          ],
+          "appLink": false
+        }
+      ]
+    }
   }
 }

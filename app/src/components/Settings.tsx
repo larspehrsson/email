@@ -40,7 +40,7 @@ import { SignaturesSection } from './SignatureSettings';
 import { SendAsGroup } from './SendAs';
 import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateAsks, updateStatus, updateWaiting, watchUpdateStatus } from '../lib/updates';
 import { AiSection } from './AiSettings';
-import { platform } from '../lib/platform';
+import { android, platform } from '../lib/platform';
 import { phone } from '../lib/phone';
 import { Modal } from './Modal';
 import { askAgain, askNewAccounts, setAskNewAccounts } from '../lib/onboarding';
@@ -1437,7 +1437,7 @@ function GeneralSection() {
           </div>
         </Field>
       </SettingsGroup>
-      <Show when={!phone()}>
+      <Show when={!phone() || android}>
         <SettingsGroup title={t('settings.general.emailLinks')}>
           <Field label={t('settings.general.defaultApp')}>
             <DefaultMailApp />

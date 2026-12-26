@@ -5,7 +5,7 @@
 // or `?limited` for a connection-limit refusal.
 
 import { joinName, splitName } from './lib/contactNames';
-import { ios, mobile } from './lib/platform';
+import { android, ios, mobile } from './lib/platform';
 import type {
   ContactDetails,
   Addr,
@@ -4452,6 +4452,11 @@ export function createMockBackend(): Backend {
     async default_mail_status() {
       // `?flatpak`: set in the system's settings, not from here.
       if (mockUpdate.flatpak) return { supported: false, isDefault: false };
+      // Chosen outside the app, for the tests.
+      if ((window as unknown as { __mailDefault?: boolean }).__mailDefault) mailDefault = true;
+      // On Android the user chooses; `?mailapp`: another app is chosen now; `?mailstuck`: only
+      // another can be for always.
+      if (android) return { supported: true, isDefault: mailDefault, asks: { other: !mailDefault && /[?&]mailapp/.test(location.search) ? 'Post' : null, stuck: /[?&]mailstuck/.test(location.search) } };
       return { supported: true, isDefault: mailDefault };
     },
     async make_default_mail() {

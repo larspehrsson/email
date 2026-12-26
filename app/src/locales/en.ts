@@ -275,6 +275,11 @@ export const en = {
       notDefault: 'Email links (mailto:) open another program.',
       makeDefault: 'Make Email the default',
       isDefault: 'Email opens email links (mailto:).',
+      /** Android: the user chooses. {app}: the one chosen now. */
+      asksDefault: 'Android asks which app opens email links (mailto:). When it does, choose Email, then Always.',
+      stuckDefault: 'Android offers Always only for the app it suggests first. Choose that one, then Always, and come back here to undo it.',
+      otherDefault: 'Email links (mailto:) open {app}. In its settings, clear what it opens by default, then come back here.',
+      otherSettings: 'Open {app}’s settings',
       anotherComputer: 'Another computer',
       settings: 'Settings',
       setupQuestions: 'Setup questions',

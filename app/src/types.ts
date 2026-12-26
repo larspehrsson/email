@@ -61,6 +61,10 @@ export interface ExportResult {
 export interface DefaultMail {
   supported: boolean;
   isDefault: boolean;
+  /** Android: the user chooses it, in what `make_default_mail` opens. `other`: the app chosen now
+   *  (its settings open), or null (Android asks which app opens the link). `stuck`: asking, it
+   *  offers Always only for another app, which has to be chosen and undone first. */
+  asks?: { other: string | null; stuck: boolean };
 }
 
 export type FolderRole =
