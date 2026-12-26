@@ -1944,6 +1944,16 @@ describe('snooze', () => {
       await time.press('Enter');
       await page.waitForSelector('.snooze-menu', { state: 'detached' });
       await page.waitForSelector('.folder-layer .row.selected .snooze-mark');
+      // Snoozed again: from the day and time it has.
+      const month = async () => (await page.locator('.snz-month-name').innerText()).split(' ')[0];
+      await page.locator('.reader [aria-label^="Snooze"]').first().click();
+      assert.match(await page.locator('.snz-summary').textContent(), /10 at 2:15/);
+      assert.equal(await month(), 'November');
+      await page.locator('.snooze-menu .vm-item', { hasText: 'Unsnooze' }).click();
+      await page.waitForSelector('.folder-layer .row.selected .snooze-mark', { state: 'detached' });
+      await page.locator('.reader [aria-label^="Snooze"]').first().click();
+      await page.waitForSelector('.snz-cal');
+      assert.equal(await page.locator('.snooze-menu .vm-item', { hasText: 'Unsnooze' }).count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await close();

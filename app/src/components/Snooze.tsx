@@ -222,7 +222,7 @@ function CustomTime(props: { now: Date; start?: number | null; /** the button's 
 
 export function SnoozeMenu(props: {
   anchor: HTMLElement;
-  /** already snoozed until then: offered to cancel */
+  /** already snoozed until then: offered to cancel, and the time to start with */
   snoozedUntil: number | null;
   onPick: (until: number) => void;
   onUnsnooze: () => void;
@@ -234,6 +234,7 @@ export function SnoozeMenu(props: {
       label={t('snooze.remindMe')}
       title={t('snooze.remindMeTitle')}
       go={t('snooze.snooze')}
+      start={props.snoozedUntil}
       first={(now) => (
         <Show when={props.snoozedUntil}>
           {(until) => (
