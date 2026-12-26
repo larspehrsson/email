@@ -139,6 +139,16 @@ jobs:
     # to this fork, running as ghrunner: a hidden user with no login that can't read Lars's files.
     runs-on: ${{ matrix.platform == 'macos' && github.event_name != 'pull_request' && fromJSON('["self-hosted", "macOS", "ARM64"]') || matrix.os }}
     steps:
+      # Fork: the own Mac goes to sleep when nobody uses it. GitHub then loses the job, and
+      # refuses its files. This stops with the job's own process ($PPID), or after two hours at
+      # the latest.
+      - name: Keep the Mac awake
+        if: runner.environment == 'self-hosted'
+        run: |
+          caffeinate -is -t 7200 -w $PPID > /dev/null 2>&1 &
+          sleep 1
+          kill -0 $! || echo "::warning::Could not keep the Mac awake. The build fails if it goes to sleep"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # On the own Mac, keep target/ and node_modules between builds (tracked files are
@@ -750,6 +760,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      # As in the bundle job: asleep, the Mac loses the job.
+      - name: Keep the Mac awake
+        run: |
+          caffeinate -is -t 7200 -w $PPID > /dev/null 2>&1 &
+          sleep 1
+          kill -0 $! || echo "::warning::Could not keep the Mac awake. The build fails if it goes to sleep"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           clean: false
