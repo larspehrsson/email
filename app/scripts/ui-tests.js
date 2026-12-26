@@ -3762,6 +3762,33 @@ describe('compose', () => {
     }
   });
 
+  test('Send clicked twice at once sends one message', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('c');
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      await w.locator('.cmp-editor .ProseMirror').waitFor();
+      await w.keyboard.type('jane.doe@example.org');
+      await w.keyboard.press('Enter');
+      await w.locator('#cmp-subject').fill('Only once');
+      const closed = w.waitForEvent('close');
+      await w.evaluate(() => {
+        const b = document.querySelector('.cmp-send');
+        b.click();
+        b.click();
+      });
+      await closed;
+      await page.waitForTimeout(500);
+      const n = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).filter((x) => x.draft.subject === 'Only once').length);
+      assert.equal(n, 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a pasted picture goes into the text', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {

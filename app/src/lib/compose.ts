@@ -562,6 +562,10 @@ export async function loadDraft(): Promise<void> {
   setCompose({ ...d, key: ++keySeq });
 }
 
+/** The last save, until it's done. */
+let saving: Promise<unknown> = Promise.resolve();
+/** It's being sent, or has been: not a second time, and no save brings its draft back. */
+let sending = false;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 /** Saved shortly after the last change (and right away before sending or closing). */
 function scheduleSave() {
@@ -571,9 +575,11 @@ function scheduleSave() {
 export async function saveNow(): Promise<void> {
   clearTimeout(saveTimer);
   const c = compose();
-  if (!c || composeDraftId == null) return;
+  if (!c || composeDraftId == null || sending) return;
   try {
-    await api.saveDraft(composeDraftId, request(c, composeDraftId));
+    const save = api.saveDraft(composeDraftId, request(c, composeDraftId));
+    saving = save.catch(() => {});
+    await save;
   } catch (e) {
     console.warn('saving draft', e);
   }
@@ -607,6 +613,7 @@ export function updateCompose(patch: Partial<ComposeState>): void {
 
 /** Queue the message; the window closes and the main window shows "Sending… Undo". */
 export async function send(c: ComposeState): Promise<void> {
+  if (sending) return;
   const bad = [...c.to, ...c.cc, ...c.bcc].find((a) => !isAddress(a.addr));
   if (bad) {
     showToast({ kind: 'error', text: t('composer.notAddress', { addr: bad.addr }) });
@@ -622,11 +629,20 @@ export async function send(c: ComposeState): Promise<void> {
     return;
   }
   clearTimeout(saveTimer);
+  sending = true;
+  // (A save under way would bring back the draft this deletes.)
+  await saving;
+  let queued = false;
   try {
     const q = await api.sendMessage({ ...request(c, composeDraftId), delaySecs: undoSeconds() });
+    queued = true;
     broadcast('compose-sent', { id: q.id, sendAt: q.sendAt });
     await closeThisWindow();
   } catch (e) {
+    if (!queued) {
+      sending = false;
+      scheduleSave();
+    }
     showToast({ kind: 'error', text: errorMessage(e) });
   }
 }
