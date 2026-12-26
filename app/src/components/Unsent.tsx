@@ -1,8 +1,10 @@
-import { createResource, createSignal, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, onCleanup, Show } from 'solid-js';
 import { api, errorMessage, events } from '../api';
-import { reopen } from '../lib/compose';
+import { editScheduled, goingNow, reopen, sendScheduledNow, undoSendNow } from '../lib/compose';
 import { t } from '../locales';
-import { AlertIcon } from './Icons';
+import { AlertIcon, ClockIcon } from './Icons';
+import { fmtSendAt } from '../lib/format';
+import { SendLaterMenu } from './Snooze';
 import { showToast } from './Toast';
 
 /** What became of a message of ours that couldn't be sent, while it's open: why, and sending it
@@ -84,6 +86,112 @@ export function UnsentBanner(props: { messageId: number; failed: boolean; class?
               {t('composer.edit')}
             </button>
           </Show>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
+/** Messages something is being done to, by the bar below. Not in the bar itself: it comes and goes
+ *  as mail changes, and a second click would do it twice. */
+const [acting, setActing] = createSignal<ReadonlySet<number>>(new Set());
+
+/** Over a message of ours to be sent later (#26): when, with Send now, Change time and Edit.
+ *  `sendAt`: what its row says, to start with. Once it goes, it says so in the same place. It may
+ *  wait on the server, where a change takes a few seconds. */
+export function ScheduledBanner(props: { messageId: number; folderId?: number; sendAt?: number | null; class?: string }) {
+  // Asked again as mail changes: the reader keeps the row it opened.
+  const [asked, setAsked] = createSignal(0);
+  const [info] = createResource(
+    () => (props.sendAt ? [asked()] : null),
+    () => api.scheduled(props.messageId).catch(() => null),
+  );
+  const nowFrom = () => goingNow().get(props.messageId);
+  /** Its queue entry, once known (one from another computer gets one with Send now). */
+  let qid: number | null = null;
+  createEffect(() => (qid = nowFrom()?.qid ?? (info.latest?.id || qid)));
+  const [gone, setGone] = createSignal<'sent' | 'failed' | null>(null);
+  const off = [
+    events.onMessagesChanged(() => setAsked((n) => n + 1)),
+    events.onMessageSent(({ id }) => id === qid && setGone('sent')),
+    // (Why, and Send again: `UnsentBanner`.)
+    events.onSendFailed(({ id }) => id === qid && setGone('failed')),
+  ];
+  onCleanup(() => off.forEach((o) => void o.then((f) => f())));
+  /** Shown from its row's word on; it was to be sent later, so it stays as that changes. */
+  const shown = createMemo((was: boolean) => was || !!props.sendAt, false);
+  const at = () => (info.latest === undefined ? props.sendAt : info.latest?.sendAt);
+  /** Its time, kept once it has none any more. */
+  const lastAt = createMemo((was: number) => at() ?? was, 0);
+  // It has none: it's going out (Send now, or its time came), or it was taken back (Edit, Undo).
+  const sentNow = () => !!nowFrom();
+  const undoable = () => (nowFrom()?.until ?? 0) > 0;
+  const going = () => gone() === 'sent' || sentNow() || lastAt() <= Date.now() / 1000;
+  const [menu, setMenu] = createSignal<HTMLElement | null>(null);
+  // One thing at a time.
+  const busy = () => acting().has(props.messageId);
+  const run = (what: () => Promise<unknown>) => {
+    const id = props.messageId;
+    if (busy()) return;
+    setActing(new Set([...acting(), id]));
+    void what()
+      .catch((e) => showToast({ kind: 'error', text: errorMessage(e) }))
+      .finally(() => setActing(new Set([...acting()].filter((x) => x !== id))));
+  };
+  /** What it says once there's nothing to do about it. Its time came: this computer sends it, and
+   *  says so once it has, or another one does. */
+  const went = () =>
+    gone() === 'sent' ? t('composer.sent') : sentNow() ? t('composer.sending') : t('sendLater.goesOut', { when: fmtSendAt(lastAt()) });
+  return (
+    <Show when={shown() && gone() !== 'failed' && (at() || going())}>
+      <div class={`remote-banner scheduled-banner ${props.class ?? ''}`} role="status">
+        <Show when={!busy()} fallback={<span class="spinner" />}>
+          <ClockIcon size={14} />
+        </Show>
+        <Show when={!sentNow() && at()} fallback={
+          <>
+            <span>{went()}</span>
+            <Show when={undoable()}>
+              <span class="dot-sep">·</span>
+              <button class="link-btn" onClick={() => undoSendNow(props.messageId)}>
+                {t('common.undo')}
+              </button>
+            </Show>
+          </>
+        }>
+          {(when) => (
+            <>
+              <span class="scheduled-when">{t('sendLater.goesOut', { when: fmtSendAt(when()) })}</span>
+              <button class="link-btn" disabled={busy()} onClick={() => sendScheduledNow(props.messageId, when())}>
+                {t('sendLater.now')}
+              </button>
+              <span class="dot-sep">·</span>
+              <button class="link-btn" disabled={busy()} aria-haspopup="menu" onClick={(e) => setMenu(menu() ? null : e.currentTarget)}>
+                {t('sendLater.change')}
+              </button>
+              <span class="dot-sep">·</span>
+              <button class="link-btn" disabled={busy()} onClick={() => run(() => editScheduled(props.messageId, props.folderId, when()))}>
+                {t('composer.edit')}
+              </button>
+              <Show when={menu()}>
+                {(anchor) => (
+                  <SendLaterMenu
+                    anchor={anchor()}
+                    current={when()}
+                    onPick={(to) => {
+                      setMenu(null);
+                      run(() => api.rescheduleSend(props.messageId, to * 1000));
+                    }}
+                    onClose={(refocus) => {
+                      const a = menu();
+                      setMenu(null);
+                      if (refocus) a?.focus();
+                    }}
+                  />
+                )}
+              </Show>
+            </>
+          )}
         </Show>
       </div>
     </Show>

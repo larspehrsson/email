@@ -1129,6 +1129,7 @@ export function createMockBackend(): Backend {
         unread: 0,
         syncedCount: 0,
         unsent: 0,
+        scheduled: 0,
       };
       folders.set(f.id, f);
       const list: MessageSummary[] = [];
@@ -1590,6 +1591,7 @@ export function createMockBackend(): Backend {
       forwarded: newestInFolder.forwarded,
       sending: newestInFolder.sending,
       sendFailed: newestInFolder.sendFailed,
+      sendAt: newestInFolder.sendAt ?? null,
       snoozedUntil: Math.max(0, ...all.map((m) => m.snoozedUntil ?? 0)) || null,
     };
   }
@@ -1597,6 +1599,21 @@ export function createMockBackend(): Backend {
   // Drafts live in localStorage in the preview, so a compose popup and the main page share them;
   // each page shows them as copies in its Drafts folders.
   const draftCopies = new Map<number, { folder: Folder; m: MessageSummary }>();
+  /** The message each draft was last shown as. */
+  const draftWas = new Map<number, number>();
+  const replacedBy = (from: number | null | undefined, m: MessageSummary) => {
+    if (from != null && from !== m.id) emit('message-replaced', { from, to: m.id, folderId: m.folderId, threadId: threadOf(m) });
+  };
+  /** A draft thrown away, and the message from the server it had replaced: back from Trash. */
+  const MOCK_DISCARDED = 'mock.discarded';
+  function putBackReplaced({ id, replaces }: { id: number; replaces: number }) {
+    const old = byId.get(replaces);
+    const accountId = old && folders.get(old.folderId)?.accountId;
+    const drafts = [...folders.values()].find((f) => f.accountId === accountId && f.role === 'drafts');
+    if (!old || !drafts || folders.get(old.folderId)?.role !== 'trash') return;
+    applyAction({ kind: 'move', targetFolderId: drafts.id }, [old.id], old.folderId);
+    replacedBy(draftWas.get(id), old);
+  }
   function syncDraftCopies() {
     const all = loadMockDrafts();
     const changed = new Set<number>();
@@ -1658,6 +1675,11 @@ export function createMockBackend(): Backend {
         byId.set(m.id, m);
         folderMsgs.get(folder.id)?.unshift(m);
         draftCopies.set(did, { folder, m });
+        draftWas.set(did, m.id);
+        // As the core: the one from the server it takes the place of goes to Trash, in every page.
+        const old = byId.get(req.replaces ?? -1);
+        if (old && old.sendAt == null && old.folderId === folder.id && scheduledOf(old.id) == null) applyAction({ kind: 'trash' }, [old.id], folder.id);
+        replacedBy(req.replaces, m);
         recount(folder);
       }
       changed.add(folder.id);
@@ -1665,9 +1687,118 @@ export function createMockBackend(): Backend {
     if (changed.size) emit('messages-changed', { folderIds: [...changed] });
   }
   window.addEventListener('storage', (e) => {
+    if (e.key === MOCK_DISCARDED && e.newValue) putBackReplaced(JSON.parse(e.newValue) as { id: number; replaces: number });
     if (e.key === MOCK_DRAFTS) syncDraftCopies();
+    if (e.key === MOCK_SCHEDULED) syncScheduled();
   });
   setTimeout(syncDraftCopies, 0);
+
+  // Messages to be sent later (#26), by queue id: in localStorage as drafts are, so one a compose
+  // popup schedules shows in the main page's Drafts.
+  const MOCK_SCHEDULED = 'mock.scheduled';
+  // `elsewhere`: written on another computer, so it waits on the server only. Taken back to edit,
+  // it stays in Drafts without a time (0) until what's edited replaces it.
+  type Scheduled = Record<number, { request: SendRequest; sendAt: number; elsewhere?: boolean }>;
+  const loadScheduled = (): Scheduled => {
+    try {
+      return JSON.parse(localStorage.getItem(MOCK_SCHEDULED) ?? '{}') as Scheduled;
+    } catch {
+      return {};
+    }
+  };
+  const storeScheduled = (all: Scheduled) => {
+    localStorage.setItem(MOCK_SCHEDULED, JSON.stringify(all));
+    syncScheduled();
+  };
+  const scheduledCopies = new Map<number, { folder: Folder; m: MessageSummary; timer?: ReturnType<typeof setTimeout> }>();
+  /** The queue id of message `id`, if it's one to be sent later. */
+  const scheduledOf = (id: number) => [...scheduledCopies].find(([, c]) => c.m.id === id)?.[0];
+  function syncScheduled() {
+    const all = loadScheduled();
+    const changed = new Set<Folder>();
+    for (const [qid, c] of scheduledCopies) {
+      if (all[qid]) continue;
+      clearTimeout(c.timer);
+      const list = folderMsgs.get(c.folder.id) ?? [];
+      if (list.includes(c.m)) list.splice(list.indexOf(c.m), 1);
+      const inThread = threads.get(threadOf(c.m));
+      if (inThread?.includes(c.m)) inThread.splice(inThread.indexOf(c.m), 1);
+      byId.delete(c.m.id);
+      scheduledCopies.delete(qid);
+      changed.add(c.folder);
+    }
+    for (const [key, { request: req, sendAt }] of Object.entries(all)) {
+      const qid = Number(key);
+      let c = scheduledCopies.get(qid);
+      if (c && (c.m.sendAt ?? 0) === Math.floor(sendAt / 1000)) continue;
+      if (!c) {
+        const folder = [...folders.values()].find((f) => f.accountId === req.accountId && f.role === 'drafts');
+        const acc = accounts.find((a) => a.id === req.accountId);
+        if (!folder || !acc) continue;
+        const m: MessageSummary = {
+          // (The same in every page: a compose popup takes it back by its id.)
+          id: 900000 + qid,
+          folderId: folder.id,
+          subject: req.subject || '(no subject)',
+          fromName: acc.displayName,
+          fromAddr: acc.email,
+          date: Math.floor(Date.now() / 1000),
+          snippet: req.html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140) || null,
+          unread: false,
+          flagged: false,
+          hasAttachments: req.attachments.length > 0,
+          hasBody: true,
+          tags: [],
+          answered: false,
+          forwarded: false,
+          sending: false,
+          sendFailed: false,
+          draftId: null,
+          to: [...req.to, ...req.cc],
+        };
+        meta.set(m.id, { kind: 'person', seed: m.id, accountId: acc.id, attachments: [], cc: false, threadId: m.id });
+        quoteSampleFor.set(m.id, { label: 'sent', from: { name: acc.displayName, addr: acc.email }, html: req.html });
+        const original = req.replyingTo != null ? byId.get(req.replyingTo) : undefined;
+        if (original) {
+          const tid = threadOf(original);
+          if (!threads.has(tid)) threads.set(tid, [original]);
+          addToThread(tid, m);
+        }
+        downloaded.add(m.id);
+        byId.set(m.id, m);
+        folderMsgs.get(folder.id)?.unshift(m);
+        c = { folder, m };
+        scheduledCopies.set(qid, c);
+        replacedBy((req.draftId != null ? draftWas.get(req.draftId) : null) ?? req.replaces, m);
+      }
+      c.m.sendAt = Math.floor(sendAt / 1000) || null;
+      changed.add(c.folder);
+      clearTimeout(c.timer);
+      if (!sendAt) continue;
+      // Its time: it goes as any message does, unless another page has sent it. (Not years off:
+      // the browser's timers are 32-bit.)
+      const wait = Math.max(0, sendAt - Date.now());
+      if (wait < 2 ** 31) c.timer = setTimeout(() => sendScheduled(qid), wait);
+    }
+    for (const f of changed) {
+      recount(f);
+      emit('folders-changed', { accountId: f.accountId });
+    }
+    if (changed.size) emit('messages-changed', { folderIds: [...changed].map((f) => f.id) });
+  }
+  async function sendScheduled(qid: number): Promise<number | null> {
+    const { [qid]: it, ...rest } = loadScheduled();
+    if (!it) return null;
+    storeScheduled(rest);
+    return (await handlers.send_message({ request: { ...it.request, draftId: null, replaces: null, sendAt: null, delaySecs: 0 } })).id;
+  }
+  /** Take it back: its draft. */
+  function takeBackScheduled(qid: number): unknown {
+    const { [qid]: it, ...rest } = loadScheduled();
+    if (it) storeScheduled(rest);
+    return it?.request.draft ?? null;
+  }
+  setTimeout(syncScheduled, 0);
 
   /** What importing the sample settings with `ticked` accounts does (the account ids added). */
   function importSettings(ticked: string[]): number[] {
@@ -1704,6 +1835,7 @@ export function createMockBackend(): Backend {
     for (const m of list) if (m.unread) u++;
     f.unread = u;
     f.unsent = list.filter((m) => m.sendFailed).length;
+    f.scheduled = list.filter((m) => m.sendAt).length;
   }
 
   function setStatus(accountId: number, phase: SyncPhase, folderId: number | null, done: number, total: number, message: string | null) {
@@ -2563,8 +2695,15 @@ export function createMockBackend(): Backend {
         outgoing.get(o)?.copy?.();
         outgoing.delete(o);
       }
+      for (const m of ms) {
+        const qid = scheduledOf(m.id);
+        if (qid != null) takeBackScheduled(qid);
+      }
       ms = ms.filter((m) => byId.has(m.id));
       if (ms.length === 0) return { opId: null, undoable: false };
+    }
+    if ((action.kind === 'archive' || action.kind === 'move' || action.kind === 'spam') && ms.some((m) => m.sendAt)) {
+      throw 'A message to be sent later stays in Drafts until then: edit it to stop it going out, or delete it.';
     }
     const ctx = folders.get(folderId) ?? (ms[0] ? folders.get(ms[0].folderId) : undefined);
     if (!ctx || ms.length === 0) return { opId: null, undoable: false };
@@ -2686,6 +2825,8 @@ export function createMockBackend(): Backend {
   const latency = () => sleep(8 + Math.random() * 25);
   /** A server draft a draft here was opened from: to Trash, while it's still in Drafts. */
   const retireReplaced = (id: number | null | undefined) => {
+    const qid = id == null ? undefined : scheduledOf(id);
+    if (qid != null) return void takeBackScheduled(qid);
     const m = id == null ? undefined : byId.get(id);
     if (m && folders.get(m.folderId)?.role === 'drafts') applyAction({ kind: 'trash' }, [m.id], m.folderId);
   };
@@ -2911,7 +3052,7 @@ export function createMockBackend(): Backend {
         (f) => f.accountId === accountId && f.path.length === base.length + 1 && base.every((p, i) => f.path[i] === p) && f.path[base.length]?.toLowerCase() === n.toLowerCase(),
       );
       if (clash) throw new Error(`There's already a folder called “${clash.path[base.length]}” there.`);
-      const f: Folder = { id: nextFolderId++, accountId, path: [...base, n], displayName: n, role: null, selectable: true, total: 0, unread: 0, syncedCount: 0, unsent: 0 };
+      const f: Folder = { id: nextFolderId++, accountId, path: [...base, n], displayName: n, role: null, selectable: true, total: 0, unread: 0, syncedCount: 0, unsent: 0, scheduled: 0 };
       folders.set(f.id, f);
       folderMsgs.set(f.id, []);
       emit('folders-changed', { accountId });
@@ -4075,8 +4216,12 @@ export function createMockBackend(): Backend {
       const refused = localStorage.getItem('mock.sendError');
       if (refused) throw refused;
       if (request.to.length + request.cc.length + request.bcc.length === 0) throw 'Add at least one recipient.';
+      if (request.sendAt != null && request.sendAt <= Date.now()) throw 'That time has passed: choose a later one, or send it now.';
       // Unique across preview pages (a compose popup sends, the main page may undo).
-      const id = Date.now() * 10 + (++sendSeq % 10);
+      // (Counted over every page: with the tests' clock standing still, two would be one message.)
+      const seq = Number(localStorage.getItem('mock.sendSeq') ?? 0) + 1;
+      localStorage.setItem('mock.sendSeq', String(seq));
+      const id = Date.now() * 1000 + (seq % 1000);
       const delay = Math.min(request.delaySecs ?? 10, 60) * 1000;
       const sendAt = Date.now() + delay;
       try {
@@ -4093,6 +4238,10 @@ export function createMockBackend(): Backend {
         syncDraftCopies();
       }
       retireReplaced(request.replaces);
+      if (request.sendAt != null) {
+        storeScheduled({ ...loadScheduled(), [id]: { request, sendAt: request.sendAt } });
+        return { id, sendAt: request.sendAt, messageId: 900000 + id };
+      }
       // A local copy in Sent, marked sending (like the core's insert_local_copy).
       const acc = accounts.find((a) => a.id === request.accountId);
       const sent = [...folders.values()].find((f) => f.accountId === request.accountId && f.role === 'sent');
@@ -4193,7 +4342,7 @@ export function createMockBackend(): Backend {
         timer: setTimeout(() => o.go(), delay),
       };
       outgoing.set(id, o);
-      return { id, sendAt };
+      return { id, sendAt, messageId: null };
     },
     async save_draft({ id, request }) {
       await sleep(5);
@@ -4218,6 +4367,11 @@ export function createMockBackend(): Backend {
     async delete_draft({ id }) {
       await sleep(3);
       const all = loadMockDrafts();
+      const replaces = (all[id]?.draft as { replaces?: number | null } | undefined)?.replaces;
+      if (replaces != null) {
+        localStorage.setItem(MOCK_DISCARDED, JSON.stringify({ id, replaces, at: Date.now() }));
+        putBackReplaced({ id, replaces });
+      }
       delete all[id];
       storeMockDrafts(all);
       syncDraftCopies();
@@ -4569,8 +4723,45 @@ export function createMockBackend(): Backend {
       emit('folders-changed', { accountId: f.accountId });
       o.timer = setTimeout(() => o.go(), 600);
     },
+    async scheduled({ id }) {
+      await sleep(5);
+      const qid = scheduledOf(id);
+      const sendAt = qid == null ? null : scheduledCopies.get(qid)!.m.sendAt;
+      return qid == null || !sendAt ? null : { id: loadScheduled()[qid]?.elsewhere ? 0 : qid, sendAt };
+    },
+    async reschedule_send({ id, sendAt }) {
+      await sleep(10);
+      const qid = scheduledOf(id);
+      const all = loadScheduled();
+      if (qid == null || !all[qid]) throw "It's too late to change when this message goes out: it was just sent, or it's being sent now.";
+      if (sendAt == null) return sendScheduled(qid);
+      storeScheduled({ ...all, [qid]: { ...all[qid]!, sendAt } });
+      return null;
+    },
+    async scheduled_draft({ id }) {
+      await sleep(5);
+      const qid = scheduledOf(id);
+      if (qid == null) throw "It's too late to edit this message: it was just sent, or it's being sent now.";
+      const it = loadScheduled()[qid]!;
+      return { draft: it.elsewhere ? null : (it.request.draft ?? null), inDrafts: !!it.elsewhere, replyingTo: it.request.replyingTo };
+    },
+    async edit_scheduled({ id }) {
+      // `mock.takeBackDelay` (ms): a slow server. `mock.takeBackError`: one that can't be reached.
+      await sleep(Number(localStorage.getItem('mock.takeBackDelay')) || 10);
+      const refused = localStorage.getItem('mock.takeBackError');
+      if (refused) throw refused;
+      const qid = scheduledOf(id);
+      if (qid == null) throw "It's too late to edit this message: it was just sent, or it's being sent now.";
+      const all = loadScheduled();
+      if (all[qid]?.elsewhere) {
+        storeScheduled({ ...all, [qid]: { ...all[qid]!, sendAt: 0 } });
+        return { draft: null, inDrafts: true, replyingTo: all[qid]!.request.replyingTo };
+      }
+      return { draft: takeBackScheduled(qid), inDrafts: false, replyingTo: null };
+    },
     async cancel_send({ id }) {
       await sleep(10);
+      if (loadScheduled()[id]) return takeBackScheduled(id);
       const o = outgoing.get(id);
       const answer = inviteAnswers.findIndex((a) => a.qid === id);
       if (o && answer >= 0) inviteAnswers.splice(answer, 1);

@@ -111,6 +111,9 @@ export async function askToCloseCompose(): Promise<boolean> {
   return true;
 }
 
+/** The preview's compose popups, by draft. */
+const popups = new Map<number, Window | null>();
+
 /** Open draft `id` in its compose window (or bring that window forward). */
 export async function openComposeWindow(id: number): Promise<void> {
   if (phone()) {
@@ -121,7 +124,9 @@ export async function openComposeWindow(id: number): Promise<void> {
     return;
   }
   if (isTauri) return api.openCompose(id);
-  window.open(`${location.pathname}?compose=${id}`, `compose-${id}`, 'width=760,height=720');
+  const open = popups.get(id);
+  if (open && !open.closed) return open.focus();
+  popups.set(id, window.open(`${location.pathname}?compose=${id}`, `compose-${id}`, 'width=760,height=720'));
 }
 
 /** Bring this window forward (the main window, asked by Settings' to add an account). */
@@ -173,7 +178,8 @@ export function onCloseRequested(ask: () => Promise<boolean>): void {
 /** Window-to-window events (not from the core). */
 export interface WindowEvents {
   /** a compose window queued a message: the main window shows "Sending… Undo" */
-  'compose-sent': { id: number; sendAt: number };
+  /** `later`: to be sent at a time the user chose (#26), not after the undo window */
+  'compose-sent': { id: number; sendAt: number; later?: boolean; messageId?: number | null };
   /** a list the core keeps changed (lib/settings.ts): windows showing it fetch it again */
   changed: { what: import('./settings').Shared };
   /** a choice the core keeps changed (lib/settings.ts `coreSetting`): windows ask it again */

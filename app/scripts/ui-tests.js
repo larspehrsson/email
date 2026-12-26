@@ -3,9 +3,10 @@
 //
 //   cd app && npm run test:ui
 //
-// Uses the installed Google Chrome (or CHROME=/path/to/chromium).
+// Uses the installed Google Chrome (or CHROME=/path/to/chromium). UI_PART=2/6 runs the second of
+// six parts, as CI does on six machines at once: together they run every test once.
 
-import { after, before, describe, test } from 'node:test';
+import { after, before, describe, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,15 @@ import { chromium } from 'playwright-core';
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = new Date('2026-10-13T09:41:00-04:00');
+
+/** The part to run (`UI_PART`), of how many: the tests are dealt out in turn, so the parts take
+ *  about as long as each other. Each test opens its own page: none needs the one before it. */
+const [PART, PARTS] = (process.env.UI_PART || '1/1').split('/').map(Number);
+if (!(PART >= 1 && PART <= PARTS)) throw new Error(`UI_PART is “${process.env.UI_PART}”: it should be like 2/6.`);
+let dealt = 0;
+const test = (name, run) => {
+  if (dealt++ % PARTS === PART - 1) nodeTest(name, run);
+};
 
 let server;
 let browser;
@@ -1938,6 +1948,16 @@ describe('snooze', () => {
       await time.press('Enter');
       await page.waitForSelector('.snooze-menu', { state: 'detached' });
       await page.waitForSelector('.folder-layer .row.selected .snooze-mark');
+      // Snoozed again: from the day and time it has.
+      const month = async () => (await page.locator('.snz-month-name').innerText()).split(' ')[0];
+      await page.locator('.reader [aria-label^="Snooze"]').first().click();
+      assert.match(await page.locator('.snz-summary').textContent(), /10 at 2:15/);
+      assert.equal(await month(), 'November');
+      await page.locator('.snooze-menu .vm-item', { hasText: 'Unsnooze' }).click();
+      await page.waitForSelector('.folder-layer .row.selected .snooze-mark', { state: 'detached' });
+      await page.locator('.reader [aria-label^="Snooze"]').first().click();
+      await page.waitForSelector('.snz-cal');
+      assert.equal(await page.locator('.snooze-menu .vm-item', { hasText: 'Unsnooze' }).count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -3756,6 +3776,33 @@ describe('compose', () => {
     }
   });
 
+  test('Send clicked twice at once sends one message', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('c');
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      await w.locator('.cmp-editor .ProseMirror').waitFor();
+      await w.keyboard.type('jane.doe@example.org');
+      await w.keyboard.press('Enter');
+      await w.locator('#cmp-subject').fill('Only once');
+      const closed = w.waitForEvent('close');
+      await w.evaluate(() => {
+        const b = document.querySelector('.cmp-send');
+        b.click();
+        b.click();
+      });
+      await closed;
+      await page.waitForTimeout(500);
+      const n = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).filter((x) => x.draft.subject === 'Only once').length);
+      assert.equal(n, 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a pasted picture goes into the text', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
@@ -4531,6 +4578,64 @@ describe('sorting', () => {
       assert.deepEqual(errors, []);
     } finally {
       await close();
+    }
+  });
+
+  test('a row says when on its day, not only the day its header names', async () => {
+    for (const threaded of [false, true]) {
+      for (const h23 of [false, true]) {
+        const { page, errors, close } = await open({ threaded, init: h23 ? () => (window.__MAIL_HOUR_CYCLE__ = 'h23') : undefined });
+        try {
+          // Down the list, header by header: what its rows' dates look like.
+          const seen = {};
+          for (let y = 0; y < 6000; y += 500) {
+            await page.locator('.folder-layer .list-scroll').evaluate((el, y) => (el.scrollTop = y), y);
+            await page.waitForTimeout(60);
+            const rows = await page.locator('.folder-layer .list-canvas').evaluate((c) =>
+              [...c.children]
+                .map((el) => ({ y: new DOMMatrix(getComputedStyle(el).transform).f, head: el.querySelector('.group-label')?.textContent, date: el.querySelector('.row-date:not(.send-state)')?.textContent }))
+                .sort((a, b) => a.y - b.y || (a.head ? -1 : 1)),
+            );
+            let head = null;
+            for (const r of rows) {
+              if (r.head) head = r.head;
+              else if (head && r.date) (seen[head] ??= new Set()).add(r.date);
+            }
+          }
+          const time = h23 ? '\\d\\d:\\d\\d' : '\\d\\d?:\\d\\d\\s[AP]M';
+          const all = (head, re) => {
+            const dates = [...(seen[head] ?? [])];
+            assert.ok(dates.length > 0, `${head} is among ${Object.keys(seen)}`);
+            for (const d of dates) assert.match(d, re, head);
+          };
+          // (The tests' today is a Tuesday.)
+          all('Today', new RegExp(`^${time}$`));
+          all('Yesterday', new RegExp(`^Mon ${time}$`));
+          for (const d of seen['Last week'] ?? []) assert.match(d, new RegExp(`^((Wed|Thu|Fri|Sat|Sun) ${time}|Oct \\d+)$`), 'Last week');
+          for (const d of seen['Two weeks ago'] ?? []) assert.match(d, /^(Sep|Oct) \d+$/, 'further back: the date');
+          assert.deepEqual(errors, []);
+        } finally {
+          await close();
+        }
+      }
+    }
+  });
+
+  test('pointing at a row\'s date says it in full, the time included', async () => {
+    for (const threaded of [false, true]) {
+      const { page, errors, close } = await open({ threaded });
+      try {
+        await page.locator('.folder-layer .list-scroll').evaluate((el) => (el.scrollTop = 20000));
+        // (An old one: its row has the date alone.)
+        const date = page.locator('.folder-layer .row-date', { hasText: /^[A-Z][a-z]{2} \d+$/ }).first();
+        await date.waitFor();
+        await date.hover(); // (fails if something of the row's covers it)
+        const [month, day] = (await date.textContent()).split(' ');
+        assert.match(await date.getAttribute('title'), new RegExp(`^\\w+day, ${month}\\w* ${day}, 2026 at \\d\\d?:\\d\\d\\s[AP]M$`));
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
     }
   });
 
@@ -8686,7 +8791,8 @@ describe('notifications of each account', () => {
       const grays = (a) => a.locator('.badge').evaluateAll((els) => els.map((e) => e.classList.contains('muted')));
       const teamGray = await grays(team);
       assert.ok(teamGray.length > 0 && teamGray.every(Boolean), `gray: ${teamGray}`);
-      assert.ok((await grays(acct('john.doe@example.com'))).every((g) => !g), 'the other accounts not');
+      // (But for Drafts, gray in any account.)
+      assert.equal((await grays(acct('john.doe@example.com'))).filter(Boolean).length, 1, 'the other accounts not');
       // N from another account passes it by.
       await page.locator('.folder-layer .list-scroll').focus();
       await page.keyboard.press('n');
@@ -10395,6 +10501,460 @@ describe('a message that failed to send', () => {
     }
   });
 
+  /** Write "Lunch on Friday" to Jane in a compose window and open Send later's menu in it. */
+  async function writeForLater(context, page) {
+    const popup = context.waitForEvent('page');
+    await page.keyboard.press('c');
+    const w = await popup;
+    await w.locator('.cmp-editor .ProseMirror').waitFor();
+    await w.locator('.cmp-to input').first().fill('jane.doe@example.org');
+    await w.locator('#cmp-subject').fill('Lunch on Friday');
+    await w.locator('.cmp-editor .ProseMirror').click();
+    await w.keyboard.type('Are you free?');
+    await w.getByRole('button', { name: 'Send later' }).click();
+    await w.locator('.snooze-menu').waitFor();
+    return w;
+  }
+  const draftsOf = (page) => page.locator('.sidebar .account').first().locator('.folder', { hasText: /^Drafts/ }).first();
+
+  /** Watch the bar over a message to be sent later, at every change until the message leaves Drafts and
+   *  closes (soon after "Message sent"). The answer checks what it said once Send now was clicked. */
+  async function watchScheduled(page) {
+    await page.evaluate(() => {
+      const seen = (window.__seen = []);
+      const look = () => {
+        const b = document.querySelector('.scheduled-banner');
+        if (!b) return;
+        const { y, height } = b.getBoundingClientRect();
+        seen.push([b.innerText.split('\n')[0].trim(), y, height, b.querySelectorAll('button').length]);
+      };
+      // (Not frames: a busy computer skips them.)
+      new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true });
+      look();
+    });
+    return async () => {
+      await page.locator('.scheduled-banner').waitFor({ state: 'detached' });
+      const seen = await page.evaluate(() => window.__seen);
+      assert.deepEqual([...new Set(seen.map((s) => s[0]))].slice(1), ['Sending…', 'Message sent']);
+      assert.equal(new Set(seen.map((s) => `${s[1]} ${s[2]}`)).size, 1, 'nothing moved');
+      assert.equal(seen.at(-1)[3], 0, 'nothing left to click');
+    };
+  }
+
+  /** Send can be undone for a second. */
+  const shortUndo = () => localStorage.setItem('send.undoSeconds', '1');
+
+  test('Send later: it waits in Drafts with its time; Change time, then Send now', async () => {
+    for (const threaded of [false, true]) {
+      const { page, errors, context, close } = await open({ threaded, init: shortUndo });
+      try {
+        const before = Number(await draftsOf(page).locator('.badge').innerText());
+        const w = await writeForLater(context, page);
+        const closed = w.waitForEvent('close');
+        await w.locator('.snooze-menu .vm-item', { hasText: 'Tomorrow' }).click();
+        await closed;
+        await page.locator('.toast', { hasText: /Scheduled for Wed, Oct \d+ at 8:00\sAM/ }).waitFor();
+        await draftsOf(page).locator('.badge', { hasText: new RegExp(`^${before + 1}$`) }).waitFor(); // counted there
+        await draftsOf(page).click();
+        const row = page.locator('.folder-layer .row', { hasText: 'Lunch on Friday' });
+        assert.match(await row.locator('.send-state').innerText(), /^Sends Wed 8:00\sAM$/);
+        await row.click();
+        const banner = page.locator('.scheduled-banner');
+        await banner.waitFor();
+        assert.match(await banner.innerText(), /^Goes out Wed, Oct \d+ at 8:00\sAM\s*Send now\s*·\s*Change time\s*·\s*Edit$/);
+        assert.equal(await page.getByRole('button', { name: 'Edit draft' }).count(), 0, 'one Edit');
+        const at = (await banner.boundingBox()).y;
+        await banner.getByRole('button', { name: 'Change time' }).click();
+        await page.locator('.snooze-menu .vm-item', { hasText: 'Next week' }).click();
+        await banner.getByText(/Goes out Mon, Oct/).waitFor();
+        await row.getByText(/^Sends Mon 8:00\sAM$/).waitFor();
+        // Again: its own day and time are chosen, and another day keeps the time.
+        const choose = async (day, time) => {
+          await banner.getByRole('button', { name: 'Change time' }).click();
+          if (day) await page.locator('.snz-day:not(.out)', { hasText: new RegExp(`^${day}$`) }).click();
+          if (time) await page.locator('.snz-time').fill(time);
+        };
+        const summary = page.locator('.snz-summary');
+        await choose();
+        assert.match(await summary.innerText(), /^Mon, Oct \d+ at 8:00\sAM$/);
+        await page.keyboard.press('Escape');
+        await choose(30, '2:15 pm');
+        await page.getByRole('button', { name: 'Schedule', exact: true }).click();
+        await banner.getByText(/Goes out Fri, Oct 30 at 2:15\sPM/).waitFor();
+        await choose(29);
+        assert.match(await summary.innerText(), /^Thu, Oct 29 at 2:15\sPM$/);
+        await page.locator('.snz-nav').last().click();
+        await page.locator('.snz-day:not(.out)', { hasText: /^12$/ }).click();
+        await page.getByRole('button', { name: 'Schedule', exact: true }).click();
+        await banner.getByText(/Goes out Thu, Nov 12 at 2:15\sPM/).waitFor();
+        await choose();
+        assert.match(await page.locator('.snz-month-name').innerText(), /^November/, 'its month');
+        await page.locator('.snooze-menu .vm-item', { hasText: 'Next week' }).click();
+        await banner.getByText(/Goes out Mon, Oct/).waitFor();
+        assert.equal((await banner.boundingBox()).y, at, 'nothing moved');
+        // Send now can be undone, as Send can: it waits for its time still.
+        await banner.getByRole('button', { name: 'Send now' }).click();
+        assert.match(await banner.innerText(), /^Sending…\s*·\s*Undo$/);
+        await page.locator('.toast', { hasText: 'Sending…' }).waitFor();
+        await banner.getByRole('button', { name: 'Undo' }).click();
+        await banner.getByText(/Goes out Mon, Oct/).waitFor();
+        await page.waitForTimeout(1300);
+        assert.equal(await row.count(), 1, 'not sent');
+        const went = await watchScheduled(page);
+        await banner.getByRole('button', { name: 'Send now' }).click();
+        await row.waitFor({ state: 'detached' });
+        // (A conversation's card goes with it at once.)
+        if (!threaded) await went();
+        await page.locator('.sidebar .account').first().locator('.folder', { hasText: /^Sent/ }).first().click();
+        const sent = page.locator('.folder-layer .row', { hasText: 'Lunch on Friday' }).first();
+        await sent.waitFor();
+        await sent.locator('.row-date:not(.send-state)').waitFor();
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
+  test('Send later: edited, it is no longer scheduled and says so, and one click schedules it again; Undo and Delete take it back', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const w = await writeForLater(context, page);
+      // A day and time of one's own.
+      await w.locator('.snz-day:not(.out)', { hasText: /^30$/ }).click();
+      await w.locator('.snz-time').fill('2:15 pm');
+      await w.getByRole('button', { name: 'Schedule', exact: true }).click();
+      await draftsOf(page).click();
+      const row = page.locator('.folder-layer .row', { hasText: 'Lunch on Friday' });
+      await row.click();
+      await page.locator('.scheduled-banner', { hasText: /Fri, Oct 30 at 2:15\sPM/ }).waitFor();
+      // Enter on its row only opens it: it stays scheduled.
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(300);
+      assert.equal(context.pages().length, 1, 'no compose window');
+      const popup = context.waitForEvent('page');
+      await page.locator('.scheduled-banner').getByRole('button', { name: 'Edit' }).click();
+      const e = await popup;
+      const strip = e.locator('.cmp-unscheduled');
+      await strip.waitFor();
+      assert.match(await strip.innerText(), /^Not scheduled while you edit it\. “Schedule” sets it for Fri, Oct 30 at 2:15\sPM again\.$/);
+      assert.equal(await e.locator('.cmp-send').innerText(), 'Schedule');
+      assert.match(await e.locator('.cmp-hint').innerText(), /to schedule/);
+      await row.locator('.send-state').waitFor({ state: 'detached' });
+      await row.waitFor(); // a draft meanwhile
+      assert.equal(await row.count(), 1);
+      await page.locator('.scheduled-banner').waitFor({ state: 'detached' });
+      // The menu has that time too.
+      await e.getByRole('button', { name: 'Send later' }).click();
+      assert.equal((await e.locator('.snooze-menu .vm-item').first().innerText()).trim(), 'Send now');
+      assert.equal((await e.locator('.snooze-menu .vm-item').nth(1).innerText()).trim(), 'Save as draft, not scheduled');
+      assert.match(await e.locator('.snooze-menu .vm-item').nth(2).innerText(), /^As before\s+/);
+      assert.match(await e.locator('.snz-summary').innerText(), /^Fri, Oct 30 at 2:15\sPM$/);
+      await e.keyboard.press('Escape');
+      // Ctrl+Enter schedules it too: nothing goes out by habit.
+      await e.locator('.cmp-editor .ProseMirror').click();
+      await e.keyboard.press('ControlOrMeta+Enter');
+      await row.locator('.send-state', { hasText: 'Sends' }).waitFor();
+      assert.equal(await row.count(), 1, 'once');
+      // Undo in the toast: back in a compose window.
+      const again = context.waitForEvent('page');
+      await page.locator('.toast', { hasText: 'Scheduled for' }).last().getByRole('button', { name: 'Undo' }).click();
+      const u = await again;
+      assert.equal(await u.locator('#cmp-subject').inputValue(), 'Lunch on Friday');
+      await u.getByRole('button', { name: 'Send later' }).click();
+      await u.locator('.snooze-menu .vm-item', { hasText: 'Tomorrow' }).click();
+      await row.locator('.send-state').waitFor();
+      await row.click();
+      await page.locator('.reader [aria-label="Delete"]').first().click();
+      await row.waitFor({ state: 'detached' });
+      // It won't go. (The row goes before the answer is in.)
+      await page.waitForFunction(() => localStorage.getItem('mock.scheduled') === '{}');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Send later: one scheduled on another computer is edited, scheduled again and sent from here', async () => {
+    for (const threaded of [false, true]) {
+      const { page, errors, context, close } = await open({
+        threaded,
+        init: () => {
+          if (localStorage.getItem('mock.scheduled')) return;
+          const request = {
+            accountId: 1, to: [{ name: 'Jane Doe', addr: 'jane.doe@example.org' }], cc: [], bcc: [], subject: 'Lunch on Friday',
+            html: '<p>Are you free?</p>', attachments: [], replyingTo: null, forwarding: null, draft: null,
+          };
+          localStorage.setItem('mock.scheduled', JSON.stringify({ 7: { request, sendAt: Date.now() + 86400_000, elsewhere: true } }));
+        },
+      });
+      try {
+        await draftsOf(page).click();
+        const row = page.locator('.folder-layer .row', { hasText: 'Lunch on Friday' });
+        await row.locator('.send-state', { hasText: 'Sends' }).waitFor();
+        await row.click();
+        const banner = page.locator('.scheduled-banner');
+        const when = (await banner.locator('.scheduled-when').innerText()).replace('Goes out ', '');
+        const popup = context.waitForEvent('page');
+        await banner.getByRole('button', { name: 'Edit' }).click();
+        const e = await popup;
+        const strip = e.locator('.cmp-unscheduled');
+        await strip.waitFor();
+        await strip.getByText(`sets it for ${when} again`).waitFor();
+        assert.equal(await e.locator('#cmp-subject').inputValue(), 'Lunch on Friday');
+        await e.locator('.cmp-editor').getByText('Are you free?').waitFor();
+        await row.locator('.send-state').waitFor({ state: 'detached' });
+        await e.getByRole('button', { name: 'Schedule', exact: true }).click();
+        await row.locator('.send-state', { hasText: 'Sends' }).waitFor();
+        assert.equal(await row.count(), 1, 'in place of the one it was');
+        assert.equal(Object.keys(JSON.parse(await page.evaluate(() => localStorage.getItem('mock.scheduled')))).length, 1, 'goes once');
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
+  /** One waiting on the server for tomorrow, open in Drafts, on a server that takes a while. */
+  async function openWaiting(delay, threaded = true) {
+    const o = await open({
+      threaded,
+      init: `localStorage.setItem('mock.takeBackDelay', '${delay}'); if (!localStorage.getItem('mock.scheduled')) localStorage.setItem('mock.scheduled', JSON.stringify({ 7: { request: {
+        accountId: 1, to: [{ name: 'Jane Doe', addr: 'jane.doe@example.org' }], cc: [], bcc: [], subject: 'Lunch on Friday',
+        html: '<p>Are you free?</p>', attachments: [], replyingTo: null, forwarding: null, draft: null }, sendAt: Date.now() + 86400_000, elsewhere: true } }));`,
+    });
+    await draftsOf(o.page).click();
+    const row = o.page.locator('.folder-layer .row', { hasText: 'Lunch on Friday' });
+    await row.click();
+    const popup = o.context.waitForEvent('page');
+    await o.page.locator('.scheduled-banner').getByRole('button', { name: 'Edit' }).click();
+    return { ...o, row, w: await popup };
+  }
+
+  test('Send later: Edit opens at once, once, and is sent only when the server has let go of it', async () => {
+    const { page, errors, context, close, row, w } = await openWaiting(2500);
+    try {
+      const strip = w.locator('.cmp-unscheduled');
+      await strip.getByText('Taking it off the schedule…').waitFor();
+      assert.equal(await w.locator('#cmp-subject').inputValue(), 'Lunch on Friday');
+      const at = await strip.boundingBox();
+      assert.ok(await w.locator('.cmp-send').isDisabled() && (await w.locator('.cmp-send-later').isDisabled()));
+      // Written meanwhile, and Ctrl+Enter: neither saves nor sends a second one.
+      await w.locator('#cmp-subject').fill('Lunch on Saturday');
+      await w.keyboard.press('ControlOrMeta+Enter');
+      // Edit again: the same window.
+      await page.locator('.scheduled-banner').getByRole('button', { name: 'Edit' }).click();
+      await page.waitForTimeout(1000);
+      assert.equal(context.pages().length, 2, 'one compose window');
+      assert.equal(await page.locator('.folder-layer .row', { hasText: 'Lunch on' }).count(), 1);
+      await strip.getByText('Not scheduled while you edit it.').waitFor();
+      assert.deepEqual(await strip.boundingBox(), at, 'nothing moved');
+      await page.locator('.folder-layer .row', { hasText: 'Lunch on Saturday' }).waitFor();
+      assert.equal(await row.count(), 0, 'the draft has taken its place');
+      await w.locator('.cmp-send').click();
+      await page.locator('.folder-layer .row', { hasText: 'Lunch on Saturday' }).locator('.send-state', { hasText: 'Sends' }).waitFor();
+      assert.equal(await page.locator('.folder-layer .row', { hasText: 'Lunch on' }).count(), 1);
+      assert.equal(Object.keys(JSON.parse(await page.evaluate(() => localStorage.getItem('mock.scheduled')))).length, 1, 'goes once');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Send later: opened to edit and closed with nothing changed, it is scheduled as it was', async () => {
+    const { page, errors, close, row, w } = await openWaiting(300);
+    try {
+      await w.locator('.cmp-editor .ProseMirror').click();
+      const closed = w.waitForEvent('close');
+      await w.keyboard.press('Escape');
+      await closed;
+      await page.locator('.toast', { hasText: 'Scheduled for' }).waitFor();
+      await row.locator('.send-state', { hasText: 'Sends' }).waitFor();
+      assert.equal(await row.count(), 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  for (const threaded of [false, true])
+    test(`Send later: edited, the message stays selected and open: saved, scheduled again, or its changes discarded (${threaded ? 'conversations' : 'messages'})`, async () => {
+      const { page, errors, context, close, w } = await openWaiting(300, threaded);
+      try {
+        const rows = page.locator('.folder-layer .row', { hasText: 'Lunch on' });
+        const stays = async (subject, banner) => {
+          await page.locator('.folder-layer .row.selected', { hasText: subject }).waitFor();
+          await page.locator('.reader', { hasText: subject }).first().waitFor();
+          await page.locator('.scheduled-banner').waitFor({ state: banner ? 'visible' : 'detached' });
+          // (Still, once every check of what's selected has run.)
+          await page.waitForTimeout(1300);
+          assert.equal(await page.locator('.folder-layer .row.selected', { hasText: subject }).count(), 1, subject);
+          assert.equal(await rows.count(), 1, subject);
+        };
+        const edit = async () => {
+          const popup = context.waitForEvent('page');
+          await page.locator('.scheduled-banner').getByRole('button', { name: 'Edit' }).click();
+          const e = await popup;
+          await e.locator('.cmp-unscheduled').getByText('Not scheduled while you edit it.').waitFor();
+          return e;
+        };
+        // While it's written, and scheduled again.
+        await w.locator('.cmp-unscheduled').getByText('Not scheduled while you edit it.').waitFor();
+        await w.locator('#cmp-subject').fill('Lunch on Saturday');
+        await stays('Lunch on Saturday', false);
+        await w.locator('.cmp-send').click();
+        await stays('Lunch on Saturday', true);
+        const when = await page.locator('.scheduled-when').innerText();
+        // Its changes thrown away: as it was, its time too.
+        const e = await edit();
+        await e.locator('#cmp-subject').fill('Lunch on Sunday');
+        await stays('Lunch on Sunday', false);
+        await e.keyboard.press('Escape');
+        await e.getByRole('button', { name: 'Discard changes' }).click();
+        await stays('Lunch on Saturday', true);
+        assert.equal(await page.locator('.scheduled-when').innerText(), when);
+        // Closing with changes offers to schedule it, not to leave it without its time.
+        const s = await edit();
+        await s.locator('#cmp-subject').fill('Lunch on Tuesday');
+        await s.keyboard.press('Escape');
+        const ask = s.locator('.cmp-close');
+        assert.deepEqual(await ask.getByRole('button').allInnerTexts(), ['Discard changes', 'Keep editing', 'Schedule']);
+        await ask.getByRole('button', { name: 'Keep editing' }).click();
+        await ask.waitFor({ state: 'detached' });
+        await s.keyboard.press('Escape');
+        await ask.getByRole('button', { name: 'Schedule' }).click();
+        await stays('Lunch on Tuesday', true);
+        assert.equal(await page.locator('.scheduled-when').innerText(), when);
+        // Kept as a draft, from Send later's menu: no time is offered when it's opened again.
+        const d = await edit();
+        await d.locator('#cmp-subject').fill('Lunch on Monday');
+        await d.locator('.cmp-send-later').click();
+        await d.getByRole('menuitem', { name: 'Save as draft' }).click();
+        await stays('Lunch on Monday', false);
+        const again = context.waitForEvent('page');
+        await page.locator('.reader').locator('.band-edit-draft, .cm-edit-draft').first().click();
+        const o = await again;
+        await o.locator('.cmp-send').waitFor();
+        assert.equal((await o.locator('.cmp-send').innerText()).trim(), 'Send');
+        assert.equal(await o.locator('.cmp-unscheduled').count(), 0);
+        await o.close();
+        assert.equal(await page.evaluate(() => localStorage.getItem('mock.scheduled')), '{}');
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+
+  test('Send later: Esc again and again, before and as it is taken back, puts it back once', async () => {
+    const { page, errors, close, row, w } = await openWaiting(900);
+    try {
+      const closed = w.waitForEvent('close');
+      // (The window can close before a press returns.)
+      const esc = () => w.keyboard.press('Escape').catch(() => {});
+      await w.locator('.cmp-unscheduled .spinner').waitFor();
+      await esc();
+      await w.locator('.cmp-unscheduled').getByText('Closing').waitFor();
+      for (let i = 0; i < 12 && !w.isClosed(); i++) {
+        await esc();
+        await page.waitForTimeout(100);
+      }
+      await closed;
+      await row.locator('.send-state', { hasText: 'Sends' }).waitFor();
+      await page.waitForTimeout(1000);
+      assert.equal(await row.count(), 1);
+      assert.equal(await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('mock.scheduled'))).length), 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Send later: when the server can\'t be reached, Edit says it is still scheduled, and Try again goes on', async () => {
+    const { page, errors, close, row, w } = await openWaiting(300);
+    try {
+      await w.evaluate(() => localStorage.setItem('mock.takeBackError', "Couldn't reach the mail server"));
+      await w.reload();
+      const strip = w.locator('.cmp-unscheduled');
+      await strip.getByText(/It’s still scheduled\. Couldn't reach the mail server/).waitFor();
+      assert.ok(await w.locator('.cmp-send').isDisabled());
+      await row.locator('.send-state', { hasText: 'Sends' }).waitFor();
+      await w.evaluate(() => localStorage.removeItem('mock.takeBackError'));
+      await strip.getByRole('button', { name: 'Try again' }).click();
+      await strip.getByText('Not scheduled while you edit it.').waitFor();
+      assert.ok(await w.locator('.cmp-send').isEnabled());
+      assert.equal(await page.locator('.folder-layer .row', { hasText: 'Lunch on' }).count(), 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Send later: one scheduled on another computer, sent now from here, says how it goes', async () => {
+    const { page, errors, close } = await open({
+      threaded: false,
+      init: () => {
+        localStorage.setItem('send.undoSeconds', '0');
+        const request = {
+          accountId: 1, to: [{ name: 'Jane Doe', addr: 'jane.doe@example.org' }], cc: [], bcc: [], subject: 'Lunch on Friday',
+          html: '<p>Are you free?</p>', attachments: [], replyingTo: null, forwarding: null, draft: null,
+        };
+        localStorage.setItem('mock.scheduled', JSON.stringify({ 7: { request, sendAt: Date.now() + 86400_000, elsewhere: true } }));
+      },
+    });
+    try {
+      await draftsOf(page).click();
+      const row = page.locator('.folder-layer .row', { hasText: 'Lunch on Friday' });
+      await row.click();
+      const banner = page.locator('.scheduled-banner');
+      await banner.getByRole('button', { name: 'Send now' }).waitFor();
+      const went = await watchScheduled(page);
+      await banner.getByRole('button', { name: 'Send now' }).click();
+      await row.waitFor({ state: 'detached' });
+      await banner.waitFor({ state: 'detached' });
+      await went();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Send later: its time gone by while the app was closed, it goes out as the app opens', async () => {
+    const { page, errors, close } = await open({
+      threaded: false,
+      init: () => {
+        if (localStorage.getItem('mock.scheduled')) return;
+        const request = {
+          accountId: 1, to: [{ name: 'Jane Doe', addr: 'jane.doe@example.org' }], cc: [], bcc: [], subject: 'Lunch on Friday',
+          html: '<p>Are you free?</p>', attachments: [], replyingTo: null, forwarding: null, draft: null,
+        };
+        localStorage.setItem('mock.scheduled', JSON.stringify({ 7: { request, sendAt: Date.now() - 3600_000 } }));
+      },
+    });
+    try {
+      await page.locator('.sidebar .account').first().locator('.folder', { hasText: /^Sent/ }).first().click();
+      await page.locator('.folder-layer .row', { hasText: 'Lunch on Friday' }).first().waitFor();
+      await draftsOf(page).click();
+      await page.locator('.folder-layer .row').first().waitFor();
+      assert.equal(await page.locator('.folder-layer .row', { hasText: 'Lunch on Friday' }).count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Drafts\' count is gray, as it isn\'t new mail; the Inbox\'s isn\'t', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await draftsOf(page).locator('.badge').waitFor();
+      assert.equal(await draftsOf(page).locator('.badge.muted').count(), 1);
+      const inbox = page.locator('.sidebar .account').first().locator('.folder', { hasText: /^Inbox/ }).first();
+      assert.equal(await inbox.locator('.badge:not(.muted)').count(), 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Sent has a red badge; opened, the message says why, and Send again sends it without anything moving', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -10546,6 +11106,79 @@ describe('drafts', () => {
       await page.waitForFunction((s) => [...document.querySelectorAll('.folder-layer .row')].filter((r) => r.textContent.includes(s)).length === 1, subject, { timeout: 5000 }).catch(() => {});
       assert.equal(await copies(), 1, 'one copy in Drafts: the one written here');
       await w.close();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a draft opened to edit: its changes discarded, it is as it was; closed unchanged, nothing is asked; deleted, it is gone', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      await page.locator('.sidebar .account .folder', { hasText: 'Drafts' }).first().click();
+      const first = page.locator('.folder-layer .row').first();
+      await first.waitFor();
+      const subject = (await first.locator('.row-subject').textContent()).trim();
+      await first.click();
+      const rows = (s) => page.locator('.folder-layer .row', { hasText: s });
+      const edit = async () => {
+        await page.bringToFront();
+        const popup = context.waitForEvent('page');
+        await page.locator('.reader .band-edit-draft').click();
+        const w = await popup;
+        w.on('pageerror', (e) => errors.push(e.message));
+        await w.locator('.cmp-editor .ProseMirror').waitFor();
+        return w;
+      };
+      const selected = async (s) => {
+        await page.locator('.folder-layer .row.selected', { hasText: s }).waitFor();
+        await page.locator('.reader h1', { hasText: s }).waitFor();
+        await page.waitForTimeout(1300);
+        assert.equal(await page.locator('.folder-layer .row.selected', { hasText: s }).count(), 1, s);
+        assert.equal(await rows(s).count(), 1, s);
+      };
+      const press = async (w, name) => {
+        await w.keyboard.press('Escape');
+        const ask = w.locator('.cmp-close');
+        await ask.waitFor();
+        assert.deepEqual(await ask.getByRole('button').allInnerTexts(), ['Discard changes', 'Keep editing', 'Save draft']);
+        const closed = w.waitForEvent('close');
+        await ask.getByRole('button', { name }).click();
+        await closed;
+      };
+      // The server's: put back.
+      let w = await edit();
+      await w.locator('#cmp-subject').fill('Not this');
+      await selected('Not this');
+      await press(w, 'Discard changes');
+      await selected(subject);
+      assert.equal(await rows('Not this').count(), 0);
+      // Saved: it's this one now, and later changes thrown away go back to it.
+      w = await edit();
+      await w.locator('#cmp-subject').fill('Kept this');
+      await press(w, 'Save draft');
+      await selected('Kept this');
+      w = await edit();
+      await w.locator('#cmp-subject').fill('Nor this');
+      await selected('Nor this');
+      await press(w, 'Discard changes');
+      await selected('Kept this');
+      // Unchanged: closed at once.
+      w = await edit();
+      let closed = w.waitForEvent('close');
+      // (It can close before the press returns.)
+      await w.keyboard.press('Escape').catch(() => {});
+      await closed;
+      await selected('Kept this');
+      // Deleted: neither it nor the server's comes back.
+      w = await edit();
+      closed = w.waitForEvent('close');
+      await w.getByRole('button', { name: 'Delete draft' }).click();
+      await w.locator('.modal').getByRole('button', { name: 'Delete draft' }).click();
+      await closed;
+      await rows('Kept this').waitFor({ state: 'detached' });
+      await page.waitForTimeout(500);
+      assert.equal(await rows(subject).count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await close();

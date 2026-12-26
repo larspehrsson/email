@@ -183,6 +183,8 @@ fn plan_leaving(store: &Store, account_id: i64, gmail: bool, action: Action, ids
     let mut off = Vec::new();
     for &id in ids {
         off.extend(snooze_keywords(store, id, |k| !binned && crate::tags::snooze_time(k).is_some())?.into_iter().map(|k| (id, k)));
+        // Nor is one to be sent later (#26): put back in Drafts one day, it'd go out at once.
+        off.extend(crate::tags::parse(&store.message_keywords(id)?).into_iter().filter(|k| crate::tags::is_send_mark(k)).map(|k| (id, k)));
     }
     if off.is_empty() {
         return Ok(moved);
@@ -1259,6 +1261,7 @@ mod tests {
                 replied: Some(orig),
                 forwarded: None,
                 draft: None,
+                scheduled: None,
             })
             .unwrap()
         };
@@ -1397,6 +1400,7 @@ mod tests {
             replied: Some(7),
             forwarded: None,
             draft: Some(draft.into()),
+            scheduled: None,
         };
         let s = &env.store;
         let a = s.enqueue_outgoing(&q(1_000, r#"{"n":1}"#)).unwrap();

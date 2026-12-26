@@ -667,6 +667,7 @@ async fn compose<H: Host>(core: &Core, _host: &H, s: &Settings, a: &Args<'_>) ->
         "signatureHtml": signature.map(|x| x.html.clone()),
     });
     let req = SendRequest {
+        send_at: None,
         account_id,
         to,
         cc,

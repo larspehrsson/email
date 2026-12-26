@@ -1473,6 +1473,9 @@ async fn forward_events(app: tauri::AppHandle, core: Arc<Core>) {
                 Ok(CoreEvent::MessagesChanged { folder_ids }) => folders_dirty.extend(folder_ids),
                 Ok(CoreEvent::FoldersChanged { account_id }) => { accounts_dirty.insert(account_id); }
                 Ok(CoreEvent::MessageReady { id }) => { let _ = app.emit("message-ready", IdPayload { id }); }
+                Ok(CoreEvent::MessageReplaced { from, to, folder_id, thread_id }) => {
+                    let _ = app.emit("message-replaced", serde_json::json!({ "from": from, "to": to, "folderId": folder_id, "threadId": thread_id }));
+                }
                 Ok(CoreEvent::ActionFailed { message, code }) => { let _ = app.emit("action-failed", ActionFailedPayload { message, code }); }
                 Ok(CoreEvent::Sync(status)) => { let _ = app.emit("sync-status", status); }
                 Ok(CoreEvent::Sent { account_id, id }) => {
@@ -2490,6 +2493,30 @@ async fn send_again(core: State<'_, Arc<Core>>, id: i64) -> Res<()> {
     core.send_again(id).map_err(err)
 }
 
+/// When message `id` goes out, if it's to be sent later (#26) and its time hasn't come.
+#[tauri::command]
+async fn scheduled(core: State<'_, Arc<Core>>, id: i64) -> Res<Option<mail_core::model::Scheduled>> {
+    core.scheduled(id).map_err(err)
+}
+
+/// Message `id`, to be sent later (#26), at another time (Unix ms), or now (none): its queue entry.
+#[tauri::command]
+async fn reschedule_send(core: State<'_, Arc<Core>>, id: i64, send_at: Option<i64>) -> Res<Option<i64>> {
+    core.reschedule_send(id, send_at).await.map_err(err)
+}
+
+/// Message `id`, to be sent later, for the composer to show while it's taken back.
+#[tauri::command]
+async fn scheduled_draft(core: State<'_, Arc<Core>>, id: i64) -> Res<mail_core::model::TakenBack> {
+    core.scheduled_draft(id).map_err(err)
+}
+
+/// Take back message `id`, to be sent later, to edit it.
+#[tauri::command]
+async fn edit_scheduled(core: State<'_, Arc<Core>>, id: i64) -> Res<mail_core::model::TakenBack> {
+    core.edit_scheduled(id).await.map_err(err)
+}
+
 #[tauri::command]
 async fn show_log(app: tauri::AppHandle) -> Res<()> {
     let path = app.path().app_log_dir().map_err(|e| e.to_string())?.join(LOG_FILE);
@@ -2851,6 +2878,10 @@ pub fn run() {
             cancel_send,
             unsent,
             send_again,
+            scheduled,
+            reschedule_send,
+            scheduled_draft,
+            edit_scheduled,
             list_tags,
             set_tag,
             delete_tag,

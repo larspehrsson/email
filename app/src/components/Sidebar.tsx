@@ -504,7 +504,10 @@ export function SyncFooter(props: { compact?: boolean }) {
   );
 }
 
-/** `muted`: its account is muted (#110), so it's there but doesn't ask for attention. `unsent`:
+/** Its count is gray: its account is muted (#110), or it counts drafts, which aren't new mail. */
+const quiet = (f: Folder) => mutedAccount(f.accountId) || f.role === 'drafts';
+
+/** `muted`: it's there but doesn't ask for attention (`quiet`). `unsent`:
  *  messages of ours that couldn't be sent, in red (muted or not), in place of the count. */
 function Badge(props: { n: number; muted?: boolean; unsent?: number }) {
   return (
@@ -609,7 +612,7 @@ function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?:
             not the name mail goes out under, often the same for all of one person's accounts). */}
         <span class="folder-sub">{acct() ? accountName(acct()!) : ''}</span>
       </Show>
-      <Badge n={badgeFor(props.folder)} muted={mutedAccount(props.folder.accountId)} unsent={props.folder.unsent} />
+      <Badge n={badgeFor(props.folder)} muted={quiet(props.folder)} unsent={props.folder.unsent} />
     </button>
   );
 }
@@ -713,7 +716,7 @@ function TreeItem(props: { node: TreeNode }) {
           <FolderIcon />
         </span>
         <span class="folder-name">{n().name}</span>
-        <Show when={n().folder}>{(f) => <Badge n={badgeFor(f())} muted={mutedAccount(f().accountId)} unsent={f().unsent} />}</Show>
+        <Show when={n().folder}>{(f) => <Badge n={badgeFor(f())} muted={quiet(f())} unsent={f().unsent} />}</Show>
       </div>
       <Show when={hasKids() && open()}>
         <div role="group">

@@ -233,6 +233,8 @@ export async function runAction(action: Action, o: RunOpts): Promise<void> {
       for (const id of o.ids) patchSelectedSummary(id, { unread: action.kind === 'unread' });
     } else if (action.kind === 'flag' || action.kind === 'unflag') {
       for (const id of o.ids) patchSelectedSummary(id, { flagged: action.kind === 'flag' });
+    } else if (action.kind === 'snooze' || action.kind === 'unsnooze') {
+      for (const id of o.ids) patchSelectedSummary(id, { snoozedUntil: action.kind === 'snooze' ? action.until : null });
     } else if (action.kind === 'tag') {
       const s = selectedSummary();
       if (s && o.ids.includes(s.id)) {
