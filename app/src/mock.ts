@@ -1598,6 +1598,21 @@ export function createMockBackend(): Backend {
   // Drafts live in localStorage in the preview, so a compose popup and the main page share them;
   // each page shows them as copies in its Drafts folders.
   const draftCopies = new Map<number, { folder: Folder; m: MessageSummary }>();
+  /** The message each draft was last shown as. */
+  const draftWas = new Map<number, number>();
+  const replacedBy = (from: number | null | undefined, m: MessageSummary) => {
+    if (from != null && from !== m.id) emit('message-replaced', { from, to: m.id, folderId: m.folderId, threadId: threadOf(m) });
+  };
+  /** A draft thrown away, and the message from the server it had replaced: back from Trash. */
+  const MOCK_DISCARDED = 'mock.discarded';
+  function putBackReplaced({ id, replaces }: { id: number; replaces: number }) {
+    const old = byId.get(replaces);
+    const accountId = old && folders.get(old.folderId)?.accountId;
+    const drafts = [...folders.values()].find((f) => f.accountId === accountId && f.role === 'drafts');
+    if (!old || !drafts || folders.get(old.folderId)?.role !== 'trash') return;
+    applyAction({ kind: 'move', targetFolderId: drafts.id }, [old.id], old.folderId);
+    replacedBy(draftWas.get(id), old);
+  }
   function syncDraftCopies() {
     const all = loadMockDrafts();
     const changed = new Set<number>();
@@ -1659,6 +1674,11 @@ export function createMockBackend(): Backend {
         byId.set(m.id, m);
         folderMsgs.get(folder.id)?.unshift(m);
         draftCopies.set(did, { folder, m });
+        draftWas.set(did, m.id);
+        // As the core: the one from the server it takes the place of goes to Trash, in every page.
+        const old = byId.get(req.replaces ?? -1);
+        if (old && old.sendAt == null && old.folderId === folder.id && scheduledOf(old.id) == null) applyAction({ kind: 'trash' }, [old.id], folder.id);
+        replacedBy(req.replaces, m);
         recount(folder);
       }
       changed.add(folder.id);
@@ -1666,6 +1686,7 @@ export function createMockBackend(): Backend {
     if (changed.size) emit('messages-changed', { folderIds: [...changed] });
   }
   window.addEventListener('storage', (e) => {
+    if (e.key === MOCK_DISCARDED && e.newValue) putBackReplaced(JSON.parse(e.newValue) as { id: number; replaces: number });
     if (e.key === MOCK_DRAFTS) syncDraftCopies();
     if (e.key === MOCK_SCHEDULED) syncScheduled();
   });
@@ -1747,6 +1768,7 @@ export function createMockBackend(): Backend {
         folderMsgs.get(folder.id)?.unshift(m);
         c = { folder, m };
         scheduledCopies.set(qid, c);
+        replacedBy((req.draftId != null ? draftWas.get(req.draftId) : null) ?? req.replaces, m);
       }
       c.m.sendAt = Math.floor(sendAt / 1000) || null;
       changed.add(c.folder);
@@ -4186,7 +4208,10 @@ export function createMockBackend(): Backend {
       if (request.to.length + request.cc.length + request.bcc.length === 0) throw 'Add at least one recipient.';
       if (request.sendAt != null && request.sendAt <= Date.now()) throw 'That time has passed: choose a later one, or send it now.';
       // Unique across preview pages (a compose popup sends, the main page may undo).
-      const id = Date.now() * 10 + (++sendSeq % 10);
+      // (Counted over every page: with the tests' clock standing still, two would be one message.)
+      const seq = Number(localStorage.getItem('mock.sendSeq') ?? 0) + 1;
+      localStorage.setItem('mock.sendSeq', String(seq));
+      const id = Date.now() * 1000 + (seq % 1000);
       const delay = Math.min(request.delaySecs ?? 10, 60) * 1000;
       const sendAt = Date.now() + delay;
       try {
@@ -4205,7 +4230,7 @@ export function createMockBackend(): Backend {
       retireReplaced(request.replaces);
       if (request.sendAt != null) {
         storeScheduled({ ...loadScheduled(), [id]: { request, sendAt: request.sendAt } });
-        return { id, sendAt: request.sendAt };
+        return { id, sendAt: request.sendAt, messageId: 900000 + id };
       }
       // A local copy in Sent, marked sending (like the core's insert_local_copy).
       const acc = accounts.find((a) => a.id === request.accountId);
@@ -4307,7 +4332,7 @@ export function createMockBackend(): Backend {
         timer: setTimeout(() => o.go(), delay),
       };
       outgoing.set(id, o);
-      return { id, sendAt };
+      return { id, sendAt, messageId: null };
     },
     async save_draft({ id, request }) {
       await sleep(5);
@@ -4332,6 +4357,11 @@ export function createMockBackend(): Backend {
     async delete_draft({ id }) {
       await sleep(3);
       const all = loadMockDrafts();
+      const replaces = (all[id]?.draft as { replaces?: number | null } | undefined)?.replaces;
+      if (replaces != null) {
+        localStorage.setItem(MOCK_DISCARDED, JSON.stringify({ id, replaces, at: Date.now() }));
+        putBackReplaced({ id, replaces });
+      }
       delete all[id];
       storeMockDrafts(all);
       syncDraftCopies();

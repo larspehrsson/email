@@ -252,8 +252,8 @@ export function SnoozeMenu(props: {
 }
 
 /** When a message goes out (#26): the same times as snooze's. `before`: the time it had, when
- *  it was taken back to edit. `current`: the time it has. `onNow`: Send, when the button beside the menu schedules it. */
-export function SendLaterMenu(props: { anchor: HTMLElement; before?: number | null; current?: number | null; onNow?: () => void; onPick: (at: number) => void; onClose: (refocus: boolean) => void }) {
+ *  it was taken back to edit. `current`: the time it has. `onNow`: Send, when the button beside the menu schedules it; `onDraft`: don't send it. */
+export function SendLaterMenu(props: { anchor: HTMLElement; before?: number | null; current?: number | null; onNow?: () => void; onDraft?: () => void; onPick: (at: number) => void; onClose: (refocus: boolean) => void }) {
   return (
     <TimeMenu
       anchor={props.anchor}
@@ -266,6 +266,11 @@ export function SendLaterMenu(props: { anchor: HTMLElement; before?: number | nu
           <Show when={props.onNow}>
             <button role="menuitem" class="vm-item" onClick={() => props.onNow?.()}>
               <span class="vm-label">{t('sendLater.now')}</span>
+            </button>
+          </Show>
+          <Show when={props.onDraft}>
+            <button role="menuitem" class="vm-item" onClick={() => props.onDraft?.()}>
+              <span class="vm-label">{t('sendLater.asDraft')}</span>
             </button>
           </Show>
           <Show when={(props.before ?? 0) > now.getTime() / 1000 && props.before}>

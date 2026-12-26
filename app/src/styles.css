@@ -6555,13 +6555,21 @@ html.macos .app.rail-mode .ct-list > .ct-head {
   padding: 24px 28px;
   color: var(--text-3);
 }
+.modal.confirm.cmp-close {
+  width: max-content;
+  max-width: min(580px, calc(100vw - 32px));
+}
 .cmp-close p {
   margin: 0 0 18px;
   font-size: 14px;
 }
 .cmp-close-btns {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+.cmp-close-btns .btn {
+  white-space: nowrap;
 }
 .cmp-close-gap {
   flex: 1;

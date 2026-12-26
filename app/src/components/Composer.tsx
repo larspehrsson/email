@@ -25,15 +25,18 @@ import {
   attachedBytes,
   closeUnchanged,
   compose,
-  discardAndClose,
+  deleteAndClose,
+  discardChanges,
+  editing,
   hasContent,
   isAddress,
-  keepCopy,
   parseAddresses,
   saveAndClose,
-  saveNow,
   send,
+  leave,
+  leaving,
   takeBack,
+  unscheduleAndClose,
   taking,
   untouchedQuote,
   updateCompose,
@@ -41,7 +44,7 @@ import {
 } from '../lib/compose';
 import { switchRecipients, type ReplyRecipients } from '../lib/recipients';
 import { api } from '../api';
-import { clipboardText, composeDraftId, onCloseRequested, onFileDrop, pickFiles, setWindowTitle } from '../lib/windows';
+import { clipboardText, onCloseRequested, onFileDrop, pickFiles, setWindowTitle } from '../lib/windows';
 import { GMAIL_LIMIT } from '../lib/compose';
 import { MOD } from '../lib/shortcuts';
 import { DRAG, platform } from '../lib/platform';
@@ -1379,37 +1382,34 @@ export function Composer() {
   });
 
   // Closing (Esc, ⌘W, the window's close button): keep it as a draft, or not.
-  const [asking, setAsking] = createSignal<((d: 'save' | 'discard' | 'cancel') => void) | null>(null);
-  const decide = (): Promise<'save' | 'discard' | 'cancel'> => {
+  type Decision = 'save' | 'discard' | 'cancel' | 'schedule';
+  const [asking, setAsking] = createSignal<((d: Decision) => void) | null>(null);
+  const decide = (): Promise<Decision> => {
     const cur = compose();
-    if (!cur || !hasContent(cur)) return Promise.resolve('discard');
+    if (!cur || (!editing() && !hasContent(cur))) return Promise.resolve('discard');
     return new Promise((resolve) => setAsking(() => resolve));
   };
-  const answer = (d: 'save' | 'discard' | 'cancel') => {
+  const answer = (d: Decision) => {
     asking()?.(d);
     setAsking(null);
   };
-  const close = async () => {
-    if (await closeUnchanged()) return;
-    const d = await decide();
-    if (d === 'save') await saveAndClose();
-    else if (d === 'discard') await discardAndClose();
-  };
+  const close = () =>
+    leave(async () => {
+      if (await closeUnchanged()) return;
+      const d = await decide();
+      if (d === 'schedule') trySend(again());
+      else if (d === 'save') await saveAndClose();
+      else if (d === 'discard') await discardChanges();
+    });
   onCloseRequested(async () => {
-    if (await closeUnchanged()) return false;
-    const d = await decide();
-    if (d === 'cancel') return false;
-    if (d === 'save') {
-      keepCopy();
-      await saveNow();
-    } else if (composeDraftId != null) await api.deleteDraft(composeDraftId).catch(() => {});
-    return true;
+    await close();
+    return false;
   });
-  const discard = async () => {
+  const discard = () => leave(async () => {
     const cur = compose();
-    if (cur && hasContent(cur) && !(await confirmDialog(t('composer.discardConfirm'), t('composer.discard')))) return;
-    await discardAndClose();
-  };
+    const ask = editing() ? confirmDialog(t('composer.deleteConfirm'), t('composer.deleteDraft')) : !cur || !hasContent(cur) || confirmDialog(t('composer.discardConfirm'), t('composer.discard'));
+    if (await ask) await deleteAndClose();
+  });
 
   createEffect(() => {
     const cur = c();
@@ -1616,22 +1616,30 @@ export function Composer() {
           <span class="cmp-hint">{t(again() ? 'sendLater.hint' : 'composer.hint', { keys: MOD === '⌘' ? '⌘↵' : 'Ctrl+Enter' })}</span>
           <Show when={asking()}>
             <Modal label={t('composer.closeLabel')} class="confirm cmp-close" onClose={() => answer('cancel')}>
-              <p>{t('composer.keepDraft')}</p>
+              <p>
+                {again() && !held()
+                  ? t('sendLater.keep', { when: fmtSendAt(again()!) })
+                  : t(editing() && !held() ? 'composer.keepChanges' : 'composer.keepDraft')}
+              </p>
               <div class="cmp-close-btns">
                 <button class="btn secondary" onClick={() => answer('discard')}>
-                  {t('composer.discard')}
+                  {t(editing() ? 'composer.discardChanges' : 'composer.discard')}
                 </button>
                 <span class="cmp-close-gap" />
                 <button class="btn secondary" onClick={() => answer('cancel')}>
-                  {t('common.cancel')}
+                  {t('composer.keepEditing')}
                 </button>
-                <button class="btn primary" ref={(el) => queueMicrotask(() => el.focus())} onClick={() => answer('save')}>
-                  {t('composer.saveDraft')}
+                <button
+                  class="btn primary"
+                  ref={(el) => queueMicrotask(() => el.focus())}
+                  onClick={() => answer(again() && !held() ? 'schedule' : 'save')}
+                >
+                  {t(again() && !held() ? 'sendLater.schedule' : 'composer.saveDraft')}
                 </button>
               </div>
             </Modal>
           </Show>
-          <button class="icon-btn" title={t('composer.discard')} aria-label={t('composer.discard')} onClick={() => void discard()}>
+          <button class="icon-btn" title={t(editing() ? 'composer.deleteDraft' : 'composer.discard')} aria-label={t(editing() ? 'composer.deleteDraft' : 'composer.discard')} onClick={() => void discard()}>
             <TrashIcon />
           </button>
           <div class="cmp-send-split">
@@ -1656,6 +1664,7 @@ export function Composer() {
                 anchor={anchor()}
                 before={c().wasFor}
                 onNow={again() ? () => (setLaterMenu(null), trySend()) : undefined}
+                onDraft={again() ? () => (setLaterMenu(null), void leave(unscheduleAndClose)) : undefined}
                 onPick={(at) => {
                   setLaterMenu(null);
                   trySend(at);
@@ -1681,11 +1690,13 @@ export function Composer() {
             when={failed()}
             fallback={
               <span class="cmp-unscheduled-what">
-                {taking() === 'now'
-                  ? t('sendLater.taking')
-                  : taking() === 'gone'
-                    ? t('sendLater.gone')
-                    : `${t('sendLater.editing')}${again() ? ` ${t('sendLater.again', { go: t('sendLater.schedule'), when: fmtSendAt(again()!) })}` : ''}`}
+                {leaving() && !asking()
+                  ? t('sendLater.closing')
+                  : taking() === 'now'
+                    ? t('sendLater.taking')
+                    : taking() === 'gone'
+                      ? t('sendLater.gone')
+                      : `${t('sendLater.editing')}${again() ? ` ${t('sendLater.again', { go: t('sendLater.schedule'), when: fmtSendAt(again()!) })}` : ''}`}
               </span>
             }
           >

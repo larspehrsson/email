@@ -802,6 +802,8 @@ pub struct ReplyContext {
 pub struct SendQueued {
     pub id: i64,
     pub send_at: i64,
+    /// Its copy in Drafts or Sent.
+    pub message_id: Option<i64>,
 }
 
 /// Where `next_unread` found the next unread item (a message, or a conversation in threaded lists).
@@ -837,6 +839,9 @@ pub enum CoreEvent {
     FoldersChanged { account_id: i64 },
     MessagesChanged { folder_ids: Vec<i64> },
     MessageReady { id: i64 },
+    /// Message `from`, in Drafts, is message `to` now, there (`folder_id`, in conversation
+    /// `thread_id`): edited, scheduled, or put back. What showed the one shows the other.
+    MessageReplaced { from: i64, to: i64, folder_id: i64, thread_id: Option<i64> },
     /// A queued action was rejected by the server and has been rolled back locally. `code`
     /// names a known cause, which the app says in the user's language (`message` is English).
     ActionFailed { message: String, code: Option<&'static str> },

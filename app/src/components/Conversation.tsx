@@ -5,6 +5,8 @@ import { api, errorMessage, events, type MessageSummary, type ThreadSummary } fr
 import { createMessageBody } from '../lib/body';
 import { longDate, smartDate } from '../lib/format';
 import {
+  editedThread,
+  FOLLOW_MS,
   accounts,
   conversationScope,
   folderById,
@@ -467,6 +469,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     scrollEl.scrollTop = want;
   }
 
+  let waited = false;
   async function load() {
     const my = ++token;
     const switched = chatSwitches;
@@ -478,9 +481,16 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
       // (archived/deleted elsewhere) → the conversation left this folder: blank the reader,
       // regardless of reveals or All mail / Include Trash (those only add other folders).
       if (!all.some((m) => m.folderId === thread.folderId)) {
+        // (A draft being edited: what takes its place opens in a moment.)
+        if (!waited && editedThread(thread.id)) {
+          waited = true;
+          setTimeout(() => void refresh(), FOLLOW_MS);
+          return;
+        }
         if (selectedThreadId() === thread.id) selectThread(null);
         return;
       }
+      waited = false;
       batch(() => {
         setState('all', reconcile(all, { key: 'id' }));
         // Not from a load that began before the switch was last used, or while it's being saved:

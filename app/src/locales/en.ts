@@ -795,6 +795,8 @@ export const en = {
     /** Over the message, with what can be done about it. */
     goesOut: 'Goes out {when}',
     now: 'Send now',
+    /** In the menu, for one that was scheduled: it isn't sent. */
+    asDraft: 'Save as draft, not scheduled',
     change: 'Change time',
     /** In the composer, taken back from there. */
     editing: 'Not scheduled while you edit it.',
@@ -802,11 +804,15 @@ export const en = {
     again: '“{go}” sets it for {when} again.',
     /** There, while it's taken back; when that didn't work (and why); and when it was gone. */
     taking: 'Taking it off the schedule…',
+    /** There, when the window was asked to close before that was done. */
+    closing: 'Closing…',
     still: 'It’s still scheduled.',
     tryAgain: 'Try again',
     gone: 'It isn’t scheduled any more: it was sent, edited or deleted elsewhere. This is a copy.',
     /** `composer.hint`, when the button schedules. */
     hint: '{keys} to schedule · Esc to close',
+    /** Closing the composer with changes. */
+    keep: 'Schedule it with your changes? It goes out {when}.',
     /** Removing the account. */
     removing: { one: '{count} message to be sent later won’t go out from this computer.', other: '{count} messages to be sent later won’t go out from this computer.' },
   },
@@ -1400,7 +1406,12 @@ export const en = {
     hint: '{keys} to send · Esc to close',
     closeLabel: 'Close message',
     keepDraft: 'Keep this message as a draft?',
+    /** The same, for a draft opened to edit. */
+    keepChanges: 'Save your changes to this draft?',
     discard: 'Discard',
+    /** The draft stays as it was. */
+    discardChanges: 'Discard changes',
+    keepEditing: 'Keep editing',
     saveDraft: 'Save draft',
     send: 'Send',
     from: 'From',
@@ -1428,6 +1439,8 @@ export const en = {
     forwardedMessage: 'Forwarded message',
     quotedMessage: 'Quoted message',
     discardConfirm: 'Discard this message?',
+    deleteDraft: 'Delete draft',
+    deleteConfirm: 'Delete this draft?',
     cantInline: 'This message can’t be answered inline.',
     foldConfirm: 'Hide the quoted text again, as it came? What you wrote in it or under it is deleted, and the parts you left out come back.',
     foldButton: 'Hide it',

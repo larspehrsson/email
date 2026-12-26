@@ -2399,6 +2399,7 @@ impl Core {
         if let Some(s) = self.running.lock().unwrap().get(&account.id) {
             s.wake_sender();
         }
+        let before = draft_id.map(|d| self.store.draft_copy(d)).transpose()?.flatten().or(req.replaces);
         if let Some(d) = draft_id {
             self.delete_draft(d)?;
         }
@@ -2409,6 +2410,7 @@ impl Core {
         // in Drafts, until its time comes (`Store::claim_due_outgoing`).
         let folders = self.store.folders(account.id)?;
         let role = |r: FolderRole| folders.iter().find(|f| f.role == Some(r));
+        let mut message_id = None;
         if let Some(folder) = later.then(|| role(FolderRole::Drafts)).flatten().or_else(|| role(FolderRole::Sent)) {
             let raw = self.store.outgoing_raw(id)?.unwrap_or_default();
             let copy = if later {
@@ -2416,10 +2418,22 @@ impl Core {
             } else {
                 self.store.insert_local_copy(account.id, folder.id, &raw, id)?
             };
+            message_id = Some(copy);
+            if let Some(before) = before.filter(|_| later) {
+                self.replaced(before, copy, folder.id)?;
+            }
             let _ = self.events.send(CoreEvent::MessagesChanged { folder_ids: self.store.message_folder_ids(copy)? });
             let _ = self.events.send(CoreEvent::FoldersChanged { account_id: account.id });
         }
-        Ok(SendQueued { id, send_at })
+        Ok(SendQueued { id, send_at, message_id })
+    }
+
+    /// Message `from` is `to` now, in `folder_id`: what showed it goes on with that one.
+    fn replaced(&self, from: i64, to: i64, folder_id: i64) -> Result<()> {
+        if from != to {
+            let _ = self.events.send(CoreEvent::MessageReplaced { from, to, folder_id, thread_id: self.store.message_thread_id(to)? });
+        }
+        Ok(())
     }
 
     /// Put a request's attachments in its message: files, a forwarded message's, whole messages.
@@ -2520,6 +2534,9 @@ impl Core {
                 self.store.delete_draft_copy(id)?
             } else {
                 let (folders, rewritten) = self.store.upsert_draft_copy(id, account.id, drafts.id, &raw)?;
+                if let (None, Some(old), Some(copy)) = (rewritten, req.replaces, self.store.draft_copy(id)?) {
+                    self.replaced(old, copy, drafts.id)?;
+                }
                 // Its new text, for windows showing (or keeping) the one saved before.
                 if let Some(copy) = rewritten {
                     let _ = self.events.send(CoreEvent::MessageReady { id: copy });
@@ -2666,18 +2683,25 @@ impl Core {
         if let Some((account_id, state, _)) = self.store.draft(id)? {
             let replaces = serde_json::from_str::<serde_json::Value>(&state).ok().and_then(|v| v.get("replaces")?.as_i64());
             if let Some(old) = replaces {
-                if let Err(e) = self.restore_replaced_draft(account_id, old) {
-                    tracing::warn!("putting the replaced draft back in Drafts: {e:#}");
+                match self.restore_replaced_draft(account_id, old) {
+                    Ok(Some((back, drafts))) => {
+                        if let Some(copy) = self.store.draft_copy(id)? {
+                            self.replaced(copy, back, drafts)?;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("putting the replaced draft back in Drafts: {e:#}"),
                 }
             }
         }
         self.delete_draft(id)
     }
 
-    fn restore_replaced_draft(&self, account_id: i64, message_id: i64) -> Result<()> {
+    /// The message put back and Drafts, if it was in Trash.
+    fn restore_replaced_draft(&self, account_id: i64, message_id: i64) -> Result<Option<(i64, i64)>> {
         let folders = self.store.folders(account_id)?;
         let role = |r: FolderRole| folders.iter().find(|f| f.role == Some(r)).map(|f| f.id);
-        let (Some(trash), Some(drafts)) = (role(FolderRole::Trash), role(FolderRole::Drafts)) else { return Ok(()) };
+        let (Some(trash), Some(drafts)) = (role(FolderRole::Trash), role(FolderRole::Drafts)) else { return Ok(None) };
         // The same message, or, once the move reached the server and came back, the copy in
         // Trash with its Message-ID.
         let in_trash = if self.store.message_folder_ids(message_id)?.contains(&trash) {
@@ -2692,7 +2716,7 @@ impl Core {
             tracing::info!("discarded: the server draft it replaced goes back to Drafts");
             self.apply_action(actions::Action::Move { target_folder_id: drafts }, &[m], trash)?;
         }
-        Ok(())
+        Ok(in_trash.map(|m| (m, drafts)))
     }
 
     /// The files of drafts opened from server drafts (`draft-files/` in the data folder) that no
@@ -5218,6 +5242,48 @@ mod local_draft_tests {
         assert!(core.apply_action(actions::Action::Archive, &[m.id], drafts).is_err());
         assert_eq!(rows(drafts).len(), 1);
         assert!(core.store.claim_due_outgoing(acct.id, now + day - 1).unwrap().is_none());
+
+        // Edited, scheduled again, edited and thrown away: each time what showed the one before is
+        // told which it is now.
+        {
+            let mut events = core.subscribe();
+            let mut became = || {
+                let mut all = Vec::new();
+                while let Ok(e) = events.try_recv() {
+                    if let CoreEvent::MessageReplaced { from, to, folder_id, .. } = e {
+                        assert_eq!(folder_id, drafts);
+                        all.push((from, to));
+                    }
+                }
+                all
+            };
+            let x = core.send_message(req(Some(now + day))).await.unwrap().message_id.unwrap();
+            assert!(became().is_empty(), "a new one");
+            core.edit_scheduled(x).await.unwrap();
+            let edited = |draft: Option<i64>, replaces: i64, at: Option<i64>| SendRequest { draft_id: draft, replaces: Some(replaces), listed: true, ..req(at) };
+            let d = core.save_draft(None, edited(None, x, None)).unwrap();
+            let copy = core.store.draft_copy(d).unwrap().unwrap();
+            assert_eq!(became(), [(x, copy)]);
+            core.save_draft(Some(d), edited(Some(d), x, None)).unwrap();
+            assert!(became().is_empty(), "the same draft still");
+            let y = core.send_message(edited(Some(d), x, Some(now + day))).await.unwrap();
+            assert_eq!(became(), [(copy, y.message_id.unwrap())]);
+            // One in the server's Drafts, written elsewhere: discarded, it's back.
+            let rec = crate::store::HeaderRecord { uid: 9, message_id: Some("s9@example.org".into()), subject: "Trip".into(), flags: crate::flags::DRAFT, ..Default::default() };
+            core.store.upsert_headers(acct.id, drafts, &[rec], &HashMap::new()).unwrap();
+            let theirs = core.store.message_in_folder_by_header(drafts, "s9@example.org").unwrap().unwrap();
+            let state = serde_json::json!({ "replaces": theirs });
+            let d = core.save_draft(None, SendRequest { draft: Some(state), ..edited(None, theirs, None) }).unwrap();
+            let copy = core.store.draft_copy(d).unwrap().unwrap();
+            assert_eq!(became(), [(theirs, copy)]);
+            core.discard_draft(d).unwrap();
+            assert_eq!(became(), [(copy, theirs)]);
+            assert!(core.store.message_folder_ids(theirs).unwrap().contains(&drafts));
+            // (Out of the way of the rest.)
+            core.cancel_send(y.id).unwrap();
+            core.apply_action(actions::Action::Trash, &[theirs], drafts).unwrap();
+            core.store.set_folder_counts(drafts, 0, 0).unwrap();
+        }
 
         // Another time (not one gone by).
         assert!(core.reschedule_send(m.id, Some(now - 61_000)).await.is_err());

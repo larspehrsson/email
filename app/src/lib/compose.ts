@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
 import { cellLines } from './tables';
-import { accounts, folderById, selectedFolderId } from '../state';
+import { accounts, folderById, noteEdited, selectedFolderId } from '../state';
 import { api, errorMessage, events, type Addr, type Attachment, type FileInfo, type ReplyMode, type SendRequest } from '../api';
 import { hideToast, showToast } from '../components/Toast';
 import { broadcast, closeThisWindow, composeDraftId, isComposeWindow, isSettingsWindow, onBroadcast, openComposeWindow } from './windows';
@@ -64,6 +64,8 @@ export interface ComposeState {
   /** Opened, and being taken back still: that message (`takeBack`). It isn't saved or sent until
    *  that's done, or it could go out twice. */
   takingBack?: number | null;
+  /** Opened again by Undo, or after it couldn't be sent: no draft to go back to. */
+  reopened?: boolean;
   /** A chat's reply box kept as this draft (#164): what's needed to put it back in the box.
    *  Opened in a compose window, it's an ordinary reply from then on (`loadDraft`). */
   chat?: ChatBox;
@@ -380,6 +382,7 @@ function textHtml(text: string): string {
  * `more`: what else is known of it.
  */
 export async function openDraftMessage(m: { id: number; accountId: number; draftId: number | null }, more: Partial<ComposeState> = {}): Promise<void> {
+  noteEdited(m.id);
   if (m.draftId != null) return editDraft(m.draftId);
   await openOnce(m.id, () => openServerDraft(m, more));
 }
@@ -548,7 +551,7 @@ export async function letGoChatDraft(draftId: number): Promise<void> {
 /** A message taken back (undo, or edit after a failure): back into a compose window. */
 export function reopen(draft: unknown): void {
   const d = draft as ComposeState | null;
-  if (d && typeof d === 'object' && 'accountId' in d) void openDraftWindow(d);
+  if (d && typeof d === 'object' && 'accountId' in d) void openDraftWindow({ ...d, reopened: true });
 }
 
 /** Messages to be sent later whose Send now was clicked: until when it can be undone (ms), then
@@ -602,6 +605,7 @@ export function undoSendNow(id: number): void {
 /** Edit message `id`, to be sent at `sendAt` (#26). The composer opens at once and takes it back
  *  (`takeBack`), which takes some seconds for one on the server. */
 export async function editScheduled(id: number, folderId: number | undefined, sendAt: number): Promise<void> {
+  noteEdited(id);
   await openOnce(id, async () => {
     const it = await api.scheduledDraft(id);
     const d = it.draft as ComposeState | null;
@@ -629,7 +633,7 @@ export const chatSends = new Map<number, ((message: string | null) => void) | nu
 // The main window only: Settings' window has these events too, and would show each toast again.
 if (!isComposeWindow && !isSettingsWindow) {
   // A compose window sent a message (and closed): the undo window plays out here.
-  onBroadcast('compose-sent', ({ id, sendAt, later }) => {
+  onBroadcast('compose-sent', ({ id, sendAt, later, messageId }) => {
     if (!later) return sendingToast(id, sendAt, reopen);
     const toast = showToast({
       kind: 'ok',
@@ -640,7 +644,7 @@ if (!isComposeWindow && !isSettingsWindow) {
           hideToast(toast);
           // (The time it had is offered again.)
           void api.cancelSend(id).then(
-            (d) => reopen(d && { ...(d as ComposeState), wasFor: Math.floor(sendAt / 1000) }),
+            (d) => reopen(d && { ...(d as ComposeState), wasFor: Math.floor(sendAt / 1000), replaces: messageId ?? null }),
             (e) => showToast({ kind: 'error', text: errorMessage(e) }),
           );
         },
@@ -675,9 +679,11 @@ export { compose };
 /** Load this window's draft. */
 export async function loadDraft(): Promise<void> {
   if (composeDraftId == null) return;
-  const { chat: _chat, ...d } = (await api.openDraft(composeDraftId)) as ComposeState;
+  const { reopened, ...was } = (await api.openDraft(composeDraftId)) as ComposeState;
+  if (!reopened && (was.edited || was.replaces != null || was.takingBack != null)) opened = was;
   // A chat's draft (#164) is an ordinary reply here: the chat leaves it alone once it's been
   // saved from this window.
+  const { chat: _chat, ...d } = was;
   setCompose({ ...d, key: ++keySeq });
   takeBack();
 }
@@ -689,19 +695,27 @@ export { taking };
 let takingDone: Promise<void> = Promise.resolve();
 /** Changed since the window opened. */
 let changedHere = false;
+/** The draft (or scheduled message) this window was opened to edit, as it was: what discarding the
+ *  changes goes back to. Null for a message started here. */
+let opened: ComposeState | null = null;
+/** Whether there's one. */
+export const editing = (): boolean => opened != null;
 /** Opened to edit one that was scheduled, and taken back. */
 let tookBack = false;
+/** That one, as it was: scheduled again when the changes are thrown away. */
+let asItWas: ComposeState | null = null;
 
 /** Take back the message this window was opened to edit (#26). */
 export function takeBack(): void {
   const id = compose()?.takingBack;
   if (id == null || taking() === 'now') return;
+  asItWas ??= compose();
   setTaking('now');
   takingDone = (async () => {
     try {
-      const back = await api.editScheduled(id);
+      await api.editScheduled(id);
       // (`edited`: it was written, so closing the window asks about it, and it's in Drafts.)
-      setCompose({ ...compose()!, takingBack: null, edited: true, replaces: back.inDrafts ? id : null });
+      setCompose({ ...compose()!, takingBack: null, edited: true, replaces: id });
       setTaking(null);
       tookBack = true;
       await saveNow();
@@ -714,18 +728,66 @@ export function takeBack(): void {
   })();
 }
 
-/** Closing the window: once taking it back is over. Nothing changed: it's scheduled again as it
- *  was, or still is (true: the window has seen to it, and closes). */
+/** The window is on its way out: anything else that would close it waits for how that goes, as
+ *  two at once would put a message back twice. */
+const [leaving, setLeaving] = createSignal(false);
+export { leaving };
+let left = false;
+export async function leave(how: () => Promise<unknown>): Promise<void> {
+  if (left || sending || leaving()) return;
+  setLeaving(true);
+  try {
+    await how();
+  } finally {
+    setLeaving(false);
+  }
+}
+async function shut(): Promise<void> {
+  left = true;
+  await closeThisWindow();
+}
+
+/** Closing the window: once taking it back is over. Nothing changed in what it was opened to edit:
+ *  it's left as it was, scheduled again if it was (true: the window has seen to it, and closes). */
 export async function closeUnchanged(): Promise<boolean> {
   await takingDone;
+  // (Sent while this waited: that closes it.)
+  if (sending) return true;
+  if (changedHere) return false;
+  if (await putBack()) return true;
+  // (One whose time passed, or that was left unscheduled: asked about.)
+  if (!opened || compose()?.wasFor) return false;
+  await discardChanges();
+  return true;
+}
+
+/** Close, with what this window was opened to edit as it was then; a message started here is
+ *  thrown away. */
+export async function discardChanges(): Promise<void> {
+  clearTimeout(saveTimer);
+  await saving;
+  if (await putBack()) return;
+  // One from the server that wasn't written here before: the core puts it back.
+  if (!opened?.edited || composeDraftId == null) return discardAndClose();
+  try {
+    if (changedHere) await api.saveDraft(composeDraftId, request(opened, composeDraftId));
+  } catch (e) {
+    return void showToast({ kind: 'error', text: errorMessage(e) });
+  }
+  await shut();
+}
+
+/** Put the message this window was opened to edit back as it was, scheduled, and close (false: it
+ *  wasn't scheduled, or its time has passed). */
+async function putBack(): Promise<boolean> {
   const c = compose();
-  if (!c || changedHere) return false;
+  if (!c) return false;
   if (c.takingBack != null) {
     await discardAndClose();
     return true;
   }
   if (!tookBack || !c.wasFor || c.wasFor * 1000 <= Date.now()) return false;
-  return send(c, c.wasFor);
+  return send({ ...asItWas!, takingBack: null, replaces: c.replaces }, c.wasFor);
 }
 
 /** The last save, until it's done. */
@@ -741,7 +803,7 @@ function scheduleSave() {
 export async function saveNow(): Promise<void> {
   clearTimeout(saveTimer);
   const c = compose();
-  if (!c || composeDraftId == null || c.takingBack != null || sending) return;
+  if (!c || composeDraftId == null || c.takingBack != null || sending || left) return;
   try {
     const save = api.saveDraft(composeDraftId, request(c, composeDraftId));
     saving = save.catch(() => {});
@@ -806,8 +868,8 @@ export async function send(c: ComposeState, at?: number): Promise<boolean> {
     const later = at != null;
     const q = await api.sendMessage({ ...request(c, composeDraftId), delaySecs: undoSeconds(), ...(later ? { sendAt: at * 1000 } : {}) });
     queued = true;
-    broadcast('compose-sent', { id: q.id, sendAt: q.sendAt, later });
-    await closeThisWindow();
+    broadcast('compose-sent', { id: q.id, sendAt: q.sendAt, later, messageId: q.messageId });
+    await shut();
     return true;
   } catch (e) {
     if (!queued) {
@@ -819,11 +881,27 @@ export async function send(c: ComposeState, at?: number): Promise<boolean> {
   }
 }
 
+/** Delete the message, and the one it was opened from, which stays in Trash. */
+export async function deleteAndClose(): Promise<void> {
+  await takingDone;
+  const c = compose();
+  if (c?.replaces != null) {
+    // (Saved as changed, it takes the other's place, which then isn't put back.)
+    if (!c.edited) {
+      setCompose({ ...c, edited: true });
+      await saveNow();
+    }
+    setCompose({ ...compose()!, replaces: null });
+    await saveNow();
+  }
+  await discardAndClose();
+}
+
 /** Throw the draft away and close. */
 export async function discardAndClose(): Promise<void> {
   clearTimeout(saveTimer);
   if (composeDraftId != null) await api.deleteDraft(composeDraftId).catch(() => {});
-  await closeThisWindow();
+  await shut();
 }
 
 /** One that couldn't be taken back, kept all the same: a draft of its own, beside the message that's
@@ -833,11 +911,18 @@ export function keepCopy(): void {
   if (c?.takingBack != null) setCompose({ ...c, takingBack: null, wasFor: null });
 }
 
+/** Keep one that was scheduled as an ordinary draft, and close. */
+export async function unscheduleAndClose(): Promise<void> {
+  const c = compose();
+  if (c) setCompose({ ...c, wasFor: null });
+  await saveAndClose();
+}
+
 /** Keep the draft (in Drafts) and close. */
 export async function saveAndClose(): Promise<void> {
   keepCopy();
   await saveNow();
-  await closeThisWindow();
+  await shut();
 }
 
 // ------------------------------------------------------------- addresses

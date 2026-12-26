@@ -6518,6 +6518,11 @@ impl Store {
             .optional()?)
     }
 
+    /// The draft's copy in Drafts.
+    pub fn draft_copy(&self, draft_id: i64) -> Result<Option<i64>> {
+        Ok(self.rdb().query_row("SELECT id FROM messages WHERE draft_id=?1", [draft_id], |r| r.get(0)).optional()?)
+    }
+
     /// Discard (or sent): the draft and its copy in Drafts go. Returns the folders it was in.
     pub fn delete_draft(&self, draft_id: i64) -> Result<Vec<i64>> {
         let folders = self.delete_draft_copy(draft_id)?;

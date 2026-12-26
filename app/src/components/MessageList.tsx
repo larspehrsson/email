@@ -1247,6 +1247,13 @@ export function MessageList(props: {
           k = model.indexOfId(target);
           m = k >= 0 ? model.row(k) : undefined;
         }
+        // Asked for as it came in (a draft just scheduled): the rows are still the ones before it.
+        for (let i = 0; !m && force && i < 20; i++) {
+          await new Promise((r) => setTimeout(r, 50));
+          if (disposed) return;
+          k = model.indexOfId(target);
+          m = k >= 0 ? model.row(k) : undefined;
+        }
         if (!m) return;
         setSelIndex(k);
         // A conversation: its reader opens the message asked for, not the newest.

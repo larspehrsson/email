@@ -144,7 +144,7 @@ export function onCloseRequested(ask: () => Promise<boolean>): void {
 export interface WindowEvents {
   /** a compose window queued a message: the main window shows "Sending… Undo" */
   /** `later`: to be sent at a time the user chose (#26), not after the undo window */
-  'compose-sent': { id: number; sendAt: number; later?: boolean };
+  'compose-sent': { id: number; sendAt: number; later?: boolean; messageId?: number | null };
   /** a list the core keeps changed (lib/settings.ts): windows showing it fetch it again */
   changed: { what: import('./settings').Shared };
   /** a choice the core keeps changed (lib/settings.ts `coreSetting`): windows ask it again */

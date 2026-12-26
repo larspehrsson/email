@@ -647,6 +647,15 @@ export interface FoldersChangedPayload {
 export interface MessagesChangedPayload {
   folderIds: number[];
 }
+/** Message `from`, in Drafts, is `to` now, there (in conversation `threadId`): edited, scheduled,
+ *  or put back. What showed the one shows the other. */
+export interface MessageReplacedPayload {
+  from: number;
+  to: number;
+  folderId: number;
+  threadId: number | null;
+}
+
 export interface MessageReadyPayload {
   id: number;
 }
@@ -833,6 +842,8 @@ export interface ReplyContext {
 export interface SendQueued {
   id: number;
   sendAt: number;
+  /** its copy in Drafts or Sent */
+  messageId: number | null;
 }
 
 export interface SendEventPayload {
@@ -898,6 +909,7 @@ export interface EventMap {
   'folders-changed': FoldersChangedPayload;
   'messages-changed': MessagesChangedPayload;
   'message-ready': MessageReadyPayload;
+  'message-replaced': MessageReplacedPayload;
   'sync-status': SyncStatus;
   'update-status': UpdateStatus;
   'menu-action': MenuActionPayload;

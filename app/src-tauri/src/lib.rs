@@ -1413,6 +1413,9 @@ async fn forward_events(app: tauri::AppHandle, core: Arc<Core>) {
                 Ok(CoreEvent::MessagesChanged { folder_ids }) => folders_dirty.extend(folder_ids),
                 Ok(CoreEvent::FoldersChanged { account_id }) => { accounts_dirty.insert(account_id); }
                 Ok(CoreEvent::MessageReady { id }) => { let _ = app.emit("message-ready", IdPayload { id }); }
+                Ok(CoreEvent::MessageReplaced { from, to, folder_id, thread_id }) => {
+                    let _ = app.emit("message-replaced", serde_json::json!({ "from": from, "to": to, "folderId": folder_id, "threadId": thread_id }));
+                }
                 Ok(CoreEvent::ActionFailed { message, code }) => { let _ = app.emit("action-failed", ActionFailedPayload { message, code }); }
                 Ok(CoreEvent::Sync(status)) => { let _ = app.emit("sync-status", status); }
                 Ok(CoreEvent::Sent { account_id, id }) => {

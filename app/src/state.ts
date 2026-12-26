@@ -729,6 +729,39 @@ export async function onAccountAdded(acc: Account): Promise<void> {
  * span folders, so only a message that no longer exists at all is dropped.
  */
 let selCheckTimer: ReturnType<typeof setTimeout> | undefined;
+/** Messages from Drafts opened in the composer, and what they've become: the conversation each is
+ *  in. Saved, scheduled or put back, one becomes another message, which stays open in its place. */
+const edited = new Map<number, number | null>();
+export function noteEdited(id: number): void {
+  if (!edited.has(id)) edited.set(id, untrack(threaded) ? untrack(selectedThreadId) : null);
+}
+/** How long the reader keeps a message that went, for the one that takes its place. */
+export const FOLLOW_MS = 1000;
+/** Whether conversation `id` was opened to edit a message of it. */
+export const editedThread = (id: number): boolean => [...edited.values()].includes(id);
+
+/** What was selected last (the folder's, not a search's), kept once nothing is. */
+let lastSelected: { folderId: number | null; id: number; latest: number | null } | null = null;
+createRoot(() =>
+  createEffect(() => {
+    const t = threaded() ? selectedThread() : null;
+    const id = threaded() ? t?.id : selectedMessageId();
+    if (id != null && !searchActive()) lastSelected = { folderId: untrack(selectedFolderId), id, latest: t?.latestMessageId ?? null };
+  }),
+);
+
+/** The message open was edited (or scheduled…) and is another one now: open that. */
+function followReplaced(e: { from: number; to: number; folderId: number; threadId: number | null }): void {
+  const thread = edited.get(e.from);
+  edited.set(e.to, e.threadId);
+  if (searchActive() || mainView() !== 'mail' || selectedFolderId() !== e.folderId) return;
+  const was = lastSelected;
+  const now = threaded() ? selectedThreadId() : selectedMessageId();
+  if (!was || was.folderId !== e.folderId || (now != null && now !== was.id)) return;
+  const mine = threaded() ? was.id === thread || was.latest === e.from : was.id === e.from;
+  if (mine) setRevealRequest({ folderId: e.folderId, id: e.to });
+}
+
 function checkSelectedMessage(changed: number[]) {
   if (threaded() && !searchActive()) return; // conversations check themselves (Conversation.tsx)
   const id = selectedMessageId();
@@ -748,7 +781,7 @@ function checkSelectedMessage(changed: number[]) {
       .catch(() => {
         /* couldn't tell: keep the selection */
       });
-  }, 60);
+  }, edited.has(id) ? FOLLOW_MS : 60);
 }
 
 let started = false;
@@ -779,6 +812,7 @@ export async function initApp(): Promise<void> {
         .catch((e) => console.error('list_folders', e));
     }),
     events.onMessagesChanged(({ folderIds }) => checkSelectedMessage(folderIds)),
+    events.onMessageReplaced(followReplaced),
     events.onSyncStatus((s) => {
       setSyncByAccount(s.accountId, s);
     }),

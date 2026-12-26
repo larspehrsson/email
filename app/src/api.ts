@@ -554,6 +554,7 @@ export const events = {
   onFoldersChanged: (cb: (p: EventMap['folders-changed']) => void) => on('folders-changed', cb),
   onMessagesChanged: (cb: (p: EventMap['messages-changed']) => void) => on('messages-changed', cb),
   onMessageReady: (cb: (p: EventMap['message-ready']) => void) => on('message-ready', cb),
+  onMessageReplaced: (cb: (p: EventMap['message-replaced']) => void) => on('message-replaced', cb),
   onSyncStatus: (cb: (p: EventMap['sync-status']) => void) => on('sync-status', cb),
   onUpdateStatus: (cb: (p: EventMap['update-status']) => void) => on('update-status', cb),
   onMessageSent: (cb: (p: EventMap['message-sent']) => void) => on('message-sent', cb),
