@@ -589,6 +589,28 @@ const SIDEWAYS_SAMPLE: QuoteSample = {
 <div class="sideways"><h1 style="font-size: 19px;">Your order is on its way (sideways)</h1><p>It should arrive on Thursday.</p></div>`,
 };
 
+const WINDOW_TALL_SAMPLE: QuoteSample = {
+  // A template whose table is as tall as the window (`height: 100vh`), with a line under it: in a
+  // frame as tall as its content, both would grow for ever.
+  label: '(l) a template as tall as the window',
+  from: { name: 'Acme Library', addr: 'no-reply@acme-library.example.com' },
+  html: `<style>.page { background-color: #ffffff; height: 100vh; }</style>
+<table class="page" align="center" style="border-collapse: collapse; width: 100%; height: 100vh;"><tr><td style="vertical-align: top; text-align: center;">
+<h1 style="font-size: 19px;">Your books are due</h1><p>Return them by Friday, or renew them once more.</p>
+</td></tr></table>
+<p class="under" style="font-size: 12px; text-align: center;">Acme Library, 1 Example Street</p>`,
+};
+
+const PAGE_TALL_SAMPLE: QuoteSample = {
+  // A template whose page is as tall as the window by percentages, with a margin around it: the
+  // same, for ever.
+  label: '(m) a page sized to 100%',
+  from: { name: 'Acme Tickets', addr: 'no-reply@acme-tickets.example.com' },
+  html: `<style>html, body { height: 100%; } body { margin: 20px; }</style>
+<div style="height: 100%"><h1 style="font-size: 19px;">Your tickets are here</h1><p>Show them at the door.</p></div>
+<p class="under" style="font-size: 12px;">Acme Tickets, 1 Example Street</p>`,
+};
+
 const QUOTE_SAMPLES: QuoteSample[] = [
   {
     label: '(a) Thunderbird top-post',
@@ -680,6 +702,8 @@ Zoe
   PICTURE_SAMPLE,
   FULL_WIDTH_SAMPLE,
   SIDEWAYS_SAMPLE,
+  WINDOW_TALL_SAMPLE,
+  PAGE_TALL_SAMPLE,
   {
     // A reply on top, the quote, and the sender's signature block under the quote (#20).
     label: '(j) Gmail top-post, signature under the quote',
@@ -2268,7 +2292,7 @@ export function createMockBackend(): Backend {
       const free = list.filter((m, i) => i >= 6 && !threads.has(threadOf(m)) && meta.get(m.id)?.kind === 'person');
       // (In the demo, `?picture` and `?quotes` ask for them.)
       const ask = new URLSearchParams(location.search);
-      const samples = demo ? (ask.has('quotes') ? QUOTE_SAMPLES : ask.has('picture') ? [PICTURE_SAMPLE, FULL_WIDTH_SAMPLE, SIDEWAYS_SAMPLE] : []) : QUOTE_SAMPLES;
+      const samples = demo ? (ask.has('quotes') ? QUOTE_SAMPLES : ask.has('picture') ? [PICTURE_SAMPLE, FULL_WIDTH_SAMPLE, SIDEWAYS_SAMPLE, WINDOW_TALL_SAMPLE, PAGE_TALL_SAMPLE] : []) : QUOTE_SAMPLES;
       samples.forEach((qs, i) => {
         const m = free[i];
         if (!m) return;

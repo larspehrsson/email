@@ -28,7 +28,7 @@ import { DRAG } from '../lib/platform';
 import { peekHandlers } from './LinkPeek';
 import { bodyMenu } from './BodyMenu';
 import { keepImageShapes, ZOOM_CSS } from '../lib/images';
-import { tallFrameMedia } from '../lib/frameMedia';
+import { tallFrameLengths, tallFrameMedia } from '../lib/frameMedia';
 import { isDraftMessage, openDraftSummary } from '../lib/compose';
 import { allKeys, label, MOD } from '../lib/shortcuts';
 import { parts, t } from '../locales';
@@ -38,8 +38,10 @@ import { parts, t } from '../locales';
 export function buildSrcdoc(rawHtml: string, allowRemote: boolean, extraCss = ''): string {
   // Collapse a trailing reply history behind a pill — only when it is unambiguous.
   // (Its queries on the frame's height answered for a frame as tall as its content: one for a phone
-  // held sideways could otherwise flip its layout back and forth for ever.)
-  const html = keepImageShapes(collapseHtmlQuotes(tallFrameMedia(rawHtml), { show: t('messageReader.showQuoted'), hide: t('messageReader.hideQuoted') }));
+  // held sideways could otherwise flip its layout back and forth for ever. Its lengths in parts of
+  // the window's height too: a block as tall as the frame would grow with it, for ever. As would a
+  // page sized to 100% with a margin: the frame's html box below is as tall as what's in it.)
+  const html = keepImageShapes(collapseHtmlQuotes(tallFrameLengths(tallFrameMedia(rawHtml)), { show: t('messageReader.showQuoted'), hide: t('messageReader.hideQuoted') }));
   const csp =
     // script-src 'none' is the guard against code in an email (with the sanitiser): the frame
     // itself has allow-scripts, which WebKit needs for the app's key listener (lib/frameKeys.ts).
@@ -51,6 +53,7 @@ export function buildSrcdoc(rawHtml: string, allowRemote: boolean, extraCss = ''
 <base target="_blank">
 <style>
 html{background:#fff;color:#1d1d1f;-webkit-text-size-adjust:100%}
+html:root{height:auto!important;min-height:0!important}
 body{box-sizing:border-box;margin:0;padding:20px 24px 32px;font:14px/1.5 -apple-system,"SF Pro Text","Inter",system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-wrap:break-word}
 img{max-width:100%}
 pre{white-space:pre-wrap}
