@@ -10927,7 +10927,8 @@ describe('a message that failed to send', () => {
       await page.locator('.scheduled-banner').getByRole('button', { name: 'Edit' }).click();
       const e = await popup;
       const strip = e.locator('.cmp-unscheduled');
-      await strip.waitFor();
+      // (Not just the line: it says "Taking it off the schedule…" first.)
+      await strip.getByText('Not scheduled while you edit it.').waitFor();
       assert.match(await strip.innerText(), /^Not scheduled while you edit it\. “Schedule” sets it for Fri, Oct 30 at 2:15\sPM again\.$/);
       assert.equal(await e.locator('.cmp-send').innerText(), 'Schedule');
       assert.match(await e.locator('.cmp-hint').innerText(), /to schedule/);
