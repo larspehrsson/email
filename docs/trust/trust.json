@@ -3,8 +3,8 @@
   "subject": {
     "name": "Email",
     "repository": "https://github.com/rickhall/email",
-    "commit": "84f0d5f",
-    "date": "2026-12-26",
+    "commit": "db78bd4",
+    "date": "2026-12-27",
     "platforms": [
       "linux",
       "macos",
@@ -821,7 +821,7 @@
       },
       {
         "id": "connections.ai-apps",
-        "claim": "AI apps (MCP) reach Email through a socket on this computer only, never the network: in a folder only you can open on Linux and macOS, a named pipe that refuses other computers on Windows. It listens while Email runs. Until you turn AI apps on, they get no mail tools; each permission (reading, drafts, organizing, deleting, sending) is a switch of its own, and deleting and sending ask you every time. You choose the accounts they can use: those accounts' mail and contacts, and the contacts kept only on this computer.",
+        "claim": "AI apps (MCP) reach Email through a socket on this computer only, never the network: in a folder only you can open on Linux and macOS, a named pipe that refuses other computers on Windows. It listens while Email runs. Until you turn AI apps on, they get no mail tools; each permission (reading, drafts, organizing, deleting, sending) is a switch of its own, and deleting and sending ask you every time. You choose the accounts they can use: those accounts' mail, contacts and signatures, and the contacts kept only on this computer.",
         "level": "declared",
         "destination": "a Unix socket in the user's runtime or data folder; a named pipe on Windows",
         "operator": "user",
