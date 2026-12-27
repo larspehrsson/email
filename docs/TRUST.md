@@ -48,8 +48,8 @@ default* means nothing is sent until you turn it on.
   this computer only: in a folder only you can open on Linux and macOS, and on Windows a named
   pipe that refuses other computers. It's there while Email runs, but the apps get no mail tools
   until you turn them on. Each permission is a switch of its own, and sending or deleting asks
-  you every time. You choose which accounts they can use: those accounts' mail and contacts,
-  and the contacts kept only on your computer.
+  you every time. You choose which accounts they can use: those accounts' mail, contacts and
+  signatures, and the contacts kept only on your computer.
 
 ## What's kept, and where
 
