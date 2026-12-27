@@ -1064,7 +1064,7 @@ export const en = {
     showSource: 'Show source…',
     /** Shown while MCP is on (Settings › AI apps). */
     copyId: 'Copy message ID',
-    /** What it copies: for an AI app, whose MCP tools take a message by this id. */
+    /** What it copies, in quotes: for an AI app, whose MCP tools take a message by this id. */
     link: 'Email message {id}',
     idCopied: 'Message ID copied',
   },

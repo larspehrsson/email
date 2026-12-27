@@ -9568,7 +9568,7 @@ describe('ai apps', () => {
       await page.locator('.ctx-menu .vm-item', { hasText: 'Copy message ID' }).click();
       await page.locator('.toast', { hasText: 'Message ID copied' }).waitFor();
       const copied = await page.evaluate(() => navigator.clipboard.readText());
-      const m = /^Email message (\d+)$/.exec(copied);
+      const m = /^'Email message (\d+)'$/.exec(copied);
       assert.ok(m, copied);
       assert.equal(m[1], await row.getAttribute('data-id'), 'the id of the row right-clicked');
       // In the message's body too.
