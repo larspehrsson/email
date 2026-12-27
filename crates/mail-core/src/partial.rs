@@ -123,7 +123,9 @@ fn walk(bs: &BodyStructure, path: &[u32], omitted: &mut Vec<OmittedPart>) -> Opt
             }
         }
         BodyStructure::Basic { common, other, .. } => {
-            let inline_image = common.ty.ty.eq_ignore_ascii_case("image")
+            // (One with another label, as application/octet-stream, is told by its name: what the
+            // HTML shows isn't known yet. If it isn't shown after all, it's listed as an attachment.)
+            let inline_image = (common.ty.ty.eq_ignore_ascii_case("image") || part_name(common).is_some_and(|n| is_picture_name(&n)))
                 && other.id.is_some()
                 && !is_attachment(common)
                 && other.octets <= MAX_INLINE_IMAGE;
@@ -145,19 +147,29 @@ fn is_attachment(common: &imap_proto::BodyContentCommon) -> bool {
     common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"))
 }
 
+/// A part's file name, as the server describes it.
+fn part_name(common: &imap_proto::BodyContentCommon) -> Option<String> {
+    common
+        .disposition
+        .as_ref()
+        .and_then(|d| param(&d.params, "filename"))
+        .or_else(|| param(&common.ty.params, "name"))
+        .map(|n| crate::mime::decode_rfc2047(n))
+}
+
+/// Whether a file is a picture a message can show, by its name's ending.
+fn is_picture_name(name: &str) -> bool {
+    let ending = name.rsplit_once('.').map(|(_, e)| e.trim().to_ascii_lowercase());
+    ending.is_some_and(|e| ["png", "jpg", "jpeg", "gif", "webp", "svg"].contains(&e.as_str()))
+}
+
 fn describe(
     common: &imap_proto::BodyContentCommon,
     other: &imap_proto::BodyContentSinglePart,
     path: &[u32],
     fallback: &str,
 ) -> OmittedPart {
-    let name = common
-        .disposition
-        .as_ref()
-        .and_then(|d| param(&d.params, "filename"))
-        .or_else(|| param(&common.ty.params, "name"))
-        .map(|n| crate::mime::decode_rfc2047(n))
-        .unwrap_or_else(|| fallback.to_string());
+    let name = part_name(common).unwrap_or_else(|| fallback.to_string());
     OmittedPart {
         name,
         mime: format!("{}/{}", common.ty.ty, common.ty.subtype).to_ascii_lowercase(),
@@ -239,7 +251,7 @@ fn build(node: &Node, s: &dyn Sections, tag: &str) -> Option<(Vec<u8>, Vec<u8>)>
 pub fn strip_local(raw: &[u8], seed: u32) -> Option<(Vec<u8>, Vec<OmittedPart>)> {
     let msg = mail_parser::MessageParser::default().parse(raw)?;
     let parts = &msg.parts;
-    let (tree, omitted) = local_plan(parts)?;
+    let (tree, omitted) = local_plan(&msg)?;
     if omitted.is_empty() {
         return None;
     }
@@ -306,21 +318,22 @@ pub fn section_content(raw: &[u8], section: &str) -> Option<Vec<u8>> {
 pub fn has_omittable(raw: &[u8]) -> bool {
     mail_parser::MessageParser::default()
         .parse(raw)
-        .and_then(|m| local_plan(&m.parts))
+        .and_then(|m| local_plan(&m))
         .is_some_and(|(_, omitted)| !omitted.is_empty())
 }
 
 /// [`plan`]'s decision for a parsed message: the kept tree and the omitted parts.
-fn local_plan(parts: &[mail_parser::MessagePart]) -> Option<(Option<Node>, Vec<OmittedPart>)> {
+fn local_plan(msg: &mail_parser::Message) -> Option<(Option<Node>, Vec<OmittedPart>)> {
     use mail_parser::{MimeHeaders, PartType};
+    let parts = &msg.parts;
     // The rules of `walk`, on a parsed part.
     fn keep_or_omit(
-        parts: &[mail_parser::MessagePart],
+        msg: &mail_parser::Message,
         i: usize,
         path: &[u32],
         omitted: &mut Vec<OmittedPart>,
     ) -> Option<Node> {
-        let part = &parts[i];
+        let part = &msg.parts[i];
         let (ty, sub) = part
             .content_type()
             .map(|c| (c.ctype().to_ascii_lowercase(), c.subtype().unwrap_or("").to_ascii_lowercase()))
@@ -332,7 +345,7 @@ fn local_plan(parts: &[mail_parser::MessagePart]) -> Option<(Option<Node>, Vec<O
                 .filter_map(|(k, &id)| {
                     let mut p = path.to_vec();
                     p.push(k as u32 + 1);
-                    keep_or_omit(parts, id as usize, &p, omitted)
+                    keep_or_omit(msg, id as usize, &p, omitted)
                 })
                 .collect();
             return (!children.is_empty()).then(|| Node::Multipart { subtype: sub, children });
@@ -343,7 +356,9 @@ fn local_plan(parts: &[mail_parser::MessagePart]) -> Option<(Option<Node>, Vec<O
             "text" => !attachment,
             // Pictures the HTML shows stay, whatever their size: only true attachments go.
             "image" => part.content_id().is_some() && !attachment,
-            _ => false, // message/rfc822 and everything else: an attachment
+            // message/rfc822 and everything else: an attachment, unless it's a picture the HTML shows
+            // under another label.
+            _ => !attachment && crate::mime::is_inline_image(msg, part),
         };
         if keep {
             return Some(Node::Leaf { path: path.to_vec() });
@@ -371,8 +386,8 @@ fn local_plan(parts: &[mail_parser::MessagePart]) -> Option<(Option<Node>, Vec<O
     let mut omitted = Vec::new();
     // A non-multipart message's content is section 1 (as in `plan`).
     let tree = match &parts.first()?.body {
-        PartType::Multipart(_) => keep_or_omit(parts, 0, &[], &mut omitted),
-        _ => keep_or_omit(parts, 0, &[1], &mut omitted),
+        PartType::Multipart(_) => keep_or_omit(msg, 0, &[], &mut omitted),
+        _ => keep_or_omit(msg, 0, &[1], &mut omitted),
     };
     Some((tree, omitted))
 }
@@ -456,6 +471,38 @@ Content-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQKJcfsj6IKMSAwIG9iago8PC9UeXB
         // Nothing to omit: left alone.
         let plain = b"Subject: Hi\r\nContent-Type: text/plain\r\n\r\nHello\r\n";
         assert!(strip_local(plain, 1).is_none());
+    }
+
+    #[test]
+    fn a_picture_labeled_as_any_file_stays_with_the_message() {
+        // What the server says of a message: its HTML, a logo and a zip sent alike (as
+        // application/octet-stream, inline, with a Content-ID), and a logo sent as an attachment.
+        let part = |name: &str, id: &str, disposition: &str| {
+            format!(r#"("APPLICATION" "OCTET-STREAM" ("NAME" "{name}") "<{id}@x>" NIL "BASE64" 400 NIL ("{disposition}" ("FILENAME" "{name}")) NIL NIL)"#)
+        };
+        let line = format!(
+            "* 1 FETCH (UID 1 BODYSTRUCTURE ((\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" 30 1 NIL NIL NIL NIL){}{}{} \"RELATED\" NIL NIL NIL NIL))\r\n",
+            part("logo.PNG", "logo", "INLINE"),
+            part("data.zip", "data", "INLINE"),
+            part("photo.png", "photo", "ATTACHMENT"),
+        );
+        let (_, response) = imap_proto::Response::parse(line.as_bytes()).unwrap();
+        let imap_proto::Response::Fetch(_, attrs) = response else { panic!("{response:?}") };
+        let bs = attrs.iter().find_map(|a| if let imap_proto::AttributeValue::BodyStructure(b) = a { Some(b) } else { None }).unwrap();
+        let plan = plan(bs).unwrap();
+        assert_eq!(plan.leaves(), [vec![1], vec![2]], "the logo is fetched with the text");
+        assert_eq!(plan.omitted.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["data.zip", "photo.png"]);
+
+        // A whole message made attachment-free here: kept when the HTML shows it, else left out.
+        let message = |id: &str| {
+            format!(
+                "Subject: t\r\nContent-Type: multipart/related; boundary=X\r\n\r\n--X\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:logo@x\">\r\n--X\r\n\
+                 Content-Type: application/octet-stream; name=\"logo.png\"\r\nContent-Disposition: inline\r\nContent-ID: <{id}@x>\r\n\
+                 Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--X--\r\n"
+            )
+        };
+        assert!(!has_omittable(message("logo").as_bytes()) && strip_local(message("logo").as_bytes(), 1).is_none());
+        assert_eq!(strip_local(message("other").as_bytes(), 1).unwrap().1[0].name, "logo.png");
     }
 
     #[test]
