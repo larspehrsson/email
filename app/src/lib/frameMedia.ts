@@ -31,3 +31,27 @@ export function tallFrameMedia(html: string): string {
     .replace(/@media\b([^{;]*)\{/gi, (_, query: string) => `@media${tallMedia(query)}{`)
     .replace(/(<(?:style|link)\b[^>]*?\bmedia\s*=\s*)(["'])(.*?)\2/gi, (_, head: string, q: string, query: string) => `${head}${q}${tallMedia(query)}${q}`);
 }
+
+// The window's height, as a length (`height: 100vh`), is the frame's there: a block that tall with
+// anything over or under it (the reader's own padding is enough) makes the message taller, so the
+// frame, so the block, for ever. Such lengths are answered for a page of one height instead.
+
+/** The height, in px, of the page a message's `100vh` is a part of: a small window's, so a
+ *  template that fills its window doesn't leave an empty stretch to scroll past. */
+const PAGE_HEIGHT = 600;
+
+/** CSS with its lengths in parts of the window's height made px (`vh`, `vb`, `vmax`: the frame is
+ *  narrower than tall), and `vmin` a part of its width. */
+export function tallLengths(css: string): string {
+  return css.replace(/(^|[\s:,(*])([+-]?(?:\d+\.?\d*|\.\d+))[sld]?v(h|b|max|min)\b/gi, (_, before: string, n: string, unit: string) =>
+    unit.toLowerCase() === 'min' ? `${before}${n}vw` : `${before}${+((Number(n) * PAGE_HEIGHT) / 100).toFixed(2)}px`,
+  );
+}
+
+/** An email's HTML with the lengths in its style sheets and its elements' own styles answered for
+ *  a page of one height (see above). What the message says is left alone. */
+export function tallFrameLengths(html: string): string {
+  return html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style)|<[a-z](?:"[^"]*"|'[^']*'|[^"'>])*>/gi, (tag: string, open?: string, css?: string, close?: string) =>
+    open !== undefined ? `${open}${tallLengths(css!)}${close}` : tag.replace(/(\sstyle\s*=\s*)("[^"]*"|'[^']*')/i, (_, name: string, value: string) => `${name}${value[0]}${tallLengths(value.slice(1, -1))}${value[0]}`),
+  );
+}

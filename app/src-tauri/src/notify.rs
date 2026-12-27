@@ -28,11 +28,22 @@ static DETAILS: AtomicBool = AtomicBool::new(true);
 static WAITING: AtomicUsize = AtomicUsize::new(0);
 const MAX_WAITING: usize = 32;
 
+/// `dock_count`: the number of unread messages on the Dock icon (macOS: `dock.rs`).
 #[tauri::command]
-pub fn set_notifications(enabled: bool, while_in_use: Option<bool>, details: Option<bool>) {
+pub fn set_notifications(
+    app: tauri::AppHandle,
+    enabled: bool,
+    while_in_use: Option<bool>,
+    details: Option<bool>,
+    dock_count: Option<bool>,
+) {
     ENABLED.store(enabled, Ordering::Relaxed);
     WHILE_IN_USE.store(while_in_use.unwrap_or(true), Ordering::Relaxed);
     DETAILS.store(details.unwrap_or(true), Ordering::Relaxed);
+    #[cfg(target_os = "macos")]
+    crate::dock::turn(&app, dock_count.unwrap_or(true));
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, dock_count);
 }
 
 #[derive(Clone, Serialize)]
@@ -574,7 +585,8 @@ mod mac {
             }
         });
         center.requestAuthorizationWithOptions_completionHandler(
-            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+            // (Badge: the number on the Dock icon, `dock.rs`, which macOS leaves out otherwise.)
+            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge,
             &answered,
         );
         true
@@ -662,7 +674,7 @@ mod tests {
         let silent = AccountNotifications { sound: false, ..usual };
         assert_eq!(shown(true, silent, true), Some((true, false)), "snoozed mail too");
         // No new mail: none of it, but snoozed mail still comes back, as the account says.
-        let watched = AccountNotifications { new_mail: false, details: true, sound: false, muted: false };
+        let watched = AccountNotifications { new_mail: false, details: true, sound: false, ..usual };
         assert_eq!(shown(true, watched, false), None);
         assert_eq!(shown(true, watched, true), Some((true, false)));
         // Muted: nothing, snoozed mail neither (it comes back quietly), whatever else it says.

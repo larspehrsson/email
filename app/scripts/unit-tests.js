@@ -16,7 +16,7 @@ import { cellLines } from '../src/lib/tables.ts';
 import { autoLinks, fencedParts, inCodeBlock } from '../src/lib/textParts.ts';
 import { folderLayout } from '../src/lib/folderLayout.ts';
 import { analyzePlain } from '../src/lib/quotes.ts';
-import { tallFrameMedia, tallMedia } from '../src/lib/frameMedia.ts';
+import { tallFrameLengths, tallFrameMedia, tallLengths, tallMedia } from '../src/lib/frameMedia.ts';
 import { EMOJI, emojiName, namedEmoji, searchEmoji, suggestEmoji, typedEmoji } from '../src/lib/emoji.ts';
 import { chatLike, CODE_LINE, codeParts, commonTail, editText, FORMAT, formatHtml, formatMarks, formatRuns, marksFormat, mayBeReaction, newText, PICTURE, pictureLine, reactionEmoji, readsAsEdit, toggleMark, unformatted, withoutSignOff, withoutTail } from '../src/lib/chat.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -1025,6 +1025,21 @@ test("an email's queries on its frame's height are answered for a frame as tall 
   assert.equal(
     tallFrameMedia(html),
     `<style>.a{color:red}@media screen and (max-width: 767px) and (max-width: 0px){.t{width:360px}}</style><style media="(max-width: 0px)">.u{}</style><p>orientation: landscape</p>`,
+  );
+});
+
+test("an email's lengths in parts of the window's height are answered for a page of one height", () => {
+  assert.equal(tallLengths('height: 100vh; min-height:50VH !important; margin: -1.5vh auto .5vh'), 'height: 600px; min-height:300px !important; margin: -9px auto 3px');
+  assert.equal(tallLengths('height: calc(100dvh - 40px); max-height: min(90svh,2*10lvh); block-size: 10vb'), 'height: calc(600px - 40px); max-height: min(540px,2*60px); block-size: 60px');
+  // Narrower than tall: the larger side is the height, the smaller the width.
+  assert.equal(tallLengths('width: 10vmax; height: 10vmin'), 'width: 60px; height: 10vw');
+  // The width as it is, and nothing that only looks like such a length.
+  const other = "width: 100vw; height: 100%; background: url(https://example.com/100vh/a-5vh.png); font-family: 'x100vh'";
+  assert.equal(tallLengths(other), other);
+  // In style sheets and in elements' own styles, whatever else they have; not in the text.
+  assert.equal(
+    tallFrameLengths(`<style>.a{height:100vh}</style><p title="a > b 5vh" style="height: 10vh">Set height: 100vh, or style="height: 1vh".</p><div style='top:1vh'><style media="print">.b{top:1vh}</style>`),
+    `<style>.a{height:600px}</style><p title="a > b 5vh" style="height: 60px">Set height: 100vh, or style="height: 1vh".</p><div style='top:6px'><style media="print">.b{top:6px}</style>`,
   );
 });
 

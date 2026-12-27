@@ -780,6 +780,8 @@ export interface AccountNotifications {
   sound: boolean;
   /** muted (#110): nothing notifies, snoozed mail neither; its counts subdued, Next unread passes it by */
   muted: boolean;
+  /** its Inbox's unread mail counts in the number on the Dock icon (macOS) */
+  dockCount: boolean;
 }
 
 /** An account's messages with attachments (Settings › Accounts › Offline); sizes on the server. */
@@ -804,6 +806,21 @@ export interface DiskUsage {
   neededBytes: number;
   /** free on the data folder's disk; null where it can't be told */
   availableBytes: number | null;
+}
+
+/** One whose images always load: an address, or "@domain" (everyone there). */
+export interface RemoteSender {
+  addr: string;
+  /** When the rule was added. */
+  added: number;
+  /** As its newest message gives it; none for a domain. */
+  name: string | null;
+  /** How many messages here are from it. */
+  messages: number;
+  /** The newest one's date. */
+  latest: number | null;
+  /** The company's logo, if one is kept (a data: URL). */
+  icon: string | null;
 }
 
 export interface AccountStorage {
@@ -1137,7 +1154,7 @@ export interface CommandMap {
   unsubscribe: { args: { id: number; method: UnsubscribeMethod }; ret: UnsubscribeOutcome };
   unsubscribe_counts: { args: { id: number }; ret: ListCounts };
   answer_invite: { args: { id: number; answer: InviteAnswer; delaySecs: number }; ret: SendQueued };
-  remote_senders: { args: undefined; ret: string[] };
+  remote_senders: { args: { mail: boolean }; ret: RemoteSender[] };
   domain_rules: { args: undefined; ret: boolean };
   set_domain_rules: { args: { on: boolean }; ret: void };
   settings_file: { args: { ui: Record<string, unknown> }; ret: SettingsSaved };
@@ -1147,7 +1164,7 @@ export interface CommandMap {
   set_http_pictures: { args: { on: boolean }; ret: void };
   attachment_search: { args: undefined; ret: boolean };
   set_attachment_search: { args: { on: boolean }; ret: void };
-  set_remote_sender: { args: { addr: string; on: boolean }; ret: void };
+  set_remote_sender: { args: { addr: string; on: boolean; added: number | null }; ret: void };
   update_password: { args: { accountId: number; password: string }; ret: void };
   change_smtp_server: { args: { accountId: number; host: string | null; port: number | null }; ret: void };
   set_keep_attachments: { args: { accountId: number; keep: boolean }; ret: void };
@@ -1175,7 +1192,7 @@ export interface CommandMap {
   make_default_mail: { args: Record<string, never>; ret: void };
   set_account_mark: { args: { accountId: number; letter: string | null; color: string | null }; ret: void };
   set_account_nickname: { args: { accountId: number; nickname: string | null }; ret: void };
-  set_notifications: { args: { enabled: boolean; whileInUse: boolean; details: boolean }; ret: void };
+  set_notifications: { args: { enabled: boolean; whileInUse: boolean; details: boolean; dockCount: boolean }; ret: void };
   test_notification: { args: undefined; ret: void };
   account_storage: { args: undefined; ret: AccountStorage[] };
   attachment_counts: { args: undefined; ret: AttachmentCounts[] };
