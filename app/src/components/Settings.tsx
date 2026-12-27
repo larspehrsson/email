@@ -29,7 +29,7 @@ import {
 } from '../lib/shortcuts';
 import { ChevronIcon, CloseIcon, TrashIcon } from './Icons';
 import { api, errorMessage, events, type Account, type AccountDetails, type AccountStorage, type AttachmentCounts } from '../api';
-import { loadAccountsOnly, accountMark, accounts, notifyDetails, notifyInUse, notifyNewMail, reloadAccounts, setAddingAccount, setNotifyDetails, setNotifyInUse, setNotifyNewMail, folderById, selectedFolderId, accountName } from '../state';
+import { loadAccountsOnly, accountMark, accounts, dockCount, notifyDetails, notifyInUse, notifyNewMail, reloadAccounts, setAddingAccount, setDockCount, setNotifyDetails, setNotifyInUse, setNotifyNewMail, folderById, selectedFolderId, accountName } from '../state';
 import { MARK_COLORS } from '../lib/accountMarks';
 import { AccountTools, StopSharedDialog } from './AccountTools';
 import { AccountNotificationsTab, EachAccountNote, notificationsTabTitle } from './AccountNotifications';
@@ -40,7 +40,7 @@ import { SignaturesSection } from './SignatureSettings';
 import { SendAsGroup } from './SendAs';
 import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateStatus, watchUpdateStatus } from '../lib/updates';
 import { AiSection } from './AiSettings';
-import { platform } from '../lib/platform';
+import { ios, platform } from '../lib/platform';
 import { phone } from '../lib/phone';
 import { Modal } from './Modal';
 import { askAgain, askNewAccounts, setAskNewAccounts } from '../lib/onboarding';
@@ -1527,6 +1527,17 @@ function NotificationsSection() {
           {t('settings.notifications.details')}
         </label>
       </Field>
+      <Show when={platform === 'macos' && !ios}>
+        <Field label={t('settings.notifications.dock')}>
+          <label class="st-check">
+            <input type="checkbox" checked={dockCount()} onChange={(e) => setDockCount(e.currentTarget.checked)} />
+            {t('settings.notifications.dockCount')}
+          </label>
+        </Field>
+        <Field label="">
+          <span class="st-muted">{t('settings.notifications.dockNote')}</span>
+        </Field>
+      </Show>
       <Field label="">
         <span class="st-muted">{t('settings.notifications.system')}</span>
       </Field>

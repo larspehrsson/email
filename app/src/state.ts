@@ -614,8 +614,10 @@ export const [notifyNewMail, setNotifyNewMail] = localSetting('notify.newMail', 
 export const [notifyInUse, setNotifyInUse] = localSetting('notify.whileInUse', onUnlessOff, { tell: pushNotifySettings });
 // Who it's from and the subject (off: only that there's mail, for screens others can see).
 export const [notifyDetails, setNotifyDetails] = localSetting('notify.details', onUnlessOff, { tell: pushNotifySettings });
+// How many unread messages the Inboxes have, on the Dock icon (macOS; the core counts them).
+export const [dockCount, setDockCount] = localSetting('notify.dockCount', onUnlessOff, { tell: pushNotifySettings });
 function pushNotifySettings(): void {
-  api.setNotifications(notifyNewMail(), notifyInUse(), notifyDetails()).catch((e) => console.warn('set_notifications failed', e));
+  api.setNotifications(notifyNewMail(), notifyInUse(), notifyDetails(), dockCount()).catch((e) => console.warn('set_notifications failed', e));
 }
 
 export function selectFolder(id: number): void {

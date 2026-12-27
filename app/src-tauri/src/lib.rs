@@ -15,6 +15,8 @@ use tauri_plugin_opener::OpenerExt;
 
 mod clock;
 mod default_mail;
+#[cfg(target_os = "macos")]
+mod dock;
 mod log_files;
 #[cfg(target_os = "macos")]
 mod login_item;
@@ -455,8 +457,19 @@ async fn set_keep_attachments(core: State<'_, Arc<Core>>, account_id: i64, keep:
 }
 
 #[tauri::command]
-async fn set_account_notifications(core: State<'_, Arc<Core>>, account_id: i64, notifications: AccountNotifications) -> Res<()> {
-    core.set_account_notifications(account_id, notifications).map_err(err)
+async fn set_account_notifications(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account_id: i64, notifications: AccountNotifications) -> Res<()> {
+    core.set_account_notifications(account_id, notifications).map_err(err)?;
+    // Muted or left out, or not anymore: its unread mail counts or doesn't.
+    recount(&app, &core);
+    Ok(())
+}
+
+/// The number on the Dock icon again (macOS), after a change to what it counts.
+fn recount(app: &tauri::AppHandle, core: &Arc<Core>) {
+    #[cfg(target_os = "macos")]
+    dock::refresh(app, core);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, core);
 }
 
 /// Whose mail service an address is on (`gmail`, `outlook`, `imap`), or null if unknown.
@@ -1457,6 +1470,9 @@ async fn forward_events(app: tauri::AppHandle, core: Arc<Core>) {
                 Err(_) => return,
             },
             _ = tick.tick() => {
+                if !folders_dirty.is_empty() || !accounts_dirty.is_empty() {
+                    recount(&app, &core);
+                }
                 if !folders_dirty.is_empty() {
                     let folder_ids: Vec<i64> = std::mem::take(&mut folders_dirty).into_iter().collect();
                     tally.messages_changed(&folder_ids);
@@ -1859,8 +1875,10 @@ fn export_status(core: State<'_, Arc<Core>>) -> Option<ExportStatus> {
 
 /// Remove an account from this computer (nothing changes on the server).
 #[tauri::command]
-async fn remove_account(core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
-    core.remove_account(account_id).map_err(err)
+async fn remove_account(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
+    core.remove_account(account_id).map_err(err)?;
+    recount(&app, &core);
+    Ok(())
 }
 
 /// macOS menu bar: the standard app/Edit/Window menus (Edit is what makes ⌘C/⌘V work in the

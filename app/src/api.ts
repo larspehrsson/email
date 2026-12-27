@@ -542,8 +542,8 @@ export const api = {
   setAccountMark: (accountId: number, letter: string | null, color: string | null): Promise<void> =>
     call('set_account_mark', { accountId, letter, color }),
   /** Desktop notifications for new mail in an Inbox (while the window isn't in use). */
-  setNotifications: (enabled: boolean, whileInUse: boolean, details: boolean): Promise<void> =>
-    call('set_notifications', { enabled, whileInUse, details }),
+  setNotifications: (enabled: boolean, whileInUse: boolean, details: boolean, dockCount: boolean): Promise<void> =>
+    call('set_notifications', { enabled, whileInUse, details, dockCount }),
   /** Show a notification now, whatever the window: to see that they come through. */
   testNotification: (): Promise<void> => call('test_notification', undefined),
 };

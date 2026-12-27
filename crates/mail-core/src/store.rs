@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     notify_details INTEGER NOT NULL DEFAULT 1, -- its notifications say who from and the subject
     notify_sound   INTEGER NOT NULL DEFAULT 1, -- its notifications ask for a sound (0: silent)
     notify_muted   INTEGER NOT NULL DEFAULT 0, -- muted (#110): no notifications, its counts subdued
+    notify_count   INTEGER NOT NULL DEFAULT 1, -- its unread mail counts in the Dock icon's number (macOS)
     mail_graph     INTEGER NOT NULL DEFAULT 0  -- Microsoft: its mail through Graph (1), not IMAP
 );
 
@@ -867,6 +868,8 @@ const MIGRATIONS: &[(&str, fn(&Connection) -> Result<()>)] = &[
         }
         Ok(())
     }),
+    // whether an account's unread mail counts in the Dock icon's number (its Notifications tab)
+    ("accounts in the dock's number", |db| add_column(db, "accounts", "notify_count", "INTEGER NOT NULL DEFAULT 1")),
 ];
 const SCHEMA_VERSION: i64 = BASE_VERSION + MIGRATIONS.len() as i64;
 /// Steps folded into `SCHEMA` when the base moved up: a database that recorded them has their
@@ -4732,15 +4735,26 @@ impl Store {
         Ok(())
     }
 
+    /// Unread mail in every account's Inbox, without the muted accounts and those left out of it
+    /// (their Notifications tab): the number on the Dock icon.
+    pub fn unread_in_inboxes(&self) -> Result<u64> {
+        Ok(self.rdb().query_row(
+            "SELECT coalesce(sum(f.unread), 0) FROM folders f JOIN accounts a ON a.id = f.account_id
+             WHERE a.notify_muted=0 AND a.notify_count=1 AND (f.role='inbox' OR upper(f.raw_name)='INBOX')",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? as u64)
+    }
+
     /// How `account_id`'s notifications show (its Notifications tab); the defaults for an
     /// account that's gone.
     pub fn account_notifications(&self, account_id: i64) -> Result<AccountNotifications> {
         Ok(self
             .rdb()
             .query_row(
-                "SELECT notify_mail, notify_details, notify_sound, notify_muted FROM accounts WHERE id=?1",
+                "SELECT notify_mail, notify_details, notify_sound, notify_muted, notify_count FROM accounts WHERE id=?1",
                 [account_id],
-                |r| Ok(AccountNotifications { new_mail: r.get(0)?, details: r.get(1)?, sound: r.get(2)?, muted: r.get(3)? }),
+                |r| Ok(AccountNotifications { new_mail: r.get(0)?, details: r.get(1)?, sound: r.get(2)?, muted: r.get(3)?, dock_count: r.get(4)? }),
             )
             .optional()?
             .unwrap_or_default())
@@ -4748,8 +4762,8 @@ impl Store {
 
     pub fn set_account_notifications(&self, account_id: i64, n: AccountNotifications) -> Result<()> {
         self.db().execute(
-            "UPDATE accounts SET notify_mail=?2, notify_details=?3, notify_sound=?4, notify_muted=?5 WHERE id=?1",
-            params![account_id, n.new_mail, n.details, n.sound, n.muted],
+            "UPDATE accounts SET notify_mail=?2, notify_details=?3, notify_sound=?4, notify_muted=?5, notify_count=?6 WHERE id=?1",
+            params![account_id, n.new_mail, n.details, n.sound, n.muted, n.dock_count],
         )?;
         Ok(())
     }
@@ -8280,7 +8294,7 @@ mod tests {
         let b = store.insert_account("team@example.net", "Team", Provider::Imap, "mail.example.net", 993).unwrap();
         // New accounts notify as Settings › Notifications says.
         assert_eq!(store.account_notifications(a.id).unwrap(), AccountNotifications::default());
-        let quiet = AccountNotifications { new_mail: false, details: false, sound: false, muted: true };
+        let quiet = AccountNotifications { new_mail: false, details: false, sound: false, muted: true, dock_count: false };
         store.set_account_notifications(b.id, quiet).unwrap();
         assert_eq!(store.account_notifications(b.id).unwrap(), quiet);
         assert_eq!(store.account_notifications(a.id).unwrap(), AccountNotifications::default(), "only that account");
@@ -8292,6 +8306,34 @@ mod tests {
         let store = Store::open(&dir).unwrap();
         assert_eq!(store.account_notifications(b.id).unwrap(), silent);
         assert_eq!(store.account_notifications(b.id + 10).unwrap(), AccountNotifications::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_docks_number_is_the_unread_mail_in_every_inbox_but_those_left_out() {
+        let dir = std::env::temp_dir().join(format!("mail-core-dock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.unread_in_inboxes().unwrap(), 0, "no accounts yet");
+        let a = store.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "imap.gmail.com", 993).unwrap();
+        let b = store.insert_account("team@example.net", "Team", Provider::Imap, "mail.example.net", 993).unwrap();
+        // (Its role, or its name in any case, says a folder is the Inbox, as in the sidebar.)
+        store
+            .db()
+            .execute_batch(&format!(
+                "INSERT INTO folders (account_id, raw_name, path, role, selectable, unread) VALUES
+                   ({a}, 'INBOX', '[\"INBOX\"]', 'inbox', 1, 5), ({a}, 'Work', '[\"Work\"]', NULL, 1, 7), ({a}, 'Junk', '[\"Junk\"]', 'junk', 1, 9),
+                   ({b}, 'Inbox', '[\"Inbox\"]', NULL, 1, 3);",
+                a = a.id,
+                b = b.id
+            ))
+            .unwrap();
+        assert_eq!(store.unread_in_inboxes().unwrap(), 8);
+        store.set_account_notifications(b.id, AccountNotifications { muted: true, ..AccountNotifications::default() }).unwrap();
+        assert_eq!(store.unread_in_inboxes().unwrap(), 5, "without the muted account's");
+        store.set_account_notifications(b.id, AccountNotifications::default()).unwrap();
+        store.set_account_notifications(a.id, AccountNotifications { dock_count: false, ..AccountNotifications::default() }).unwrap();
+        assert_eq!(store.unread_in_inboxes().unwrap(), 3, "without the one left out on its page");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -10574,12 +10616,12 @@ mod tests {
         let store = Store::open(&dir).unwrap();
         store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
         drop(store);
-        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 9];
+        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 10];
         assert_eq!(missed, "muted accounts", "the test drops that step's column");
         {
             let db = Connection::open(dir.join("mail.db")).unwrap();
             db.execute("DELETE FROM migrations WHERE name=?1", [missed]).unwrap();
-            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 8)).unwrap();
+            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 9)).unwrap();
         }
         let store = Store::open(&dir).unwrap();
         let id = store.accounts().unwrap()[0].id;
@@ -10751,7 +10793,7 @@ mod tests {
             // senders, for each account's notifications, for mail through Graph, for List-Ids and
             // for muted accounts, for senders' checks, for reactions, for the chat index and for
             // chat edits
-            SCHEMA_VERSION - 18
+            SCHEMA_VERSION - 19
         ))
         .unwrap();
         drop(db);
@@ -10775,7 +10817,7 @@ mod tests {
         };
         // As version 24 left it: no column for muting (the senders' checks step comes after).
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 9)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 10)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         // Added, not muted; what was set before is kept.
@@ -10930,7 +10972,7 @@ mod tests {
         // step adds it, and the background batches fill it in.
         drop(store);
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 8)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 9)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         let auth = |id: i64| -> Option<i64> { store.rdb().query_row("SELECT sender_auth FROM messages WHERE id=?1", [id], |r| r.get(0)).unwrap() };
@@ -10958,7 +11000,7 @@ mod tests {
             // at 22, before the Graph step (23), the one for List-Ids (24), the one for muted
             // accounts (25), the one for senders' checks (26), the one for reactions (27), the chat
             // index (28) and the one for chat edits (29)
-            SCHEMA_VERSION - 11
+            SCHEMA_VERSION - 12
         ))
         .unwrap();
         drop(db);
@@ -10979,7 +11021,7 @@ mod tests {
         // As a build of #104 left it: its step (the sender_auth column) as 25, so at 25 without
         // the muted accounts' column; the step for muted accounts (25) is skipped, as done.
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 8)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 9)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         assert_eq!(store.accounts().unwrap().len(), 1, "the accounts read, the column there");

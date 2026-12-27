@@ -8576,6 +8576,81 @@ describe('notifications', () => {
       await close();
     }
   });
+
+  test('Settings: the number of unread messages on the Dock icon, on unless turned off; only on a Mac', async () => {
+    for (const platform of ['macos', 'windows']) {
+      const { page, errors, close } = await open({ threaded: false, platform });
+      try {
+        // The app is told at startup, and when it changes.
+        const told = () => page.evaluate(() => window.__notifications?.dockCount);
+        assert.equal(await told(), true);
+        await page.keyboard.press(platform === 'macos' ? 'Meta+,' : 'Control+,');
+        await page.locator('.st-nav-item', { hasText: 'Notifications' }).click();
+        await page.getByRole('button', { name: 'Send a test notification' }).waitFor();
+        const count = page.locator('.st-check', { hasText: 'Show how many unread messages' }).locator('input');
+        if (platform === 'windows') assert.equal(await count.count(), 0);
+        else {
+          assert.equal(await count.isChecked(), true);
+          await count.uncheck();
+          assert.equal(await told(), false);
+          // Its own choice: no notifications of new mail doesn't mean no number.
+          await count.check();
+          await page.locator('.st-check', { hasText: 'Show a notification when mail arrives' }).locator('input').uncheck();
+          assert.ok((await count.isEnabled()) && (await told()));
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
+  test('an account can be left out of the Dock icon’s number, on its page; muted, or with the number off, there is nothing to choose', async () => {
+    const { page, errors, close } = await open({ threaded: false, platform: 'macos' });
+    try {
+      await page.keyboard.press('Meta+,');
+      let card = await accountCard(page, 0, 'Notifications');
+      const box = (name) => card.locator(`input[name="${name}"]`);
+      assert.equal(await box('notify-dock-count').isChecked(), true);
+      const height = (await card.locator('.st-tab-panel').boundingBox()).height;
+      await box('notify-dock-count').uncheck();
+      assert.equal((await card.locator('.st-tab-panel').boundingBox()).height, height, 'nothing moves');
+      // Its notifications are as they were, and so is the other account.
+      assert.equal(await box('notify-new-mail').isChecked(), true);
+      card = await accountCard(page, 1, 'Notifications');
+      assert.equal(await box('notify-dock-count').isChecked(), true);
+      card = await accountCard(page, 0, 'Notifications');
+      assert.equal(await box('notify-dock-count').isChecked(), false, 'as saved, after another account');
+      await box('notify-dock-count').check();
+      await box('notify-muted').check();
+      assert.equal(await box('notify-dock-count').isEnabled(), false, 'muted accounts aren’t counted');
+      await box('notify-muted').uncheck();
+      assert.equal(await box('notify-dock-count').isEnabled(), true);
+      // No number at all: off here too, and back as chosen when it's on again.
+      const all = page.locator('.st-check', { hasText: 'Show how many unread messages' }).locator('input');
+      await page.locator('.st-nav-item', { hasText: 'Notifications' }).click();
+      await all.uncheck();
+      card = await accountCard(page, 0, 'Notifications');
+      assert.deepEqual([await box('notify-dock-count').isChecked(), await box('notify-dock-count').isEnabled()], [false, false]);
+      await page.locator('.st-nav-item', { hasText: 'Notifications' }).click();
+      await all.check();
+      card = await accountCard(page, 0, 'Notifications');
+      assert.deepEqual([await box('notify-dock-count').isChecked(), await box('notify-dock-count').isEnabled()], [true, true]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+    // Only a Mac has a Dock.
+    const other = await open({ threaded: false, platform: 'linux' });
+    try {
+      await other.page.keyboard.press('Control+,');
+      const card = await accountCard(other.page, 0, 'Notifications');
+      await card.locator('input[name="notify-sound"]').waitFor();
+      assert.equal(await card.locator('input[name="notify-dock-count"]').count(), 0);
+    } finally {
+      await other.close();
+    }
+  });
 });
 
 describe('language', () => {

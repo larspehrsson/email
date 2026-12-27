@@ -287,6 +287,9 @@ export const en = {
       show: 'Show a notification when mail arrives in an Inbox',
       inUse: 'Also while Email is the window you’re using',
       details: 'Show who it’s from and the subject',
+      dock: 'Dock icon',
+      dockCount: 'Show how many unread messages your Inboxes have',
+      dockNote: 'Muted accounts aren’t counted, and one can be left out on its page in Accounts. No number? See that badges are on for Email in your system’s notification settings.',
       system: 'Sound, banners and the lock screen are set in your system’s notification settings.',
       testSent: 'Sent. Nothing showed? Look for Email in your system’s notification settings.',
       testAbout: 'See that they come through.',
@@ -1008,6 +1011,7 @@ export const en = {
     notify: 'Show a notification when mail arrives in its Inbox',
     details: 'Show who it’s from and the subject',
     sound: 'Play a sound',
+    dockCount: 'Count its unread messages in the number',
     /** One line under them, what applies now. */
     note: {
       muted: 'Muted: nothing notifies, not even snoozed mail coming back. Next unread passes it by.',
