@@ -7,10 +7,11 @@ name: build
 on:
   push:
     branches: [main]
-    # The website (pages.yml) alone doesn't make a new build.
-    paths-ignore: [site/**, .github/workflows/pages.yml]
+    # Nothing here goes into the app: the website (pages.yml publishes it, with the pictures in
+    # docs/screenshots), the docs and the trust report. Changes to these alone make no build.
+    paths-ignore: [site/**, docs/**, README.md, CLAUDE.md, .github/workflows/pages.yml]
   pull_request:
-    paths-ignore: [site/**, .github/workflows/pages.yml]
+    paths-ignore: [site/**, docs/**, README.md, CLAUDE.md, .github/workflows/pages.yml]
   workflow_dispatch:
 
 # One run at a time per branch: a newer push waits, so the "latest" release gets one build's
