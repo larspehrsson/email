@@ -1,14 +1,15 @@
-import { createSignal, type JSX } from 'solid-js';
+import { createSignal, Show, type JSX } from 'solid-js';
 import { api, errorMessage, type AccountDetails, type AccountNotifications } from '../api';
-import { notifyDetails, notifyNewMail, reloadAccounts } from '../state';
+import { dockCount, notifyDetails, notifyNewMail, reloadAccounts } from '../state';
 import { t } from '../locales';
 import { accountDetailsChanged } from '../lib/accountDetails';
+import { ios, platform } from '../lib/platform';
 
 /** Its tab's title on an account's page. */
 export const notificationsTabTitle = t('accountNotifications.tab');
 
 /** An account's Notifications tab: whether new mail in its Inbox notifies, with who it's from
- *  and the subject, and with a sound. Within Settings › Notifications, which goes for every
+ *  and the subject, and with a sound; and (macOS) whether it counts on the Dock icon. Within Settings › Notifications, which goes for every
  *  account: what's off there shows off here, and the account's own choice comes back when it's
  *  turned on again. The line under them is always there (no shift), saying what applies. */
 export function AccountNotificationsTab(props: { d: AccountDetails; onError: (text: string) => void }) {
@@ -91,6 +92,20 @@ export function AccountNotificationsTab(props: { d: AccountDetails; onError: (te
           {t('accountNotifications.sound')}
         </label>
       ))}
+      <Show when={platform === 'macos' && !ios}>
+        {row(t('settings.notifications.dock'), () => (
+          <label class="st-check">
+            <input
+              type="checkbox"
+              name="notify-dock-count"
+              checked={dockCount() && own().dockCount}
+              disabled={!dockCount() || off()}
+              onChange={(e) => change({ dockCount: e.currentTarget.checked })}
+            />
+            {t('accountNotifications.dockCount')}
+          </label>
+        ))}
+      </Show>
       {row('', () => (
         <span class="st-muted an-note">{note()}</span>
       ))}

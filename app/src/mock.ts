@@ -4488,7 +4488,7 @@ export function createMockBackend(): Backend {
           smtpDefault: !smtpOf.has(a.id),
           smtpUsual: usual ? usual.join(':') : null,
           keepAttachments: keepAttachments.has(a.id),
-          notifications: { ...(accountNotifications.get(a.id) ?? { newMail: true, details: true, sound: true }), muted: mutedAccounts().includes(a.id) },
+          notifications: { ...(accountNotifications.get(a.id) ?? { newMail: true, details: true, sound: true, dockCount: true }), muted: mutedAccounts().includes(a.id) },
         };
       });
     },
@@ -4531,7 +4531,10 @@ export function createMockBackend(): Backend {
       diskFree = 4_000_000;
       return freed;
     },
-    async set_notifications() {},
+    async set_notifications(args) {
+      // (Kept for the tests: the Dock icon is the desktop app's.)
+      (window as unknown as { __notifications?: unknown }).__notifications = args;
+    },
     async test_notification() {
       (window as unknown as { __testNotifications?: number }).__testNotifications =
         ((window as unknown as { __testNotifications?: number }).__testNotifications ?? 0) + 1;

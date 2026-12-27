@@ -780,6 +780,8 @@ export interface AccountNotifications {
   sound: boolean;
   /** muted (#110): nothing notifies, snoozed mail neither; its counts subdued, Next unread passes it by */
   muted: boolean;
+  /** its Inbox's unread mail counts in the number on the Dock icon (macOS) */
+  dockCount: boolean;
 }
 
 /** An account's messages with attachments (Settings › Accounts › Offline); sizes on the server. */
@@ -1186,7 +1188,7 @@ export interface CommandMap {
   make_default_mail: { args: Record<string, never>; ret: void };
   set_account_mark: { args: { accountId: number; letter: string | null; color: string | null }; ret: void };
   set_account_nickname: { args: { accountId: number; nickname: string | null }; ret: void };
-  set_notifications: { args: { enabled: boolean; whileInUse: boolean; details: boolean }; ret: void };
+  set_notifications: { args: { enabled: boolean; whileInUse: boolean; details: boolean; dockCount: boolean }; ret: void };
   test_notification: { args: undefined; ret: void };
   account_storage: { args: undefined; ret: AccountStorage[] };
   attachment_counts: { args: undefined; ret: AttachmentCounts[] };

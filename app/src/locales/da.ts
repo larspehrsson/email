@@ -278,6 +278,9 @@ export const da = {
       show: 'Vis en notifikation, når der kommer mail i en indbakke',
       inUse: 'Også mens Email er det aktive vindue',
       details: 'Vis, hvem den er fra, og emnet',
+      dock: 'Symbol i Dock',
+      dockCount: 'Vis, hvor mange ulæste beskeder der er i dine indbakker',
+      dockNote: 'Lydløse konti tælles ikke med, og en konto kan udelades på sin egen side under Konti. Intet tal? Se, om badges er slået til for Email i systemets notifikationsindstillinger.',
       system: 'Lyd, bannere og låseskærm indstilles i systemets notifikationsindstillinger.',
       testSent: 'Sendt. Blev der ikke vist noget? Kig efter Email i systemets notifikationsindstillinger.',
       testAbout: 'Se, at de går igennem.',
@@ -879,6 +882,7 @@ export const da = {
     notify: 'Vis en notifikation, når der kommer mail i dens indbakke',
     details: 'Vis, hvem den er fra, og emnet',
     sound: 'Afspil en lyd',
+    dockCount: 'Tæl dens ulæste beskeder med i tallet',
     note: {
       muted: 'Lydløs: intet giver notifikationer, heller ikke udsatte beskeder, der vender tilbage. Næste ulæste springer den over.',
       allOff: 'Indstillinger › Notifikationer slår dem fra for alle konti.',

@@ -278,6 +278,9 @@ export const de = {
       show: 'Eine Benachrichtigung zeigen, wenn E-Mails in einem Posteingang ankommen',
       inUse: 'Auch während Email das Fenster ist, das Sie gerade verwenden',
       details: 'Absender und Betreff zeigen',
+      dock: 'Dock-Symbol',
+      dockCount: 'Zeigen, wie viele ungelesene Nachrichten in Ihren Posteingängen sind',
+      dockNote: 'Stumme Konten zählen nicht mit; auf seiner Seite unter Konten lässt sich ein Konto auslassen. Keine Zahl? Prüfen Sie, ob Kennzeichen für Email in den Benachrichtigungseinstellungen Ihres Systems eingeschaltet sind.',
       system: 'Ton, Banner und Sperrbildschirm stellen Sie in den Benachrichtigungseinstellungen Ihres Systems ein.',
       testSent: 'Gesendet. Nichts erschienen? Suchen Sie Email in den Benachrichtigungseinstellungen Ihres Systems.',
       testAbout: 'Prüfen, ob sie ankommen.',
@@ -879,6 +882,7 @@ export const de = {
     notify: 'Eine Benachrichtigung zeigen, wenn E-Mails in seinem Posteingang ankommen',
     details: 'Absender und Betreff zeigen',
     sound: 'Einen Ton abspielen',
+    dockCount: 'Seine ungelesenen Nachrichten in der Zahl mitzählen',
     note: {
       muted: 'Stumm: nichts benachrichtigt, auch zurückkommende zurückgestellte Nachrichten nicht. Nächste ungelesene überspringt es.',
       allOff: 'Einstellungen › Benachrichtigungen schaltet sie für alle Konten aus.',
