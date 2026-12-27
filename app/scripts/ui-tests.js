@@ -15684,6 +15684,85 @@ describe('on a phone', () => {
     });
   }
 
+  for (const platform of ['android', 'ios']) {
+    test(`Settings on a phone (${platform}): a list, each page over it; Back goes to the list, then out`, async () => {
+      const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform, query: '&imagesenders' });
+      try {
+        const nav = page.locator('.st-nav');
+        const pane = page.locator('.st-pane');
+        const settings = page.locator('.modal.settings');
+        const back = () => pane.getByRole('button', { name: 'Back to Settings' });
+        /** What's on screen: it fills it (done sliding in), and nothing is over it. */
+        const onTop = (sel) =>
+          page.waitForFunction((sel) => {
+            const at = document.elementFromPoint(innerWidth / 2, innerHeight - 60);
+            const b = document.querySelector(sel).getBoundingClientRect();
+            return b.x === 0 && b.width === innerWidth && !!at?.closest(sel);
+          }, sel);
+        const list = () => onTop('.st-nav');
+        const pageShown = async (title) => {
+          await onTop('.st-pane');
+          await pane.locator('h3', { hasText: title }).waitFor();
+        };
+        const openSettings = () => page.locator('.phone-tab', { hasText: 'Settings' }).tap();
+        await openSettings();
+        await list();
+        // One under the other, each as wide as the screen and big enough for a finger.
+        const rows = await nav.locator('.st-nav-item, .st-nav-acct').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map(({ x, y, width, height }) => ({ x, y, width, height })));
+        assert.ok(rows.length > 6, 'the sections, and the accounts under Accounts');
+        rows.forEach((r, i) => {
+          assert.ok(Math.round(r.x) === 0 && Math.round(r.width) === PHONE.width && r.height >= 48, JSON.stringify(r));
+          if (i) assert.ok(r.y >= rows[i - 1].y + rows[i - 1].height - 1, 'under the one before');
+        });
+        assert.ok(await nav.evaluate((e) => e.scrollWidth <= e.clientWidth), 'nothing to scroll sideways');
+        assert.equal(await nav.locator('[aria-current]').count(), 0, 'none is marked as the one open');
+
+        // A section, and back with the phone's Back; then with the arrow.
+        await nav.locator('.st-nav-item', { hasText: 'Notifications' }).tap();
+        await pageShown('Notifications');
+        await page.goBack();
+        await list();
+        await nav.locator('.st-nav-item', { hasText: 'General' }).tap();
+        await pageShown('General');
+        await back().tap();
+        await list();
+        // An account's page, the same.
+        await nav.locator('.st-nav-acct', { hasText: 'john@example.org' }).tap();
+        await pageShown('john@example.org');
+        await page.goBack();
+        await list();
+
+        // A page opened from a page: one step at a time.
+        await nav.locator('.st-nav-item', { hasText: 'General' }).tap();
+        await pageShown('General');
+        await pane.getByRole('button', { name: 'Manage…' }).tap();
+        await pane.locator('h3', { hasText: 'Images always loaded' }).waitFor();
+        await page.waitForTimeout(300);
+        assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'DIV', 'not in the search field: no keyboard over the list');
+        await page.goBack();
+        await pageShown('General');
+        await pane.locator('.rs-page').waitFor({ state: 'detached' });
+        await page.goBack();
+        await list();
+        // Out of Settings; opened again, it's the list, not the page last open.
+        await page.goBack();
+        await settings.waitFor({ state: 'detached' });
+        await openSettings();
+        await list();
+        await nav.locator('.st-nav-item', { hasText: 'General' }).tap();
+        await pageShown('General');
+        await back().tap();
+        await list();
+        await nav.getByRole('button', { name: 'Close' }).tap();
+        await settings.waitFor({ state: 'detached' });
+        await listOnTop(page);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+  }
+
   test('a wider window keeps its panes', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

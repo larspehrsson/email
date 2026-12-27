@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, type JSX } from 'solid-js';
 import { setShowRecipientAddresses, setShowSenderAddress, showRecipientAddresses, showSenderAddress } from '../lib/addresses';
 import { Portal } from 'solid-js/web';
 import { AiAppsSection } from './AiApps';
@@ -42,7 +42,7 @@ import { SendAsGroup } from './SendAs';
 import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateAsks, updateStatus, updateWaiting, watchUpdateStatus } from '../lib/updates';
 import { AiSection } from './AiSettings';
 import { android, ios, platform } from '../lib/platform';
-import { phone } from '../lib/phone';
+import { backCloses, phone } from '../lib/phone';
 import { Modal } from './Modal';
 import { askAgain, askNewAccounts, setAskNewAccounts } from '../lib/onboarding';
 import { Choice, DefaultMailApp, PictureLevels, StartAtLogin, ThemePicker } from './SettingsControls';
@@ -82,6 +82,9 @@ const setSection = (s: SettingsSection) => {
   savePref('ui.settingsSection', s);
 };
 let returnFocus: HTMLElement | null = null;
+/** On a phone there's room for one of the two: the list of sections, or the page of the one
+ *  chosen, over it. Back goes from the page to the list, and from there out of Settings. */
+const [onPage, setOnPage] = createSignal(false);
 /** Settings › Accounts: the account whose page is shown (each has one, listed under Accounts
  *  in the sidebar); null: the list of them. Opening Settings starts at the account viewed. */
 const [accountPage, setAccountPage] = createSignal<number | null>(null);
@@ -120,6 +123,7 @@ export function openSettings(at?: SettingsSection): void {
     return;
   }
   if (at) setSection(at);
+  setOnPage(at != null);
   if (open()) return;
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   setAccountPage(folderById(selectedFolderId())?.accountId ?? (accounts()?.length === 1 ? accounts()![0]!.id : null));
@@ -1612,6 +1616,7 @@ function escapeInside(e: KeyboardEvent): boolean | null {
   else if (section() === 'keyboard' && keySearch()) setKeySearch('');
   // Remote images' page: its search empties, then back to General.
   else if (section() === 'general' && sendersPage()) sendersPageEscape();
+  else if (phone() && onPage()) setOnPage(false);
   else return null;
   return true;
 }
@@ -1655,24 +1660,45 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
   const sharedOf = (id: number) => (accounts() ?? []).filter((a) => a.sharedOf === id);
   const [collapsed, setCollapsed] = createSignal<number[]>([]);
   const title = () => SECTIONS.find((s) => s.id === section())?.title ?? '';
+  // On a phone (`onPage`): Back closes the page, or one opened from it first.
+  backCloses(onPage, () => void setOnPage(false));
+  backCloses(sendersPage, leaveSendersPage);
+  let backBtn: HTMLButtonElement | undefined;
+  let chosen: HTMLElement | null = null;
+  const choose = (e: MouseEvent & { currentTarget: HTMLElement }) => {
+    chosen = e.currentTarget;
+    setOnPage(true);
+  };
+  createEffect(on(onPage, (there) => phone() && (there ? backBtn : chosen)?.focus({ preventScroll: true }), { defer: true }));
   return (
     <>
-      <nav class="st-nav" aria-label={t('settings.sectionsLabel')}>
-        <h2>{t('settings.title')}</h2>
+      <nav class="st-nav" aria-label={t('settings.sectionsLabel')} inert={phone() && onPage()}>
+        <Show when={phone()} fallback={<h2>{t('settings.title')}</h2>}>
+          <header class="st-nav-head">
+            <h2>{t('settings.title')}</h2>
+            <button class="icon-btn" onClick={() => props.onClose?.()} aria-label={t('common.close')}>
+              <CloseIcon />
+            </button>
+          </header>
+        </Show>
         <For each={SECTIONS.filter((s) => !phone() || !NOT_ON_PHONE.includes(s.id))}>
           {(s) => (
             <>
               <button
                 class="st-nav-item"
-                classList={{ on: section() === s.id && !(s.id === 'accounts' && accountShown()) }}
-                aria-current={section() === s.id && !(s.id === 'accounts' && accountShown()) ? 'page' : undefined}
-                onClick={() => {
+                classList={{ on: !phone() && section() === s.id && !(s.id === 'accounts' && accountShown()) }}
+                aria-current={!phone() && section() === s.id && !(s.id === 'accounts' && accountShown()) ? 'page' : undefined}
+                onClick={(e) => {
                   setRecording(null);
                   setSection(s.id);
                   if (s.id === 'accounts') setAccountPage(null);
+                  choose(e);
                 }}
               >
                 {s.title}
+                <Show when={phone()}>
+                  <ChevronIcon size={12} />
+                </Show>
               </button>
               {/* Each account has a page of its own, listed under Accounts. */}
               <Show when={s.id === 'accounts'}>
@@ -1681,21 +1707,25 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
                     const kids = () => sharedOf(a.id);
                     const open = () => !collapsed().includes(a.id) || kids().some((k) => k.id === accountShown()?.id);
                     const item = (x: Account, shared: boolean) => {
-                      const on = () => section() === 'accounts' && accountShown()?.id === x.id;
+                      const on = () => !phone() && section() === 'accounts' && accountShown()?.id === x.id;
                       return (
                         <button
                           class="st-nav-acct"
                           classList={{ on: on(), shared }}
                           aria-current={on() ? 'page' : undefined}
                           title={shared ? t('settings.nav.sharedTitle', { email: x.email, account: a.email }) : x.email}
-                          onClick={() => {
+                          onClick={(e) => {
                             setRecording(null);
                             setSection('accounts');
                             setAccountPage(x.id);
+                            choose(e);
                           }}
                         >
-                          <AccountDot account={x} size={14} />
+                          <AccountDot account={x} size={phone() ? 20 : 14} />
                           <span class="st-nav-acct-email">{accountName(x)}</span>
+                          <Show when={phone()}>
+                            <ChevronIcon size={12} />
+                          </Show>
                         </button>
                       );
                     };
@@ -1703,7 +1733,7 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
                       <>
                         <div class="st-nav-row">
                           {item(a, false)}
-                          <Show when={kids().length > 0}>
+                          <Show when={!phone() && kids().length > 0}>
                             <button
                               class="disclosure st-nav-fold"
                               classList={{ open: open() }}
@@ -1727,8 +1757,13 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
           )}
         </For>
       </nav>
-      <div class="st-pane">
+      <div class="st-pane" classList={{ shown: onPage() }} inert={phone() && !onPage()}>
         <header class="st-pane-head">
+          <Show when={phone() && !(section() === 'general' && sendersPage())}>
+            <button ref={backBtn} class="icon-btn st-back" onClick={() => setOnPage(false)} aria-label={t('settings.backToSections')}>
+              <ChevronIcon />
+            </button>
+          </Show>
           <Show when={section() === 'accounts' ? accountShown() : undefined} fallback={
             <Show when={section() === 'general' && sendersPage()} fallback={<h3>{title()}</h3>}>
               <h3 class="st-sub-title">
@@ -1755,8 +1790,9 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
             )}
           </Show>
           <div class="st-head-actions">
-            {/* In the title bar, not after the accounts: there without scrolling past them. */}
-            <Show when={section() === 'accounts'}>
+            {/* In the title bar, not after the accounts: there without scrolling past them. (On a
+                phone there's no room for it beside an account's name.) */}
+            <Show when={section() === 'accounts' && !(phone() && accountShown())}>
               <button
                 class="btn secondary"
                 onClick={() => {
@@ -1770,7 +1806,7 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
                 {t('settings.addAccount')}
               </button>
             </Show>
-            <Show when={props.onClose}>
+            <Show when={!phone() && props.onClose}>
               {(onClose) => (
                 <button class="icon-btn" onClick={onClose()} aria-label={t('common.close')}>
                   <CloseIcon />

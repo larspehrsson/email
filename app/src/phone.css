@@ -233,7 +233,8 @@ html.phone .cmp-toolbar > * {
   flex: none;
 }
 
-/* dialogs, and Settings: its sections in a row over the page */
+/* dialogs, and Settings: its sections are a list, the one chosen slides over it (as the reader
+   over the messages) */
 html.phone .modal-backdrop {
   padding: 12px;
 }
@@ -255,33 +256,90 @@ html.phone .modal-backdrop:has(> .modal.settings) {
 html.phone .modal.settings {
   width: 100%;
   height: 100%;
+  border: 0;
   border-radius: 0;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+html.phone .st-nav,
+html.phone .st-pane {
+  grid-area: 1 / 1;
+  background: var(--bg-elev);
 }
 html.phone .st-nav {
-  flex-direction: row;
-  align-items: center;
-  overflow: auto hidden;
-  scrollbar-width: none;
-  padding: 10px 12px;
+  gap: 0;
+  padding: 0 0 16px;
   border-right: 0;
-  border-bottom: 1px solid var(--sep);
-}
-html.phone .st-nav h2 {
-  display: none;
 }
 html.phone .st-nav > * {
   flex: none;
 }
+html.phone .st-nav-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 56px;
+  padding: 0 8px 0 16px;
+  background: var(--bg-elev);
+}
+html.phone .st-nav h2 {
+  margin: 0;
+  font-size: 20px;
+}
 html.phone .st-nav-item,
 html.phone .st-nav-acct {
-  height: 36px;
-  padding: 0 12px;
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: auto;
+  min-height: 52px;
+  padding: 0 16px;
+  border-radius: 0;
+  border-top: 1px solid var(--sep);
+  font-size: 16px;
+  color: var(--text);
+}
+html.phone .st-nav-acct {
+  gap: 12px;
+  padding-left: 32px;
+  font-size: 15px;
+}
+html.phone .st-nav-acct.shared {
+  padding-left: 64px;
+}
+html.phone .st-nav-item > svg,
+html.phone .st-nav-acct > svg {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+}
+html.phone .st-pane {
+  z-index: 2;
+  transform: translateX(100%);
+  visibility: hidden;
+  transition:
+    transform 200ms var(--ease),
+    visibility 0s 200ms;
+}
+html.phone .st-pane.shown {
+  transform: none;
+  visibility: visible;
+  transition: transform 200ms var(--ease);
 }
 html.phone .st-pane-head {
-  padding: 0 8px 0 16px;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 0 8px 0 4px;
+}
+html.phone .st-pane-head h3 {
+  flex: 1;
+  min-width: 0;
+}
+html.phone .st-back {
+  margin-left: 0;
 }
 
 /* the list and what's open from it: less room at the sides */
@@ -410,7 +468,6 @@ html.phone .st-head-actions .btn {
 }
 /* rows scrolled with a finger: no bar under them */
 html.phone .cmp-toolbar::-webkit-scrollbar,
-html.phone .st-nav::-webkit-scrollbar,
 html.phone .st-tabs::-webkit-scrollbar,
 html.phone .st-tab-panel::-webkit-scrollbar {
   display: none;
@@ -478,11 +535,6 @@ html.ios.phone .reader-band {
     calc(-1 * var(--safe-left)) 0 var(--bg-band),
     var(--safe-right) 0 var(--bg-band);
 }
-html.ios.phone .st-nav {
-  box-shadow:
-    calc(-1 * var(--safe-left)) 0 var(--bg-sidebar),
-    var(--safe-right) 0 var(--bg-sidebar);
-}
 html.ios.phone div.flyout {
   box-sizing: content-box;
   padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left);
@@ -507,9 +559,7 @@ html.ios.phone .modal-backdrop:has(> .modal.settings) {
 }
 html.ios.phone .modal.settings {
   padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
-  background:
-    linear-gradient(var(--bg-sidebar), var(--bg-sidebar)) top / 100% var(--safe-top) no-repeat,
-    var(--bg-reader);
+  background: var(--bg-elev);
 }
 html.ios.keyboard .search-compose {
   display: none;

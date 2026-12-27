@@ -60,6 +60,7 @@ export const en = {
   settings: {
     title: 'Settings',
     sectionsLabel: 'Settings sections',
+    backToSections: 'Back to Settings',
     sections: {
       general: 'General',
       accounts: 'Accounts',

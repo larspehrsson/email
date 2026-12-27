@@ -58,6 +58,7 @@ export const da = {
   settings: {
     title: 'Indstillinger',
     sectionsLabel: 'Afsnit i Indstillinger',
+    backToSections: 'Tilbage til Indstillinger',
     sections: {
       general: 'Generelt',
       accounts: 'Konti',

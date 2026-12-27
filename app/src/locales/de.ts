@@ -58,6 +58,7 @@ export const de = {
   settings: {
     title: 'Einstellungen',
     sectionsLabel: 'Bereiche der Einstellungen',
+    backToSections: 'Zurück zu Einstellungen',
     sections: {
       general: 'Allgemein',
       accounts: 'Konten',

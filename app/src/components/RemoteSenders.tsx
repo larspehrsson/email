@@ -3,6 +3,7 @@ import { api, errorMessage, type RemoteSender } from '../api';
 import { language, t } from '../locales';
 import { smartDate } from '../lib/format';
 import { domainRules, setDomainRules } from '../lib/privacy';
+import { phone } from '../lib/phone';
 import { pictureLevel } from '../lib/senderIcons';
 import { broadcast } from '../lib/windows';
 import { Avatar } from './Avatar';
@@ -158,7 +159,8 @@ export function RemoteSendersPage() {
   let page!: HTMLDivElement;
   setQuery('');
   onCleanup(() => setLeaving(false));
-  onMount(() => (filter ?? page).focus({ preventScroll: true }));
+  // (On a phone the field would bring the keyboard up, over the list.)
+  onMount(() => ((!phone() && filter) || page).focus({ preventScroll: true }));
   const found = createMemo(() => {
     const words = query().toLowerCase().split(/\s+/).filter(Boolean);
     return rows().filter((s) => {

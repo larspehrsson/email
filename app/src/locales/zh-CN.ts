@@ -57,6 +57,7 @@ export const zhCN = {
   settings: {
     title: '设置',
     sectionsLabel: '设置分类',
+    backToSections: '返回“设置”',
     sections: {
       general: '通用',
       accounts: '账户',
