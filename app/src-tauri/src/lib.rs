@@ -40,7 +40,7 @@ fn err(e: anyhow::Error) -> String {
 
 #[tauri::command]
 async fn list_accounts(core: State<'_, Arc<Core>>) -> Res<Vec<Account>> {
-    core.accounts().map_err(err)
+    timed("list_accounts", || core.accounts()).map_err(err)
 }
 
 /// Args arrive as top-level camelCase keys (`displayName`, `imapHost`, ...).
@@ -69,7 +69,7 @@ async fn add_account(
 
 #[tauri::command]
 async fn list_folders(core: State<'_, Arc<Core>>, account_id: i64) -> Res<Vec<Folder>> {
-    core.folders(account_id).map_err(err)
+    timed("list_folders", || core.folders(account_id)).map_err(err)
 }
 
 #[tauri::command]
@@ -105,10 +105,14 @@ async fn list_groups(
 }
 
 /// `allow_remote` is enforced by the reader's iframe CSP; the core always returns the same
-/// sanitized HTML.
+/// sanitized HTML. `ahead`: not opened yet, so nothing is downloaded for it and no window waits
+/// (it isn't `timed`: what one does wait on goes first).
 #[tauri::command]
-async fn get_message(core: State<'_, Arc<Core>>, id: i64, allow_remote: Option<bool>) -> Res<Option<MessageDetail>> {
+async fn get_message(core: State<'_, Arc<Core>>, id: i64, allow_remote: Option<bool>, ahead: Option<bool>) -> Res<Option<MessageDetail>> {
     let _ = allow_remote;
+    if ahead.unwrap_or(false) {
+        return core.stored_message(id).map_err(err);
+    }
     timed("get_message", || core.get_message(id)).map_err(err)
 }
 
@@ -336,14 +340,15 @@ async fn account_storage(core: State<'_, Arc<Core>>) -> Res<Vec<AccountStorage>>
     tauri::async_runtime::spawn_blocking(move || core.account_storage()).await.map_err(|e| e.to_string())?.map_err(err)
 }
 
-/// Run a read the window waits on, logging it when slow (to see whether reads slow down over a
-/// long session). `wait_ms` is the part spent waiting for the read connection while another
-/// read held it, `reads` how many times it was taken; `what` names the command and, for the
+/// Run a read the window waits on, over the connections kept for those (`store::for_window`),
+/// logging it when slow (to see whether reads slow down over a long session). `wait_ms` is the
+/// part spent waiting for a connection while other reads held them, `reads` how many times one
+/// was taken; `what` names the command and, for the
 /// common ones, its arguments (formatted only when logged).
 fn timed<T>(what: impl std::fmt::Display, f: impl FnOnce() -> T) -> T {
     mail_core::store::take_read_wait();
     let started = std::time::Instant::now();
-    let out = f();
+    let out = mail_core::store::for_window(f);
     let ms = started.elapsed().as_millis() as u64;
     let (wait, reads) = mail_core::store::take_read_wait();
     if ms > 200 {
@@ -624,7 +629,12 @@ async fn directory_disconnect(core: State<'_, Arc<Core>>, account_id: i64) -> Re
 
 #[tauri::command]
 async fn directory_search(core: State<'_, Arc<Core>>, account_id: i64, query: String, limit: usize) -> Res<Vec<mail_core::directory::Person>> {
-    core.directory_search(account_id, &query, limit).await.map_err(err)
+    core.directory_search(account_id, &query, limit).await.map_err(|e| match e.downcast_ref::<mail_core::oauth::SignInNeeded>() {
+        // (The page says this, in the user's language, with a button.)
+        Some(why) if why.second_step() => "sign-in-needed:second-step".into(),
+        Some(_) => "sign-in-needed".into(),
+        None => err(e),
+    })
 }
 
 #[tauri::command]
@@ -691,16 +701,19 @@ fn open_link(app: &tauri::AppHandle, from: &str, url: &str) {
     }
 }
 
+/// A sign-in page, opened as a link is, from the window in use: it was just asked for there.
 fn open_sign_in(app: &tauri::AppHandle, url: &str) {
     // The browser is in front while its answer is waited for.
     #[cfg(target_os = "android")]
     phone::keep_running(app);
     #[cfg(target_os = "ios")]
-    let opened = iphone::open_sign_in(app, url);
-    #[cfg(not(target_os = "ios"))]
-    let opened = app.opener().open_url(url, None::<&str>);
-    if let Err(e) = opened {
+    if let Err(e) = iphone::open_sign_in(app, url) {
         tracing::warn!("opening the sign-in page: {e}");
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let from = app.webview_windows().into_iter().find(|(_, w)| w.is_focused().unwrap_or(false)).map(|(label, _)| label);
+        open_link(app, from.as_deref().unwrap_or("main"), url);
     }
 }
 
@@ -797,7 +810,7 @@ async fn result_folders(core: State<'_, Arc<Core>>, ids: Vec<i64>, folder_id: Op
 
 #[tauri::command]
 async fn message_in_folder(core: State<'_, Arc<Core>>, id: i64, folder_id: Option<i64>) -> Res<bool> {
-    core.message_in_folder(id, folder_id).map_err(err)
+    timed("message_in_folder", || core.message_in_folder(id, folder_id)).map_err(err)
 }
 
 /// Where opened attachments are written before handing them to the default app. Cleared at
@@ -1247,7 +1260,7 @@ async fn next_unread(
 
 #[tauri::command]
 async fn list_tags(core: State<'_, Arc<Core>>) -> Res<Vec<mail_core::tags::TagDef>> {
-    core.tags().map_err(err)
+    timed("list_tags", || core.tags()).map_err(err)
 }
 
 /// Create (keyword omitted) or update a tag definition; returns its keyword.
@@ -2411,10 +2424,18 @@ async fn show_data_dir(app: tauri::AppHandle) -> Res<()> {
     app.opener().reveal_item_in_dir(dir.join("mail.db")).map_err(|e| e.to_string())
 }
 
-/// The web inspector for the calling window.
+/// The web inspector for the main window (which comes forward with it), or for the calling one.
 #[tauri::command]
-async fn open_devtools(window: tauri::WebviewWindow) -> Res<()> {
-    window.open_devtools();
+async fn open_devtools(app: tauri::AppHandle, window: tauri::WebviewWindow, main: bool) -> Res<()> {
+    if !main {
+        window.open_devtools();
+    } else if let Some(w) = app.get_webview_window("main") {
+        #[cfg(desktop)]
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        w.open_devtools();
+    }
     Ok(())
 }
 

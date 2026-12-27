@@ -1338,6 +1338,65 @@ describe('reader', () => {
   });
 });
 
+describe('the messages beside the open one, read ahead', () => {
+  /** The rows with an unread one below them, first to last. */
+  const aboveUnread = (page) =>
+    page.locator('.folder-layer .row').evaluateAll((l) => l.flatMap((e, i) => (l[i + 1]?.classList.contains('unread') && !e.classList.contains('unread') ? [i] : [])));
+
+  for (const threaded of [false, true])
+    test(`the next one shows at once, and is marked read as any other (${threaded ? 'conversations' : 'messages'})`, async () => {
+      const { page, errors, close } = await open({ threaded });
+      try {
+        const rows = page.locator('.folder-layer .row');
+        // One whose next is unread and downloaded (some aren't: those are never read ahead).
+        let at = -1;
+        for (const i of await aboveUnread(page)) {
+          const before = await page.evaluate(() => window.__bodiesAhead());
+          await rows.nth(i).click();
+          await page.waitForTimeout(700);
+          const now = await page.evaluate(() => window.__bodiesAhead());
+          if (now.filter((x) => !before.includes(x)).length === 2) {
+            at = i;
+            break;
+          }
+        }
+        assert.ok(at >= 0, 'both beside it read ahead');
+        const text = (await rows.nth(at + 1).locator('.row-subject').textContent()).trim();
+        // From now on a body takes 3 s to read.
+        await page.evaluate(() => window.__bodyDelay(3000));
+        const read = await page.evaluate(() => window.__bodiesRead().length);
+        await page.keyboard.press('ArrowDown');
+        await page.locator('.folder-layer .row.selected', { hasText: text }).waitFor();
+        await page.locator('.reader-body iframe, .reader-body .plain, .cm-body iframe, .cm-body .plain').first().waitFor({ timeout: 1000 });
+        assert.equal(await page.evaluate(() => window.__bodiesRead().length), read, 'nothing was read as it opened');
+        await page.locator('.folder-layer .row.selected:not(.unread)', { hasText: text }).waitFor({ timeout: 1000 });
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+
+  test('reading ahead marks nothing read, and downloads nothing', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const rows = page.locator('.folder-layer .row');
+      const unread = () => page.locator('.folder-layer .row.unread .row-subject').allTextContents();
+      // (Not every message is downloaded: the first with a neighbor that is.)
+      const at = 4;
+      assert.ok((await aboveUnread(page)).includes(at));
+      const below = (await rows.nth(at + 1).locator('.row-subject').textContent()).trim();
+      await rows.nth(at).click();
+      await page.waitForFunction(() => window.__bodiesAhead().length >= 1);
+      await page.waitForTimeout(1500);
+      assert.ok((await unread()).some((s) => s.trim() === below), `"${below}" still unread`);
+      assert.equal(await page.evaluate(() => window.__bodiesRead().length), 1, 'only the open one was asked for as opened');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('a busy sync', () => {
   test('new mail shows while the Inbox keeps changing and reads are slow', async () => {
     const { page, errors, close } = await open({ threaded: false });
@@ -6845,6 +6904,28 @@ describe('conversation actions', () => {
 });
 
 describe('images', () => {
+  test('a tracker is counted beside the blocked pictures, and stays out when they load', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.fill('.search-field input', 'from:lumengoods');
+      await page.waitForSelector('.search-layer .row');
+      await page.waitForTimeout(400);
+      await page.locator('.search-layer .row').first().click();
+      const bar = page.locator('.reader .remote-banner');
+      await bar.waitFor();
+      assert.equal(await bar.locator('.remote-trackers').textContent(), '1 tracker blocked');
+      assert.match(await bar.locator('.remote-trackers').getAttribute('title'), /stays blocked/);
+      await bar.locator('.link-btn', { hasText: 'Load images' }).click();
+      await bar.waitFor({ state: 'detached' });
+      const frame = page.locator('.reader iframe').first();
+      await page.waitForFunction(() => document.querySelector('.reader iframe')?.srcdoc.includes('picsum.photos'));
+      assert.equal(await frame.evaluate((f) => f.srcdoc.includes('news.example.com/open')), false, 'its tracker isn’t in it');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test("a reply's or forward's quote shows the original's remote pictures where the reader may: blocked, then allowed", async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
@@ -7839,6 +7920,30 @@ describe('company directory', () => {
     }
   });
 
+  test('Microsoft wants a new sign-in: the search says so, with a button, then finds people', async () => {
+    const { page, errors, close } = await start({ 'mock.directory': '[3]', 'mock.directoryError': 'sign-in-needed:second-step' });
+    try {
+      await page.reload();
+      await page.click('[aria-label="Address book"]');
+      await page.locator('.ct-source', { hasText: 'Directory' }).click();
+      await page.locator('.ct-search').fill('janet');
+      const says = page.locator('.ct-rows .ct-empty');
+      await says.getByText('Microsoft needs you to sign in again to search the company directory. Your organization asks for a second step').waitFor();
+      await says.getByRole('button', { name: 'Sign in again…' }).click();
+      await says.getByText('Finish in your browser…').waitFor();
+      await page.locator('.ct-row .ct-name', { hasText: 'Janet Roe' }).waitFor();
+      assert.equal(await page.locator('.ct-search').inputValue(), 'janet');
+      // Without a second step, that isn't said.
+      await page.evaluate(() => localStorage.setItem('mock.directoryError', 'sign-in-needed'));
+      await page.locator('.ct-search').fill('jane');
+      await says.getByRole('button', { name: 'Sign in again…' }).waitFor();
+      assert.doesNotMatch(await says.innerText(), /second step|sign-in-needed/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('refused: says so on the account, and it stays off', async () => {
     const { page, errors, close } = await start({ 'mock.directoryRefused': '1' });
     try {
@@ -7867,6 +7972,9 @@ describe('company directory', () => {
         }),
       );
       assert.equal(rows.length, 3);
+      // Contacts and the directory of coworkers one after the other.
+      const names = await page.locator('.st-services > .st-field > :first-child').allInnerTexts();
+      assert.deepEqual(names.map((n) => n.trim()), ['Tags & snooze', 'Outlook contacts', 'Company directory']);
       for (const r of rows) assert.ok(r.aligned && r.gap >= 0 && r.gap < r.after, JSON.stringify(rows));
       assert.deepEqual(errors, []);
     } finally {
@@ -8894,6 +9002,24 @@ describe('notifications of each account', () => {
       await all.check();
       await accountCard(page, 0, 'Notifications');
       assert.deepEqual(await states(), [false, true, false]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('troubleshooting', () => {
+  test('developer tools open for the main window, or for Settings', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'Troubleshooting' }).click();
+      const tools = page.locator('.st-field', { hasText: 'Developer tools' });
+      for (const [name, which] of [['Main window', 'main'], ['Settings window', 'this']]) {
+        await tools.getByRole('button', { name }).click();
+        await page.waitForFunction((w) => localStorage.getItem('mock.devtools') === w, which);
+      }
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -10869,6 +10995,28 @@ describe('a message that failed to send', () => {
     }
   });
 
+  for (const threaded of [false, true])
+    test(`Send later: Edit closed again at once, before it is taken back, the message stays selected and open (${threaded ? 'conversations' : 'messages'})`, async () => {
+      const { page, errors, close, w } = await openWaiting(900, threaded);
+      try {
+        const when = await page.locator('.scheduled-when').innerText();
+        const closed = w.waitForEvent('close');
+        await w.locator('.cmp-unscheduled .spinner').waitFor();
+        await w.keyboard.press('Escape');
+        await closed;
+        const selected = page.locator('.folder-layer .row.selected', { hasText: 'Lunch on Friday' });
+        await selected.locator('.send-state', { hasText: 'Sends' }).waitFor();
+        await page.locator('.scheduled-banner').getByRole('button', { name: 'Edit' }).waitFor();
+        // (Still, once every check of what's selected has run.)
+        await page.waitForTimeout(1300);
+        assert.equal(await selected.count(), 1);
+        assert.equal(await page.locator('.scheduled-when').innerText(), when);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+
   test('Send later: when the server can\'t be reached, Edit says it is still scheduled, and Try again goes on', async () => {
     const { page, errors, close, row, w } = await openWaiting(300);
     try {
@@ -10949,6 +11097,12 @@ describe('a message that failed to send', () => {
       assert.equal(await draftsOf(page).locator('.badge.muted').count(), 1);
       const inbox = page.locator('.sidebar .account').first().locator('.folder', { hasText: /^Inbox/ }).first();
       assert.equal(await inbox.locator('.badge:not(.muted)').count(), 1);
+      // The same with the sidebar collapsed.
+      await page.locator('[aria-label^="Collapse sidebar"]').first().click();
+      const rail = (name) => page.locator(`.rail .rail-btn[aria-label*="${name}"]`).filter({ has: page.locator('.rail-badge') }).first();
+      await rail('Drafts').waitFor();
+      assert.equal(await rail('Drafts').locator('.rail-badge.muted').count(), 1);
+      assert.equal(await rail('Inbox').locator('.rail-badge:not(.muted)').count(), 1);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -11184,6 +11338,63 @@ describe('drafts', () => {
       await close();
     }
   });
+
+  for (const threaded of [false, true])
+    test(`Drafts: Delete opens the next one, also for one only here: just written, or to be sent later (${threaded ? 'conversations' : 'messages'})`, async () => {
+      const { page, errors, context, close } = await open({
+        threaded,
+        init: `if (!localStorage.getItem('mock.scheduled')) localStorage.setItem('mock.scheduled', JSON.stringify({ 7: { request: {
+          accountId: 1, to: [{ name: 'Jane Doe', addr: 'jane.doe@example.org' }], cc: [], bcc: [], subject: 'Lunch on Friday',
+          html: '<p>Are you free?</p>', attachments: [], replyingTo: null, forwarding: null, draft: null }, sendAt: Date.now() + 86400_000 } }));`,
+      });
+      try {
+        await page.locator('.sidebar .account .folder', { hasText: 'Drafts' }).first().click();
+        const rows = page.locator('.folder-layer .row');
+        await rows.first().waitFor();
+        const write = async (subject) => {
+          await page.bringToFront();
+          const popup = context.waitForEvent('page');
+          await page.keyboard.press('c');
+          const w = await popup;
+          w.on('pageerror', (e) => errors.push(e.message));
+          await w.locator('#cmp-subject').fill(subject);
+          const closed = w.waitForEvent('close');
+          await w.keyboard.press('Escape');
+          await w.getByRole('button', { name: 'Save draft' }).click();
+          await closed;
+          await rows.filter({ hasText: subject }).waitFor();
+        };
+        await write('Plans for Monday');
+        await write('Packing list');
+        await page.bringToFront();
+        const subjects = async () => (await rows.locator('.row-subject').allTextContents()).map((s) => s.trim());
+        await rows.filter({ hasText: 'Packing list' }).click();
+        // One after another, the server's too: the row now in its place is selected and open.
+        let last = 'Packing list';
+        for (let i = 0; i < 4; i++) {
+          const before = await subjects();
+          const at = before.indexOf(last);
+          await page.locator('.folder-layer .row.selected', { hasText: before[at] }).waitFor();
+          await page.locator('.reader h1', { hasText: before[at] }).waitFor();
+          // (A conversation's keys work once it's loaded, as its buttons do.)
+          await page.locator('.act-bar:not(.off)').waitFor();
+          await page.keyboard.press('#');
+          const next = before[at + 1];
+          await page.locator('.folder-layer .row.selected', { hasText: next }).waitFor({ timeout: 5000 });
+          // (Still, once the core has answered and every check of what's selected has run.)
+          await page.waitForTimeout(600);
+          assert.deepEqual(await subjects(), before.filter((_, k) => k !== at));
+          assert.deepEqual((await page.locator('.folder-layer .row.selected .row-subject').allTextContents()).map((s) => s.trim()), [next], `after ${before[at]}`);
+          await page.locator('.reader h1', { hasText: next }).waitFor({ timeout: 5000 });
+          last = next;
+        }
+        // All of them were deleted on the way.
+        for (const s of ['Packing list', 'Plans for Monday', 'Lunch on Friday']) assert.ok(!(await subjects()).includes(s), s);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
 
   test('a draft saved again shows its new text in the reader, without choosing it again', async () => {
     const { page, errors, context, close } = await open({ threaded: false });

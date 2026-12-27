@@ -106,6 +106,18 @@ export function AlwaysLoad(props: { addr: string; domain: string | null; unverif
   );
 }
 
+/** At the end of the pictures bar: how many trackers the message has, blocked for good. */
+export function TrackersBlocked(props: { count: number }) {
+  return (
+    <Show when={props.count > 0}>
+      <span class="dot-sep">·</span>
+      <span class="remote-trackers" title={t('messageReader.trackersWhy')}>
+        {t('messageReader.trackersBlocked', { count: props.count })}
+      </span>
+    </Show>
+  );
+}
+
 export { Avatar } from './Avatar';
 import { Avatar } from './Avatar';
 
@@ -349,6 +361,14 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
     api.setAllowRemote(id, true).catch(() => {});
   }
 
+  /** Opening a message marks it read (the core no-ops if it already is), unless it was marked
+   *  read or unread since (while the body loaded, or after): that choice stands. */
+  function markOpened(id: number) {
+    if (readChangeCount() !== readAt) return;
+    if (selectedSummary()?.id === id && selectedSummary()?.unread) patchSelectedSummary(id, { unread: false });
+    api.setRead(id, true).catch(() => {});
+  }
+
   /** `quiet`: the message shown changed (a draft saved again): read it again, keeping what's
    *  shown until the new one is in. */
   async function load(id: number, remote: boolean, quiet = false) {
@@ -363,6 +383,7 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
       }
       setShown({ d: hit, remote: remote || hit.remoteAllowed });
       setPhase('ready');
+      markOpened(id);
       return;
     }
     // Keep showing the previous body while toggling remote images for the same message.
@@ -384,11 +405,7 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
         // A remembered "Load images" choice applies without asking again.
         setShown({ d, remote: remote || d.remoteAllowed });
         setPhase('ready');
-        // Opening a message marks it read (the core no-ops if it already is), unless it was
-        // marked read or unread while the body loaded: that choice stands.
-        if (readChangeCount() !== readAt) return;
-        if (selectedSummary()?.id === id && selectedSummary()?.unread) patchSelectedSummary(id, { unread: false });
-        api.setRead(id, true).catch(() => {});
+        markOpened(id);
         return;
       }
       setPhase('downloading');
@@ -618,6 +635,7 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
                     }}
                   />
                 </Show>
+                <TrackersBlocked count={ready()?.d.trackers ?? 0} />
               </div>
             </Show>
             {/* Settings mailed to yourself (#94): known with the message's attachments. */}

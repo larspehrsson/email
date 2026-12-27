@@ -436,6 +436,8 @@ pub struct MessageDetail {
     pub text: Option<String>,
     pub attachments: Vec<Attachment>,
     pub has_remote_content: bool,
+    /// Trackers taken out of its HTML (`trackers::remove`): never loaded, whatever's allowed.
+    pub trackers: usize,
     /// The user chose "Load images" for this message before.
     pub remote_allowed: bool,
     /// The sender's own domain ("example.com", from "ann@mail.example.com"), for "Always from
@@ -536,7 +538,7 @@ pub struct UnsubscribeOffer {
     pub method: UnsubscribeMethod,
     /// Its https: address (one-click's, or the page to open), if it has one.
     pub https: Option<String>,
-    /// The address its mailto: goes to, if it has one.
+    /// The addresses its mailto: goes to (each of them, ", " between), if it has one.
     pub mailto: Option<String>,
     /// Its List-Id ("news.example.com"), which the list is known by; else its sender's address.
     pub list_id: Option<String>,
@@ -822,6 +824,9 @@ pub struct ActionResult {
     pub op_id: Option<i64>,
     /// True while the action can still be undone (moves wait a few seconds before sending).
     pub undoable: bool,
+    /// Whether the messages went or changed. Without an `op_id` too: one only here (a draft not
+    /// uploaded yet, a message to be sent later) is dropped with nothing for the server to do.
+    pub changed: bool,
 }
 
 /// What emptying Trash or Spam did: how many messages, and the action, to undo while it waits.

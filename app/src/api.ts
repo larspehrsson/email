@@ -215,6 +215,8 @@ export const api = {
     call('list_groups', { folderId, threaded, sort, filter, bounds }),
   getMessage: (id: number, allowRemote: boolean): Promise<MessageDetail | null> =>
     call('get_message', { id, allowRemote }),
+  /** A message that may be opened next, only if it's downloaded (`readAhead` in lib/body.ts). */
+  getMessageAhead: (id: number, allowRemote: boolean): Promise<MessageDetail | null> => call('get_message', { id, allowRemote, ahead: true }),
   /** Quick search; `folderId: null` searches the whole account, `accountId: null` every
    *  account. Newest first. */
   searchMessages: (
@@ -322,7 +324,8 @@ export const api = {
   /** Reveal the app's data folder (mail.db, bodies.db). */
   showDataDir: (): Promise<void> => call('show_data_dir', undefined),
   /** The web inspector for this window. */
-  openDevtools: (): Promise<void> => call('open_devtools', undefined),
+  /** `main`: the main window's; else this one's. */
+  openDevtools: (main: boolean): Promise<void> => call('open_devtools', { main }),
   /** People matching what's typed in To/Cc/Bcc, best first (from the mail you've exchanged). */
   suggestAddresses: (query: string, limit: number | null = null): Promise<Addr[]> => call('suggest_addresses', { query, limit }),
   /** Name and size of files to attach (missing files and folders are left out). */

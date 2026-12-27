@@ -30,6 +30,7 @@ pub mod sort;
 pub mod store;
 pub mod sync;
 pub mod tags;
+pub mod trackers;
 pub mod unsubscribe;
 
 use std::collections::HashMap;
@@ -1819,9 +1820,10 @@ impl Core {
                 }
             }
             if kept.is_empty() {
-                return Ok(ActionResult { op_id: None, undoable: false });
+                return Ok(ActionResult { op_id: None, undoable: false, changed: !message_ids.is_empty() });
             }
         }
+        let dropped = !kept.is_empty() && kept.len() < message_ids.len();
         let message_ids = if kept.is_empty() { message_ids } else { &kept };
         if matches!(action, actions::Action::Archive | actions::Action::Move { .. } | actions::Action::Spam) {
             for &id in message_ids {
@@ -1840,7 +1842,8 @@ impl Core {
                 }
             }
         }
-        let result = queue_action(&self.store, &self.events, action, message_ids, folder_id)?;
+        let mut result = queue_action(&self.store, &self.events, action, message_ids, folder_id)?;
+        result.changed |= dropped;
         if result.op_id.is_some() {
             if let Some(s) = self.running.lock().unwrap().get(&account_id) {
                 s.wake_outbox();
@@ -1965,7 +1968,7 @@ impl Core {
         if let Some(s) = self.running.lock().unwrap().get(&account_id) {
             s.wake_outbox();
         }
-        Ok(ActionResult { op_id: Some(op_id), undoable: true })
+        Ok(ActionResult { op_id: Some(op_id), undoable: true, changed: true })
     }
 
     /// Move messages viewed in `folder_id` to `target_folder_id`, a folder of another account
@@ -2041,7 +2044,7 @@ impl Core {
                 tracing::warn!("keeping a chat's mark: {e:#}");
             }
         }
-        Ok(ActionResult { op_id: Some(op_id), undoable: planned.delay_ms > 0 })
+        Ok(ActionResult { op_id: Some(op_id), undoable: planned.delay_ms > 0, changed: true })
     }
 
     /// A conversation is shown as a chat on every device (#131): the `$chat` keyword
@@ -2210,7 +2213,7 @@ impl Core {
         }
         let ids = self.store.all_in_folder(folder_id)?;
         let action = if ids.is_empty() {
-            ActionResult { op_id: None, undoable: false }
+            ActionResult { op_id: None, undoable: false, changed: false }
         } else {
             self.apply_action(actions::Action::DeleteForever, &ids, folder_id)?
         };
@@ -3043,6 +3046,22 @@ impl Core {
         Ok(out)
     }
 
+    /// People matching `query` for something that may use only these `accounts`: the address
+    /// book's (those of these accounts' contacts, and those kept only here, which are no
+    /// account's), and the people in their mail alone.
+    pub fn people_in(&self, accounts: &[i64], query: &str, limit: usize) -> Result<(Vec<addressbook::Card>, Vec<Addr>)> {
+        let cards: Vec<_> = self.store.cards()?.into_iter().filter(|c| c.google.is_none_or(|a| accounts.contains(&a))).collect();
+        let mut found = addressbook::suggest(&cards, query, limit);
+        // (Read each time: the list kept for the composer is of all accounts.)
+        let list = contacts::build(self.store.contact_rows_in(Some(accounts))?, &not_suggested(&self.store)?);
+        for a in contacts::suggest(&list, query, limit, chrono::Utc::now().timestamp()) {
+            if found.len() < limit && !found.iter().any(|x| x.addr.eq_ignore_ascii_case(&a.addr)) {
+                found.push(a);
+            }
+        }
+        Ok((cards, found))
+    }
+
     pub fn cards(&self) -> Result<Vec<addressbook::Card>> {
         self.store.cards()
     }
@@ -3274,11 +3293,13 @@ impl Core {
         }
     }
 
-    /// The coworkers matching what's typed, by name.
+    /// The coworkers matching what's typed, by name. (`oauth::SignInNeeded`: `directory_connect`
+    /// again.)
     pub async fn directory_search(&self, account_id: i64, query: &str, limit: usize) -> Result<Vec<directory::Person>> {
-        directory::search(&self.directory(account_id)?, query, limit.clamp(1, 100)).await.map_err(|e| match e.downcast_ref::<oauth::SignInNeeded>() {
-            Some(why) => anyhow!("Microsoft wants you to sign in again ({}). Turn Company directory off and on in Settings › Accounts, on the account's Services tab.", why.0),
-            None => e,
+        directory::search(&self.directory(account_id)?, query, limit.clamp(1, 100)).await.inspect_err(|e| {
+            if let Some(why) = e.downcast_ref::<oauth::SignInNeeded>() {
+                tracing::warn!("the company directory needs a new sign-in: {}", why.0);
+            }
         })
     }
 
@@ -3812,6 +3833,19 @@ impl Core {
 
     /// The rendered message, or `None` after queueing its download at top priority.
     pub fn get_message(&self, id: i64) -> Result<Option<MessageDetail>> {
+        let detail = self.stored_message(id)?;
+        if detail.is_none() && !self.store.has_body(id)? {
+            let account_id = self.store.message_account(id)?.ok_or_else(|| anyhow!("no such message"))?;
+            if let Some(s) = self.running.lock().unwrap().get(&account_id) {
+                s.request_body(id);
+            }
+        }
+        Ok(detail)
+    }
+
+    /// [`Self::get_message`], only if it's here already: None asks for no download. For reading
+    /// ahead what may be opened next.
+    pub fn stored_message(&self, id: i64) -> Result<Option<MessageDetail>> {
         match self.store.body(id)? {
             Some(raw) => {
                 let mut detail = mime::render(id, &raw, self.store.message_date(id)?);
@@ -3857,13 +3891,7 @@ impl Core {
                 }
                 Ok(detail)
             }
-            None => {
-                let account_id = self.store.message_account(id)?.ok_or_else(|| anyhow!("no such message"))?;
-                if let Some(s) = self.running.lock().unwrap().get(&account_id) {
-                    s.request_body(id);
-                }
-                Ok(None)
-            }
+            None => Ok(None),
         }
     }
 
@@ -3975,7 +4003,7 @@ impl Core {
         let offer = UnsubscribeOffer {
             method,
             https: h.https.clone(),
-            mailto: h.mailto.as_deref().and_then(unsubscribe::parse_mailto).and_then(|m| m.to.into_iter().next()),
+            mailto: h.mailto.as_deref().and_then(unsubscribe::parse_mailto).map(|m| m.to.join(", ")),
             list_id: h.list_id.clone(),
             unsubscribed: self.store.unsubscribed_at(account_id, &key)?,
         };
@@ -4405,7 +4433,7 @@ pub(crate) fn queue_action(
     let _ = events.send(CoreEvent::MessagesChanged { folder_ids: changed });
     let _ = events.send(CoreEvent::FoldersChanged { account_id });
     if planned.ops.is_empty() {
-        return Ok(ActionResult { op_id: None, undoable: false });
+        return Ok(ActionResult { op_id: None, undoable: false, changed: false });
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64;
     // Ops run in queue order among those due, so an op that looks its message up (a copy an
@@ -4422,7 +4450,7 @@ pub(crate) fn queue_action(
         &serde_json::to_string(&planned.folders)?,
         not_before,
     )?;
-    Ok(ActionResult { op_id: Some(op_id), undoable: planned.delay_ms > 0 })
+    Ok(ActionResult { op_id: Some(op_id), undoable: planned.delay_ms > 0, changed: true })
 }
 
 /// Addresses never suggested: the user's own, and those they removed from the suggestions.
@@ -4974,6 +5002,27 @@ mod settings_offer_tests {
 
     /// Only the user's own message offers its settings: in Sent, or from their address as a
     /// server that checks confirms. Imported, an account waits for its sign-in.
+    /// The confirmation says where the message goes, so the offer has each address it's sent to.
+    #[test]
+    fn an_unsubscribe_offer_names_every_address() {
+        let dir = std::env::temp_dir().join(format!("mail-core-unsub-to-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Core::open(&dir, Secrets::memory()).unwrap();
+        let acct = core.store.insert_account("john.doe@example.com", "John", Provider::Imap, "h", 993).unwrap();
+        let inbox = store::ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true };
+        core.store.sync_folder_list(acct.id, &[inbox]).unwrap();
+        let f = core.store.folders(acct.id).unwrap()[0].id;
+        let rec = HeaderRecord { uid: 1, subject: "News".into(), from_addr: "news@example.org".into(), date: 1_800_000_000, ..Default::default() };
+        core.store.upsert_headers(acct.id, f, &[rec], &std::collections::HashMap::new()).unwrap();
+        let id = core.store.message_ids_for_uids(f, &[1]).unwrap()[0];
+        let raw = "From: news@example.org\r\nTo: john.doe@example.com\r\nSubject: News\r\n\
+            List-Unsubscribe: <mailto:leave@example.org?to=jane.doe@example.net&subject=leave>\r\n\r\nHello\r\n";
+        core.store.store_body(id, raw.as_bytes(), None, true, None).unwrap();
+        let offer = core.get_message(id).unwrap().unwrap().unsubscribe.unwrap();
+        assert_eq!(offer.mailto.as_deref(), Some("leave@example.org, jane.doe@example.net"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn settings_import_only_from_the_users_own_message() {
         let dir = std::env::temp_dir().join(format!("mail-core-settings-offer-{}", std::process::id()));
@@ -5138,6 +5187,86 @@ mod vault_tests {
 }
 
 #[cfg(test)]
+mod window_read_tests {
+    use super::*;
+    use crate::store::{ListedFolder, for_window};
+
+    /// What the window reads to show a list, open a message or a conversation, or search never
+    /// waits for sync, the indexing or the address suggestions: with every connection of theirs
+    /// held, each still answers.
+    #[test]
+    fn a_window_reads_while_the_background_holds_its_connections() {
+        let dir = std::env::temp_dir().join(format!("mail-core-window-reads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Arc::new(Core::open(&dir, Secrets::memory()).unwrap());
+        let acct = core.store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap().id;
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role: Some(role), selectable: true };
+        core.store.sync_folder_list(acct, &[lf("INBOX", FolderRole::Inbox), lf("Archive", FolderRole::Archive)]).unwrap();
+        let inbox = core.store.folders(acct).unwrap().into_iter().find(|f| f.raw_name == "INBOX").unwrap().id;
+        let raw = "From: News <news@example.org>\r\nTo: john.doe@example.com\r\nSubject: Lunch on Friday\r\n\
+                   Message-ID: <lunch@example.org>\r\nList-Unsubscribe: <https://example.org/off>\r\n\
+                   Content-Type: text/html\r\n\r\n<p>Are you free?</p><img src=\"https://example.org/a.png\">";
+        let record = crate::store::HeaderRecord {
+            original_message_id: None,
+            uid: 1,
+            remote_id: None,
+            gm_msgid: None,
+            email_id: None,
+            gm_labels: None,
+            keywords: vec![],
+            message_id: Some("lunch@example.org".into()),
+            in_reply_to: None,
+            refs: None,
+            subject: "Lunch on Friday".into(),
+            from_name: "News".into(),
+            from_addr: "news@example.org".into(),
+            to_addrs: "john.doe@example.com".into(),
+            date: 1_700_000_000,
+            size: raw.len() as u32,
+            flags: 0,
+            has_attachments: false,
+        };
+        let id = core.store.upsert_headers(acct, inbox, &[record], &Default::default()).unwrap()[0];
+        core.store.store_body(id, raw.as_bytes(), Some("Are you free?"), false, None).unwrap();
+        let thread = core.store.message_thread_id(id).unwrap().unwrap();
+
+        let _held = core.store.hold_background();
+        let (done, answered) = std::sync::mpsc::channel();
+        let reader = core.clone();
+        std::thread::spawn(move || {
+            let c = &reader;
+            let (sort, filter) = (sort::ListSort::default(), sort::ListFilter::default());
+            let scope = ThreadScope { all_folders: true, include_trash: true };
+            for_window(|| {
+                let say = |what: &'static str, n: usize| done.send((what, n)).unwrap();
+                say("accounts", c.accounts().unwrap().len());
+                say("folders", c.folders(acct).unwrap().len() - 1);
+                say("messages", c.list_messages_by(inbox, sort, &filter, 0, 10).unwrap().messages.len());
+                say("conversations", c.list_threads(inbox, scope, &filter, 0, 10).unwrap().threads.len());
+                say("groups", c.list_groups(inbox, true, sort, &filter, &[]).map(|_| 1).unwrap());
+                say("chats", c.list_chats(None, &[thread], 0, 10).unwrap().threads.len());
+                say("conversation", c.thread_messages(thread, inbox, scope).unwrap().messages.len());
+                let d = c.get_message(id).unwrap().unwrap();
+                say("message", (d.has_remote_content && d.unsubscribe.is_some()) as usize);
+                say("search", c.search_with(None, None, "lunch", &[], &filter, sort, 0, 10).unwrap().messages.len());
+                say("place", c.index_of(inbox, id, false, sort, &filter).map(|_| 1).unwrap());
+                say("sender", c.sender_messages(id, 0, 10).unwrap().unwrap().messages.len());
+                say("picked", c.selection_info(inbox, &[id], false).unwrap().ids.len());
+                say("tags", c.tags().map(|_| 1).unwrap());
+            })
+        });
+        let mut last = "nothing";
+        for _ in 0..13 {
+            let (what, n) = answered.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| panic!("waited, after {last}"));
+            assert_eq!(n, 1, "{what}");
+            last = what;
+        }
+        drop(_held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
 mod local_draft_tests {
     use super::*;
     use crate::store::ListedFolder;
@@ -5167,10 +5296,12 @@ mod local_draft_tests {
         for action in [actions::Action::Trash, actions::Action::DeleteForever] {
             let id = copy_of(if matches!(action, actions::Action::Trash) { a } else { b });
             let r = core.apply_action(action, &[id], drafts).unwrap();
-            assert_eq!(r.op_id, None, "nothing for the server");
+            assert_eq!((r.op_id, r.changed), (None, true), "gone, with nothing for the server");
         }
         assert!(core.store.list_messages(drafts, 0, 10).unwrap().messages.is_empty());
         assert!(core.store.draft(a).unwrap().is_none() && core.store.draft(b).unwrap().is_none());
+        // Nothing to delete: nothing changed.
+        assert!(!core.apply_action(actions::Action::Trash, &[], drafts).unwrap().changed);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5207,7 +5338,7 @@ mod local_draft_tests {
             let (q, copy) = queue(&format!("{action:?}"));
             core.store.fail_outgoing(q, "535 5.7.139 Authentication unsuccessful").unwrap();
             let r = core.apply_action(action, &[copy], sent).unwrap();
-            assert_eq!(r.op_id, None, "nothing for the server");
+            assert_eq!((r.op_id, r.changed), (None, true), "gone, with nothing for the server");
             assert_eq!(core.store.cancel_outgoing(q).unwrap(), None, "no longer queued");
         }
         assert!(core.store.list_messages(sent, 0, 10).unwrap().messages.is_empty());
@@ -5335,7 +5466,7 @@ mod local_draft_tests {
         assert_eq!(core.edit_scheduled(rows(drafts)[0].id).await.unwrap().draft, Some(serde_json::json!({ "subject": "Lunch" })));
         core.send_message(req(Some(now + day))).await.unwrap();
         let r = core.apply_action(actions::Action::Trash, &[rows(drafts)[0].id], drafts).unwrap();
-        assert_eq!(r.op_id, None);
+        assert_eq!((r.op_id, r.changed), (None, true));
         assert_eq!((rows(drafts).len(), core.store.next_outgoing_due(acct.id).unwrap()), (0, None));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -323,8 +323,10 @@ export const en = {
       dataFolderNote: 'Where mail is stored on this computer.',
       showFolder: 'Show folder',
       devtools: 'Developer tools',
-      devtoolsNote: 'The web inspector for this window.',
-      open: 'Open',
+      /** Beside it, the window to open it for: the two after this. */
+      devtoolsNote: 'The web inspector.',
+      devtoolsMain: 'Main window',
+      devtoolsSettings: 'Settings window',
     },
   },
   /** The sidebar: Favorites and the accounts' folders (its sync status is `sync`). */
@@ -1104,6 +1106,9 @@ export const en = {
     attachments: { one: '{count} attachment', other: '{count} attachments' },
     remoteBlocked: 'Remote images blocked',
     loadImages: 'Load images',
+    /** At the end of that bar; why, on hover. */
+    trackersBlocked: { one: '{count} tracker blocked', other: '{count} trackers blocked' },
+    trackersWhy: 'A tracker is a picture that’s only there to tell the sender you opened the message. It stays blocked when you load the images.',
     openFailed: 'Couldn’t open this message',
     tryAgain: 'Try again',
     downloading: 'Downloading message…',
@@ -2108,6 +2113,9 @@ export const en = {
     directoryPrompt: 'Type a name to find someone in your company’s directory.',
     searching: 'Searching…',
     directoryFailed: 'The directory couldn’t be searched. {error}',
+    /** In its place, with a button to do so; and when it's for a second step. */
+    directorySignIn: 'Microsoft needs you to sign in again to search the company directory.',
+    directoryStep: 'Your organization asks for a second step, such as a code on your phone.',
     directoryMore: 'Only the first {count} are shown. Type more of the name.',
     addToContacts: 'Add to contacts',
     showContact: 'Show contact',

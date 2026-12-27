@@ -235,6 +235,8 @@ export interface MessageDetail {
   text: string | null;
   attachments: Attachment[];
   hasRemoteContent: boolean;
+  /** Trackers taken out of its HTML: they never load, whatever's allowed. */
+  trackers: number;
   /** The user chose "Load images" for this message before. */
   remoteAllowed: boolean;
   /** The sender's own domain, for "Everyone at …" (null for gmail.com and the like). */
@@ -296,7 +298,7 @@ export interface UnsubscribeOffer {
   method: UnsubscribeMethod;
   /** its https: address (one-click's, or the page to open) */
   https: string | null;
-  /** the address its mailto: writes to */
+  /** the addresses its mailto: writes to, all of them */
   mailto: string | null;
   /** its List-Id, which the list is known by (else the sender's address) */
   listId: string | null;
@@ -871,6 +873,9 @@ export interface ActionResult {
   /** null when nothing was queued (e.g. no-op, or read/star which apply at once) */
   opId: number | null;
   undoable: boolean;
+  /** the messages went or changed: without an `opId` too, for one that was only here (a draft
+   *  not uploaded yet, a message to be sent later) */
+  changed: boolean;
 }
 
 export interface ActionFailedPayload {
@@ -1005,7 +1010,7 @@ export interface CommandMap {
   delete_signature: { args: { id: number }; ret: void };
   set_signature_defaults: { args: { accountId: number; newId: number | null; replyId: number | null }; ret: void };
   list_groups: { args: { folderId: number; threaded: boolean; sort: ListSort; filter?: ListFilter; bounds: number[] }; ret: ListGroup[] };
-  get_message: { args: { id: number; allowRemote: boolean }; ret: MessageDetail | null };
+  get_message: { args: { id: number; allowRemote: boolean; ahead?: boolean }; ret: MessageDetail | null };
   search_index_of: {
     args: { accountId: number | null; folderId: number | null; query: string; fields: SearchField[] | null; filter?: ListFilter | null; sort?: ListSort; id: number };
     ret: number | null;
@@ -1130,7 +1135,7 @@ export interface CommandMap {
   suggest_addresses: { args: { query: string; limit: number | null }; ret: Addr[] };
   account_details: { args: undefined; ret: AccountDetails[] };
   show_data_dir: { args: undefined; ret: void };
-  open_devtools: { args: undefined; ret: void };
+  open_devtools: { args: { main: boolean }; ret: void };
   message_in_folder: { args: { id: number; folderId: number | null }; ret: boolean };
   set_allow_remote: { args: { id: number; allow: boolean }; ret: void };
   allow_remote_sender: { args: { id: number }; ret: string };

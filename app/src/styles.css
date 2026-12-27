@@ -1201,7 +1201,11 @@ body.resizing iframe {
 .remote-banner .dot-sep {
   margin: 0;
 }
-/* Why "Always load…" isn't offered: plain text, its reason on hover. */
+/* Why "Always load…" isn't offered, and what a blocked tracker is: plain text, the reason on hover. */
+.remote-trackers {
+  white-space: nowrap;
+}
+.remote-trackers,
 .remote-unverified {
   cursor: help;
   text-decoration: underline dotted;
@@ -7342,6 +7346,10 @@ body.dragging-message * {
   margin-left: auto;
   flex: none;
 }
+/* Two at the end of a row stay together. */
+.st-field-action + .st-field-action {
+  margin-left: 0;
+}
 .st-pw {
   display: flex;
   align-items: center;
@@ -8048,6 +8056,14 @@ body.dragging-message * {
   padding: 8px 10px;
   font-size: 13px;
   color: var(--text-3);
+}
+.ct-signin {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.ct-signin .link-btn:first-child {
+  margin-left: -2px;
 }
 .ct-none {
   padding: 28px;

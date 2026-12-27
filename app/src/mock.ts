@@ -294,7 +294,7 @@ function promoHtml(seed: number): string {
     <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px">
       <tr><td align="center" style="padding:8px 0 24px;font:700 13px Helvetica,Arial,sans-serif;letter-spacing:.3em;color:#1a1a1a">LUMEN GOODS</td></tr>
       <tr><td style="background:#2d3a2e url('https://picsum.photos/seed/hero${seed}/600/320') center/cover;height:320px;border-radius:2px" valign="bottom">
-        <div style="padding:28px;font:300 34px/1.15 Georgia,serif;color:#fff">The Autumn<br>Collection</div>
+        <div style="padding:28px;font:300 34px/1.15 Georgia,serif;color:#fff">The Autumn<br>Collection<img src="https://news.example.com/open?id=1" width="1" height="1" alt=""></div>
       </td></tr>
       <tr><td style="padding:28px 24px 8px;font:16px/1.6 Helvetica,Arial,sans-serif;color:#333" align="center">
         Wool, waxed canvas and warm light. Pieces made to be used every day and kept for years.
@@ -416,6 +416,9 @@ function textQuoteHtml(text: string, esc: (s: string) => string): string {
   });
   return out + '</blockquote>'.repeat(depth);
 }
+
+/** A 1×1 picture from the web: taken out, as the core's trackers.rs does (which knows more kinds). */
+const TRACKER_RE = /<img\b(?=[^>]*\ssrc="https?:)(?=[^>]*\swidth="1")(?=[^>]*\sheight="1")[^>]*>/gi;
 
 const REMOTE_IMG_RE = /<img\b[^>]*\bsrc=["']https?:[^"']*["'][^>]*>/gi;
 const REMOTE_URL_RE = /url\(['"]?https?:[^)'"]*['"]?\)/gi;
@@ -1162,6 +1165,8 @@ export function createMockBackend(): Backend {
   let chatArrival: ((subject: string, text: string) => number | null) | null = null;
   /** Tests: the messages whose body was asked for (`get_message`). */
   const bodiesRead = new Set<number>();
+  /** Those read before they're opened (`ahead`). */
+  const bodiesAhead = new Set<number>();
   /** The messages marked as a chat (the core's `$chat` keyword, not a tag): one per chat (#131).
    *  Kept as the server keeps them: across reloads. */
   const chatMarks = new Set<number>(JSON.parse(localStorage.getItem('mock.chatMarks') ?? '[]') as number[]);
@@ -1960,6 +1965,8 @@ export function createMockBackend(): Backend {
         html = notifyHtml(m.subject, seed);
         break;
     }
+    let trackers = 0;
+    html = html?.replace(TRACKER_RE, () => (trackers++, '')) ?? null;
     let hasRemoteContent = false;
     if (html && !allowRemote) {
       const s = stripRemote(html);
@@ -1987,6 +1994,7 @@ export function createMockBackend(): Backend {
       text,
       attachments: (md?.attachments ?? []).map((a) => ({ ...a })),
       hasRemoteContent,
+      trackers,
       remoteAllowed: loadsImages(m, true),
       senderDomain: own || fromUnverified ? null : senderDomainOf(m.fromAddr),
       senderUnverified: fromUnverified,
@@ -2028,7 +2036,7 @@ export function createMockBackend(): Backend {
     return {
       method,
       https: nl.https,
-      mailto: nl.mailto ? decodeURIComponent(nl.mailto.slice('mailto:'.length).split('?')[0]!) : null,
+      mailto: nl.mailto ? decodeURIComponent(nl.mailto.slice('mailto:'.length).split('?')[0]!).split(',').join(', ') : null,
       listId: nl.listId,
       unsubscribed: unsubscribedLists.get(`${accountId}:${listKey(m)}`) ?? null,
     };
@@ -2053,6 +2061,7 @@ export function createMockBackend(): Backend {
       __chatListReads: () => number;
       __countsChecked: () => void;
       __bodiesRead: () => number[];
+      __bodiesAhead: () => number[];
       __bodyDelay: (ms: number) => void;
       __replyDelay: (ms: number) => void;
       __askClose: (quit: boolean) => boolean;
@@ -2195,6 +2204,7 @@ export function createMockBackend(): Backend {
     // counts every time.
     w.__countsChecked = () => accounts.forEach((a) => emit('folders-changed', { accountId: a.id }));
     w.__bodiesRead = () => [...bodiesRead];
+    w.__bodiesAhead = () => [...bodiesAhead];
     w.__bodyDelay = (ms) => (bodyDelay = ms);
     w.__replyDelay = (ms) => (replyDelay = ms);
     w.__newInboxMail = () => {
@@ -2686,6 +2696,8 @@ export function createMockBackend(): Backend {
 
   async function applyAction(action: Action, ids: number[], folderId: number): Promise<ActionResult> {
     let ms = ids.map((id) => byId.get(id)).filter((m): m is MessageSummary => !!m);
+    // (Those only here go at once, with nothing for the server.)
+    let dropped = false;
     // The copy in Sent of a message the server refused is only here: deleting it drops the
     // message (as the core's apply_action does).
     if (action.kind === 'trash' || action.kind === 'deleteForever') {
@@ -2699,14 +2711,24 @@ export function createMockBackend(): Backend {
         const qid = scheduledOf(m.id);
         if (qid != null) takeBackScheduled(qid);
       }
+      // A draft written here isn't on the server yet: deleted, it's gone (one it takes the place
+      // of stays in Trash).
+      const written = ms.filter((m) => m.draftId != null && draftCopies.get(m.draftId)?.m === m);
+      if (written.length) {
+        const all = loadMockDrafts();
+        for (const m of written) delete all[m.draftId!];
+        storeMockDrafts(all);
+        syncDraftCopies();
+      }
+      dropped = ms.some((m) => !byId.has(m.id));
       ms = ms.filter((m) => byId.has(m.id));
-      if (ms.length === 0) return { opId: null, undoable: false };
+      if (ms.length === 0) return { opId: null, undoable: false, changed: dropped };
     }
     if ((action.kind === 'archive' || action.kind === 'move' || action.kind === 'spam') && ms.some((m) => m.sendAt)) {
       throw 'A message to be sent later stays in Drafts until then: edit it to stop it going out, or delete it.';
     }
     const ctx = folders.get(folderId) ?? (ms[0] ? folders.get(ms[0].folderId) : undefined);
-    if (!ctx || ms.length === 0) return { opId: null, undoable: false };
+    if (!ctx || ms.length === 0) return { opId: null, undoable: false, changed: false };
     const acc = accounts.find((a) => a.id === ctx.accountId);
     const flagChange = (fn: (m: MessageSummary) => void) => {
       const touched = new Set<number>();
@@ -2720,7 +2742,7 @@ export function createMockBackend(): Backend {
       }
       emit('messages-changed', { folderIds: [...touched] });
       emit('folders-changed', { accountId: ctx.accountId });
-      return { opId: null, undoable: false };
+      return { opId: null, undoable: false, changed: true };
     };
     let target: Folder | null | undefined;
     switch (action.kind) {
@@ -2783,7 +2805,7 @@ export function createMockBackend(): Backend {
         break;
     }
     const affected = ms.filter((m) => target === null || m.folderId !== target!.id);
-    if (affected.length === 0) return { opId: null, undoable: false };
+    if (affected.length === 0) return { opId: null, undoable: false, changed: dropped };
     const rollback = relocate(affected, target ?? null);
     const opId = nextOpId++;
     const timer = setTimeout(() => {
@@ -2795,7 +2817,7 @@ export function createMockBackend(): Backend {
       }
     }, 5000);
     pendingOps.set(opId, { rollback, timer });
-    return { opId, undoable: true };
+    return { opId, undoable: true, changed: true };
   }
 
   // ---- tags (Thunderbird-compatible keywords; definitions are local)
@@ -3283,7 +3305,14 @@ export function createMockBackend(): Backend {
       else chatNames.delete(first.id);
       localStorage.setItem('mock.chatNames', JSON.stringify([...chatNames]));
     },
-    async get_message({ id, allowRemote }) {
+    async get_message({ id, allowRemote, ahead }) {
+      // (Read ahead: only what's downloaded, and nobody opened it.)
+      if (ahead) {
+        const m = byId.get(id);
+        if (!m || !downloaded.has(id)) return null;
+        bodiesAhead.add(id);
+        return buildDetail(m, allowRemote);
+      }
       bodiesRead.add(id);
       await sleep(bodyDelay);
       const m = byId.get(id);
@@ -3397,7 +3426,9 @@ export function createMockBackend(): Backend {
       await sleep(300); // the browser sign-in
       if (localStorage.getItem('mock.directoryRefused'))
         throw "The company directory isn't turned on: Microsoft: access_denied. If you didn't turn it down yourself, your organization may need its administrator to approve Email's access to it (Microsoft Graph's User.ReadBasic.All), or may keep its directory closed. Your mail and contacts aren't affected.";
-      localStorage.setItem('mock.directory', JSON.stringify([...directoryOn(), accountId]));
+      localStorage.setItem('mock.directory', JSON.stringify([...new Set([...directoryOn(), accountId])]));
+      // A new sign-in is what it wanted.
+      if (localStorage.getItem('mock.directoryError')?.startsWith('sign-in-needed')) localStorage.removeItem('mock.directoryError');
     },
     async directory_disconnect({ accountId }) {
       await sleep(3);
@@ -3776,7 +3807,7 @@ export function createMockBackend(): Backend {
       const f = folders.get(folderId);
       if (f?.role !== 'trash' && f?.role !== 'junk') throw 'Only Trash and Spam can be emptied.';
       const ids = (folderMsgs.get(folderId) ?? []).map((m) => m.id);
-      const r = ids.length ? await applyAction({ kind: 'deleteForever' }, ids, folderId) : { opId: null, undoable: false };
+      const r = ids.length ? await applyAction({ kind: 'deleteForever' }, ids, folderId) : { opId: null, undoable: false, changed: false };
       return { count: ids.length, ...r };
     },
     async apply_action({ action, messageIds, folderId }) {
@@ -3834,7 +3865,7 @@ export function createMockBackend(): Backend {
         arriveIn(target, ms);
       }, 5000);
       pendingOps.set(opId, { rollback: () => {}, timer });
-      return { opId, undoable: true };
+      return { opId, undoable: true, changed: true };
     },
     async undo_action({ opId }) {
       // As slow as the real core's (a transaction behind IPC): what the UI does meanwhile shows.
@@ -4621,8 +4652,9 @@ export function createMockBackend(): Backend {
     async show_data_dir() {
       await sleep(3);
     },
-    async open_devtools() {
+    async open_devtools({ main }) {
       await sleep(3);
+      localStorage.setItem('mock.devtools', main ? 'main' : 'this');
     },
     async suggest_addresses({ query, limit }) {
       await sleep(4);
