@@ -219,7 +219,7 @@ interface SyncStatus {
 | `set_allow_remote` | `{ id, allow }` | `void` — remembers the "Load images" choice per message |
 | `message_in_folder` | `{ id, folderId }` | `boolean` — whether message `id` is (still) in folder `folderId`; `folderId: null` = whether it still exists anywhere in its account. Used to drop a selection that was archived/deleted elsewhere |
 | `set_read` | `{ id, read }` | `void` — updates locally at once (emits `messages-changed` + `folders-changed`), then syncs `\Seen` to the server |
-| `set_notifications` | `{ enabled }` | `void` — desktop notifications for new unread mail in an Inbox, shown while the main window isn't the one in use (sent at startup and on change; default on) |
+| `set_notifications` | `{ enabled, whileInUse, details, dockCount }` | `void` — desktop notifications for new unread mail in an Inbox, shown while the main window isn't the one in use, or then too, with the sender and subject or not; and, on macOS, the number of unread messages on the Dock icon (sent at startup and on change; all default on) |
 
 ## Events (`listen(name, cb)`)
 

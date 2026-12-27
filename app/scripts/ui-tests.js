@@ -1270,6 +1270,34 @@ describe('reader', () => {
     }
   });
 
+  for (const [what, label, title] of [
+    ['a template as tall as the window (height: 100vh)', 'a template as tall as the window', 'Your books are due'],
+    ['a page sized to 100%, with a margin,', 'a page sized to 100%', 'Your tickets are here'],
+  ])
+    for (const threaded of [false, true])
+      test(`${what} settles: the message doesn't grow for ever (${threaded ? 'conversations' : 'messages'})`, async () => {
+        const { page, errors, close } = await open({ threaded, query: '&picture' });
+        try {
+          await page.locator('.folder-layer .row', { hasText: label }).first().click();
+          const frame = page.frameLocator('.card-frame').first();
+          await frame.locator('h1', { hasText: title }).waitFor();
+          await page.waitForTimeout(500);
+          // Its height, ten times over a second: the same each time.
+          const heights = [];
+          for (let i = 0; i < 10; i++) {
+            heights.push(await page.locator('.card-frame').first().evaluate((f) => f.offsetHeight));
+            await page.waitForTimeout(100);
+          }
+          assert.equal(new Set(heights).size, 1, `the frame's height: ${heights}`);
+          // All of it is in the frame, down to the end of its last line.
+          const cut = await page.locator('.card-frame').first().evaluate((f) => f.contentDocument.querySelector('.under').getBoundingClientRect().bottom - f.clientHeight);
+          assert.ok(cut <= 0, `the last line ends in the frame (${cut} px under it)`);
+          assert.deepEqual(errors, []);
+        } finally {
+          await close();
+        }
+      });
+
   test('in a conversation, a picture at its actual size widens its card; the pane scrolls sideways', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&picture' });
     try {
@@ -7132,11 +7160,16 @@ describe('images', () => {
       assert.equal(await page.locator('.reader .remote-banner').count(), 0, 'the next one too');
       await page.keyboard.press('ControlOrMeta+,');
       await page.locator('.st-nav-item', { hasText: 'General' }).click();
-      await page.locator('.st-remote-senders li').first().waitFor();
-      assert.match(await page.locator('.st-remote-senders').textContent(), /lumen/i);
-      await page.locator('.st-remote-senders .link-btn').first().click();
-      await page.waitForTimeout(200);
-      assert.equal(await page.locator('.st-remote-senders li').count(), 0, 'removed');
+      const always1 = page.locator('.st-remote-always');
+      await always1.getByRole('button', { name: 'Manage…' }).click();
+      const list = page.locator('.rs-page');
+      await list.getByText('news@lumengoods.com', { exact: true }).waitFor();
+      assert.equal((await list.locator('.rs-title').textContent()).trim(), 'Lumen Goods', 'by name');
+      await list.getByRole('button', { name: 'Stop loading images from news@lumengoods.com' }).click();
+      await list.locator('li.gone').waitFor();
+      await page.keyboard.press('Escape');
+      await always1.getByText('No one yet.').waitFor();
+      assert.equal(await always1.getByRole('button').count(), 0, 'nothing to manage');
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -7170,11 +7203,109 @@ describe('images from a domain', () => {
       assert.equal(await page.locator('.reader .remote-banner').count(), 0, 'the next one too');
       await page.keyboard.press('ControlOrMeta+,');
       await page.locator('.st-nav-item', { hasText: 'General' }).click();
-      await page.locator('.st-remote-senders li').first().waitFor();
-      assert.match(await page.locator('.st-remote-senders').textContent(), /@lumengoods\.com/);
+      const always = page.locator('.st-remote-always');
+      await always.getByText('Always loaded from 1 company', { exact: true }).waitFor();
       // Turned off again: the rule stays listed, marked as not in use.
       await page.locator('.st-remote input[type=checkbox]').uncheck();
-      assert.match(await page.locator('.st-remote-senders').textContent(), /@lumengoods\.com \(off\)/);
+      await always.getByText('Always loaded from 1 company (off)', { exact: true }).waitFor();
+      await always.getByRole('button', { name: 'Manage…' }).click();
+      const company = page.locator('.rs-page section', { hasText: 'Companies' });
+      await company.getByText('lumengoods.com', { exact: true }).waitFor();
+      await company.getByText('Turned off', { exact: true }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the page opens on the click, though their mail is still being counted; the counts come in', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&imagesenders&slowsenders' });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      const manage = page.locator('.st-remote-always').getByRole('button', { name: 'Manage…' });
+      await manage.waitFor();
+      // (Within the click itself: nothing is waited for.)
+      const now = await manage.evaluate((b) => (b.click(), document.querySelectorAll('.rs-page li').length));
+      assert.equal(now, 20);
+      const bank = page.locator('.rs-page li', { hasText: 'bank.example' });
+      assert.equal(await bank.locator('.rs-messages').textContent(), '…', 'not known yet, which isn’t none');
+      await page.locator('.rs-page li', { hasText: 'Harbor Coffee' }).waitFor();
+      assert.match(await bank.locator('.rs-messages').textContent(), /^\d+$/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a long list: one line in Settings; found, taken off and put back without anything moving', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&imagesenders' });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      await page.locator('.st-remote input[type=checkbox]').check();
+      const always = page.locator('.st-remote-always');
+      await always.getByText('Always loaded from 6 companies and 14 senders', { exact: true }).waitFor();
+      assert.ok((await always.boundingBox()).height < 60, 'one line, however many');
+      const line = await always.boundingBox();
+      await always.getByRole('button', { name: 'Manage…' }).click();
+      const dialog = page.locator('.rs-page');
+      await dialog.waitFor();
+      assert.equal(await dialog.locator('li').count(), 20);
+
+      // Typing finds one (the field has the focus), by name or address.
+      await page.keyboard.type('Coffee');
+      await dialog.locator('li').nth(1).waitFor({ state: 'detached' });
+      assert.deepEqual(await dialog.locator('.rs-title').allTextContents(), ['Harbor Coffee']);
+      await page.keyboard.type('zzz');
+      await dialog.getByText('No sender or company matches.').waitFor();
+      // Esc empties the field first.
+      await page.keyboard.press('Escape');
+      await dialog.locator('li').nth(19).waitFor({ state: 'attached' });
+
+      // Sorted by a column, within each group: the newest added first, until another is clicked.
+      const companies = dialog.locator('section', { hasText: 'Companies' });
+      const column = async (name) => (await companies.locator(`li .rs-${name}`).allTextContents()).map((x) => x.trim());
+      assert.equal(await companies.locator('.rs-count').textContent(), '6');
+      const heading = (name) => dialog.locator('.rs-cols').getByRole('button', { name, exact: true });
+      assert.equal(await heading('Added').getAttribute('aria-pressed'), 'true');
+      const added = await column('title');
+      await heading('Added').click();
+      assert.deepEqual(await column('title'), added.toReversed(), 'the other way round');
+      await heading('Messages').click();
+      const counts = (await column('messages')).map((n) => Number(n.replace(',', '')));
+      assert.deepEqual(counts, counts.toSorted((a, b) => b - a), 'most mail first');
+      await heading('Name').click();
+      assert.deepEqual(await column('title'), ['airline.example', 'bakery.example', 'bank.example', 'cinema.example', 'gardens.example', 'museum.example']);
+
+      // Taken off: crossed out where it was, with Undo.
+      const bankAdded = (await column('added'))[2];
+      const third = dialog.locator('li').nth(2);
+      const next = dialog.locator('li').nth(3);
+      const at = await next.boundingBox();
+      await third.getByRole('button', { name: 'Stop loading images from bank.example' }).click();
+      await dialog.locator('li.gone').waitFor();
+      assert.deepEqual(await next.boundingBox(), at, 'the next row stays put');
+      await dialog.locator('li').nth(4).getByRole('button').click();
+      await dialog.locator('li.gone').nth(1).waitFor();
+      await third.getByRole('button', { name: 'Undo: load images from bank.example again' }).click();
+      await dialog.locator('li.gone').nth(1).waitFor({ state: 'detached' });
+      assert.equal(await companies.locator('.rs-count').textContent(), '5');
+
+      // Back to General, scrolled where it was.
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+      assert.deepEqual(await always.boundingBox(), line, 'General is where it was');
+      await always.getByText('Always loaded from 5 companies and 14 senders', { exact: true }).waitFor();
+      assert.equal(await page.locator('.st-nav-item').first().isVisible(), true, 'Settings is still open');
+      // Opened again, the one taken off is gone, the one put back there. The arrow goes back too.
+      await always.getByRole('button', { name: 'Manage…' }).click();
+      await dialog.waitFor();
+      const names = await dialog.locator('.rs-title').allTextContents();
+      assert.ok(names.includes('bank.example') && !names.includes('gardens.example'), names.join());
+      assert.equal((await dialog.locator('li', { hasText: 'bank.example' }).locator('.rs-added').textContent()).trim(), bankAdded, 'added when it first was');
+      await page.getByRole('button', { name: 'Back to General' }).click();
+      await dialog.waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -8580,6 +8711,81 @@ describe('notifications', () => {
       await close();
     }
   });
+
+  test('Settings: the number of unread messages on the Dock icon, on unless turned off; only on a Mac', async () => {
+    for (const platform of ['macos', 'windows']) {
+      const { page, errors, close } = await open({ threaded: false, platform });
+      try {
+        // The app is told at startup, and when it changes.
+        const told = () => page.evaluate(() => window.__notifications?.dockCount);
+        assert.equal(await told(), true);
+        await page.keyboard.press(platform === 'macos' ? 'Meta+,' : 'Control+,');
+        await page.locator('.st-nav-item', { hasText: 'Notifications' }).click();
+        await page.getByRole('button', { name: 'Send a test notification' }).waitFor();
+        const count = page.locator('.st-check', { hasText: 'Show how many unread messages' }).locator('input');
+        if (platform === 'windows') assert.equal(await count.count(), 0);
+        else {
+          assert.equal(await count.isChecked(), true);
+          await count.uncheck();
+          assert.equal(await told(), false);
+          // Its own choice: no notifications of new mail doesn't mean no number.
+          await count.check();
+          await page.locator('.st-check', { hasText: 'Show a notification when mail arrives' }).locator('input').uncheck();
+          assert.ok((await count.isEnabled()) && (await told()));
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
+  test('an account can be left out of the Dock icon’s number, on its page; muted, or with the number off, there is nothing to choose', async () => {
+    const { page, errors, close } = await open({ threaded: false, platform: 'macos' });
+    try {
+      await page.keyboard.press('Meta+,');
+      let card = await accountCard(page, 0, 'Notifications');
+      const box = (name) => card.locator(`input[name="${name}"]`);
+      assert.equal(await box('notify-dock-count').isChecked(), true);
+      const height = (await card.locator('.st-tab-panel').boundingBox()).height;
+      await box('notify-dock-count').uncheck();
+      assert.equal((await card.locator('.st-tab-panel').boundingBox()).height, height, 'nothing moves');
+      // Its notifications are as they were, and so is the other account.
+      assert.equal(await box('notify-new-mail').isChecked(), true);
+      card = await accountCard(page, 1, 'Notifications');
+      assert.equal(await box('notify-dock-count').isChecked(), true);
+      card = await accountCard(page, 0, 'Notifications');
+      assert.equal(await box('notify-dock-count').isChecked(), false, 'as saved, after another account');
+      await box('notify-dock-count').check();
+      await box('notify-muted').check();
+      assert.equal(await box('notify-dock-count').isEnabled(), false, 'muted accounts aren’t counted');
+      await box('notify-muted').uncheck();
+      assert.equal(await box('notify-dock-count').isEnabled(), true);
+      // No number at all: off here too, and back as chosen when it's on again.
+      const all = page.locator('.st-check', { hasText: 'Show how many unread messages' }).locator('input');
+      await page.locator('.st-nav-item', { hasText: 'Notifications' }).click();
+      await all.uncheck();
+      card = await accountCard(page, 0, 'Notifications');
+      assert.deepEqual([await box('notify-dock-count').isChecked(), await box('notify-dock-count').isEnabled()], [false, false]);
+      await page.locator('.st-nav-item', { hasText: 'Notifications' }).click();
+      await all.check();
+      card = await accountCard(page, 0, 'Notifications');
+      assert.deepEqual([await box('notify-dock-count').isChecked(), await box('notify-dock-count').isEnabled()], [true, true]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+    // Only a Mac has a Dock.
+    const other = await open({ threaded: false, platform: 'linux' });
+    try {
+      await other.page.keyboard.press('Control+,');
+      const card = await accountCard(other.page, 0, 'Notifications');
+      await card.locator('input[name="notify-sound"]').waitFor();
+      assert.equal(await card.locator('input[name="notify-dock-count"]').count(), 0);
+    } finally {
+      await other.close();
+    }
+  });
 });
 
 describe('language', () => {
@@ -9609,7 +9815,7 @@ describe('ai apps', () => {
       await page.locator('.ctx-menu .vm-item', { hasText: 'Copy message ID' }).click();
       await page.locator('.toast', { hasText: 'Message ID copied' }).waitFor();
       const copied = await page.evaluate(() => navigator.clipboard.readText());
-      const m = /^Email message (\d+)$/.exec(copied);
+      const m = /^'Email message (\d+)'$/.exec(copied);
       assert.ok(m, copied);
       assert.equal(m[1], await row.getAttribute('data-id'), 'the id of the row right-clicked');
       // In the message's body too.

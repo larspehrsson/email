@@ -352,7 +352,7 @@ pub fn body_summary(raw: &[u8]) -> (Option<String>, bool) {
     let snippet = msg.body_preview(160).map(|s| {
         s.split_whitespace().collect::<Vec<_>>().join(" ")
     });
-    let has_attachments = msg.attachments().any(|a| !is_inline_image(a));
+    let has_attachments = msg.attachments().any(|a| !is_inline_image(&msg, a));
     (snippet, has_attachments)
 }
 
@@ -431,9 +431,22 @@ fn is_emoji(s: &str) -> bool {
         && !s.chars().any(|c| c.is_alphanumeric() && (c as u32) < 0x2000 || c.is_whitespace() || c.is_ascii_punctuation())
 }
 
-fn is_inline_image(part: &mail_parser::MessagePart) -> bool {
-    part.content_id().is_some()
-        && part.content_type().is_some_and(|ct| ct.ctype().eq_ignore_ascii_case("image"))
+/// The type of a picture that's in the message's body rather than an attachment (None: it isn't
+/// one): a part labeled an image, with a Content-ID; or, whatever its label (some mailers send
+/// their pictures as application/octet-stream), one that its first bytes say is a picture and
+/// the HTML shows. Not shown there, it stays an attachment, so it can't go missing.
+fn inline_image_type(msg: &mail_parser::Message, part: &mail_parser::MessagePart) -> Option<String> {
+    let cid = part.content_id()?.trim_matches(['<', '>']);
+    if part.content_type().is_some_and(|ct| ct.ctype().eq_ignore_ascii_case("image")) {
+        return Some(part_mime(part));
+    }
+    let mime = crate::icons::sniff(part.contents())?;
+    let shown = !is_text_only(msg) && msg.body_html(0).is_some_and(|h| h.contains(&format!("cid:{cid}")));
+    shown.then(|| mime.to_string())
+}
+
+pub(crate) fn is_inline_image(msg: &mail_parser::Message, part: &mail_parser::MessagePart) -> bool {
+    inline_image_type(msg, part).is_some()
 }
 
 /// Build the reader view of a message.
@@ -443,8 +456,7 @@ pub fn render(id: i64, raw: &[u8], date: i64) -> Option<MessageDetail> {
 
     let mut cid_map: HashMap<String, String> = HashMap::new();
     for part in msg.attachments() {
-        let mime = part_mime(part);
-        if let (Some(cid), true) = (part.content_id(), is_inline_image(part)) {
+        if let (Some(cid), Some(mime)) = (part.content_id(), inline_image_type(&msg, part)) {
             let data = base64::engine::general_purpose::STANDARD.encode(part.contents());
             cid_map.insert(cid.trim_matches(['<', '>']).to_string(), format!("data:{mime};base64,{data}"));
         }
@@ -743,7 +755,7 @@ fn attachment_name(part: &mail_parser::MessagePart) -> String {
 /// attachment except inline images (those are rendered in the body). Shared by the reader
 /// and by extraction so an attachment's index means the same thing in both.
 fn stored_attachments<'a>(msg: &'a mail_parser::Message<'a>) -> Vec<&'a mail_parser::MessagePart<'a>> {
-    msg.attachments().filter(|p| !is_inline_image(p)).collect()
+    msg.attachments().filter(|p| !is_inline_image(msg, p)).collect()
 }
 
 /// Decoded bytes of the `index`-th stored attachment: (name, mime, bytes).
@@ -1476,6 +1488,36 @@ pub(crate) mod tests {
         let d = render(1, raw, 0).unwrap();
         assert_eq!(d.attachments.len(), 1);
         assert!(d.attachments[0].downloaded && d.attachments[0].openable && d.attachments[0].index == 0);
+    }
+
+    /// A message with one part after its text: a PNG labeled application/octet-stream.
+    fn mislabeled_picture(text: &str, headers: &str) -> Vec<u8> {
+        format!(
+            "From: a@b.c\r\nSubject: t\r\nContent-Type: multipart/related; boundary=X\r\n\r\n--X\r\n{text}\r\n--X\r\n\
+             Content-Type: application/octet-stream; name=\"logo.png\"\r\nContent-Transfer-Encoding: base64\r\n{headers}\r\n\r\niVBORw0KGgo=\r\n--X--\r\n"
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_picture_labeled_as_any_file_shows_where_the_html_has_it() {
+        let html = "Content-Type: text/html\r\n\r\n<p>Hi</p><img src=\"cid:logo@x\">";
+        let inline = "Content-Disposition: inline; filename=\"logo.png\"\r\nContent-ID: <logo@x>";
+        let raw = mislabeled_picture(html, inline);
+        let d = render(1, &raw, 0).unwrap();
+        let shown = d.html.unwrap();
+        assert!(shown.contains("src=\"data:image/png;base64,iVBORw0KGgo=\""), "typed by its content: {shown}");
+        assert!(d.attachments.is_empty() && !body_summary(&raw).1 && stored_attachment_count(&raw) == 0, "not an attachment as well");
+
+        // Not shown there, or no picture: an attachment, as before, so nothing goes missing.
+        let elsewhere = "Content-Disposition: inline; filename=\"logo.png\"\r\nContent-ID: <other@x>";
+        let text = "Content-Type: text/plain\r\n\r\nHi [cid:logo@x] <cid:logo@x>";
+        let zip = String::from_utf8(raw.clone()).unwrap().replace("iVBORw0KGgo=", "UEsDBAoAAAA=").into_bytes();
+        for (why, raw) in [("not in the HTML", mislabeled_picture(html, elsewhere)), ("only text", mislabeled_picture(text, inline)), ("a zip", zip)] {
+            let d = render(1, &raw, 0).unwrap();
+            assert_eq!(d.attachments.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["logo.png"], "{why}");
+            assert!(body_summary(&raw).1 && stored_attachment(&raw, 0).is_some(), "{why}");
+        }
     }
 
     #[test]

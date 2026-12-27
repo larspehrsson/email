@@ -6,7 +6,7 @@ import { showToast } from '../components/Toast';
 import { broadcast, onBroadcast } from './windows';
 
 // Copy message ID: a message's id, on the clipboard, for an AI app (the MCP tools take a
-// message by id: "draft a reply to Email message 50834"). Offered only while MCP is on
+// message by id: "draft a reply to 'Email message 50834'"). Offered only while MCP is on
 // (Settings › AI apps): without it no AI app can open the message.
 
 const [mcpOn, setMcpOn] = createSignal(false);
@@ -29,8 +29,9 @@ export function mcpChanged(on: boolean): void {
   broadcast('setting-changed', { name: 'mcp' });
 }
 
-/** What's copied: the message as the MCP tools know it. */
-export const messageLinkText = (id: number): string => t('messageMenu.link', { id: String(id) });
+/** What's copied: the message as the MCP tools know it, in quotes, so it reads as one thing in the
+ *  middle of a sentence. */
+export const messageLinkText = (id: number): string => `'${t('messageMenu.link', { id: String(id) })}'`;
 
 /** The menu's Copy message ID, while MCP is on (else nothing). */
 export function messageLinkItems(id: number): MenuItem[] {

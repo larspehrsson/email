@@ -32,6 +32,7 @@ export const SETTINGS_KEYS: string[] = [
   'notify.newMail',
   'notify.whileInUse',
   'notify.details',
+  'notify.dockCount',
   'send.undoSeconds',
   'send.chatEnter',
   'updates.auto',

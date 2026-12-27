@@ -790,6 +790,25 @@ const SCENES = [
     },
   },
   {
+    // Whose remote images always load: the list, one just taken off.
+    name: 'image-senders',
+    query: '&imagesenders',
+    async run({ page, shot }) {
+      await page.evaluate(() => localStorage.setItem('ui.senderPictureLevel', JSON.stringify('known')));
+      await page.reload();
+      await page.waitForSelector('.row');
+      await page.keyboard.press('Control+Comma');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      await page.locator('.st-remote input[type=checkbox]').check();
+      await page.locator('.st-remote-always .btn').click();
+      await page.getByRole('button', { name: 'Stop loading images from cinema.example' }).click();
+      await page.locator('.rs-page li.gone').waitFor();
+      await page.mouse.move(5, 5);
+      await page.waitForTimeout(400);
+      await shot(page);
+    },
+  },
+  {
     // Its Notifications tab, muted: the other choices kept, but off meanwhile.
     name: 'mute-settings',
     query: '&shared',

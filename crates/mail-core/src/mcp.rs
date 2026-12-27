@@ -194,7 +194,8 @@ fn compose_schema() -> Value {
             "cc": { "type": "array", "items": { "type": "string" } },
             "bcc": { "type": "array", "items": { "type": "string" } },
             "subject": { "type": "string", "description": "Default for a reply or forward: Re:/Fwd: the original's." },
-            "body": { "type": "string", "description": "The message, as plain text (blank lines between paragraphs; ``` on lines of their own around a code block, which keeps its spacing; `code` inline). The account's signature and, for a reply or forward, the original are added below it." },
+            "body": { "type": "string", "description": "The message, as plain text (blank lines between paragraphs; ``` on lines of their own around a code block, which keeps its spacing; `code` inline). For a reply or forward, the original is added below it. So is the account's signature, if it has one (list_accounts shows it): then don't end with the user's name, nor with a closing the signature already has. With no signature, sign off as usual." },
+            "signature": { "type": "boolean", "description": "Add the account's signature (default true). False: none, and the body stays as written." },
             "reply_to_message_id": { "type": "integer" },
             "reply_all": { "type": "boolean" },
             "forward_message_id": { "type": "integer" },
@@ -207,7 +208,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "list_accounts",
         need: Need::Read,
-        description: "The mail accounts the user has allowed: id, address, name.",
+        description: "The mail accounts the user has allowed: id, address, name, and the signature put under new messages and under replies and forwards (null: none).",
         schema: || json!({ "type": "object", "properties": {} }),
         read_only: true,
         destructive: false,
@@ -580,9 +581,121 @@ fn inline_code(line: &str) -> String {
     out
 }
 
+/// The signature put under a new message, or a reply or forward: the sending address's own, else
+/// the account's.
+fn signature_for<'a>(sigs: &'a crate::signatures::Signatures, account_id: i64, identity: Option<&crate::identities::Identity>, reply: bool) -> Option<&'a crate::signatures::Signature> {
+    let own = identity.and_then(|i| if reply { i.reply_signature_id } else { i.new_signature_id });
+    let id = own.or_else(|| sigs.defaults.iter().find(|d| d.account_id == account_id).and_then(|d| if reply { d.reply_id } else { d.new_id }))?;
+    sigs.signatures.iter().find(|x| x.id == id)
+}
+
+/// A signature as plain text, its blank lines left out.
+fn signature_text(html: &str) -> String {
+    let text = mail_parser::decoders::html::html_to_text(html);
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// How a message was signed.
+struct Signed {
+    /// What the AI app wrote, less a sign-off the signature has too.
+    body: String,
+    cut: bool,
+    /// The signature under it, as text.
+    text: Option<String>,
+}
+
+impl Signed {
+    fn note(&self) -> &'static str {
+        match (&self.text, self.cut) {
+            (Some(_), true) => "The account's signature was added, in place of the sign-off the body ended with.",
+            (Some(_), false) => "The account's signature was added.",
+            (None, _) => "None added.",
+        }
+    }
+    fn log(&self) -> &'static str {
+        if self.cut { " (its own sign-off left out: your signature is under it)" } else { "" }
+    }
+}
+
+/// A line as it's compared: any case and spacing, without the punctuation around it.
+fn plain_line(l: &str) -> String {
+    l.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches([',', '.', '!', ' ', '-', '\u{2013}', '\u{2014}']).to_lowercase()
+}
+
+/// Whether a line closes a message ("Kind regards,"): a usual phrase, or a few words before a
+/// comma. (The phrases are those of the chat's `SIGN_OFF`, lib/chat.ts.)
+fn is_closing(l: &str) -> bool {
+    const PHRASES: &[&str] = &[
+        "kind regards", "best regards", "warm regards", "many regards", "kind wishes", "best wishes", "warm wishes", "many thanks", "regards", "best", "cheers",
+        "thanks", "thanks again", "thank you", "sincerely", "yours sincerely", "br", "mvh", "vh", "hilsen", "venlig hilsen", "med venlig hilsen", "de bedste hilsner",
+        "mange hilsner", "viele grüße", "mit freundlichen grüßen", "lg", "vg",
+    ];
+    PHRASES.contains(&plain_line(l).as_str()) || (l.trim().ends_with(',') && l.trim().chars().count() <= 30)
+}
+
+/// `body` without the sign-off it ends with, when the signature put under it says the same: the
+/// user's name under a closing ("Kind regards," / "John Doe"), with lines the signature has too, or
+/// the signature itself. The closing stays unless the signature has one. Anything else stays as
+/// written, and so does the name when the signature hasn't got it.
+fn without_sign_off(body: &str, signature: &str, names: &[&str]) -> String {
+    let sig: Vec<String> = signature.lines().map(plain_line).filter(|l| !l.is_empty()).collect();
+    let sig_all = sig.join(" ");
+    let lines: Vec<&str> = body.trim_end().lines().collect();
+    let filled: Vec<usize> = (0..lines.len()).filter(|&i| !plain_line(lines[i]).is_empty()).collect();
+    let keep = |to: usize| {
+        let mut end = to;
+        // (Nor the line of dashes over it, or blank ones.)
+        while end > 0 && plain_line(lines[end - 1]).is_empty() {
+            end -= 1;
+        }
+        lines[..end].join("\n")
+    };
+    if sig.is_empty() {
+        return body.to_string();
+    }
+    // The signature itself, however its lines are broken.
+    let mut tail = String::new();
+    for &i in filled.iter().skip(1).rev() {
+        tail = if tail.is_empty() { plain_line(lines[i]) } else { format!("{} {tail}", plain_line(lines[i])) };
+        if tail == sig_all {
+            return keep(i);
+        }
+        if tail.len() > sig_all.len() {
+            break;
+        }
+    }
+    let words = format!(" {} ", sig_all.replace(|c: char| !c.is_alphanumeric(), " ").split_whitespace().collect::<Vec<_>>().join(" "));
+    let has = |l: &str| words.contains(&format!(" {} ", l.replace(|c: char| !c.is_alphanumeric(), " ").split_whitespace().collect::<Vec<_>>().join(" ")));
+    let is_name = |l: &str| {
+        names.iter().map(|n| plain_line(n)).any(|full| {
+            let first = full.split(' ').next().unwrap_or_default();
+            l.chars().count() > 1 && (l == full || l == first) && has(l)
+        })
+    };
+    let sig_closes = signature.lines().next().is_some_and(is_closing);
+    for (k, &i) in filled.iter().enumerate().rev().take(8) {
+        let line = plain_line(lines[i]);
+        // "Kind regards, John" on one line.
+        let one = lines[i].rsplit_once(',').filter(|(closing, name)| is_closing(closing) && is_name(&plain_line(name)));
+        if let Some((closing, _)) = one {
+            let above = keep(i);
+            return if sig_closes && !above.is_empty() { above } else { [lines[..i].join("\n"), format!("{closing},")].join(if i > 0 { "\n" } else { "" }) };
+        }
+        if is_name(&line) && k > 0 && is_closing(lines[filled[k - 1]]) {
+            let above = keep(filled[k - 1]);
+            return if sig_closes && !above.is_empty() { above } else { keep(i) };
+        }
+        // Under the name: only what the signature says too.
+        if !has(&line) {
+            break;
+        }
+    }
+    body.to_string()
+}
+
 /// A message to write (draft or send): from the arguments, and the original for a reply or
 /// forward; with the account's signature.
-async fn compose<H: Host>(core: &Core, _host: &H, s: &Settings, a: &Args<'_>) -> Result<(SendRequest, Value)> {
+async fn compose<H: Host>(core: &Core, _host: &H, s: &Settings, a: &Args<'_>) -> Result<(SendRequest, Value, Signed)> {
     let body = a.str("body").unwrap_or_default();
     let reply_to = a.i64("reply_to_message_id");
     let forward = a.i64("forward_message_id");
@@ -632,12 +745,20 @@ async fn compose<H: Host>(core: &Core, _host: &H, s: &Settings, a: &Args<'_>) ->
         _ => crate::identities::default(&ids),
     };
     let identity = ids.iter().find(|i| Some(i.id) == from_identity);
-    // That address's default signature (or the account's) for new messages or for replies and
-    // forwards.
     let sigs = core.signatures()?;
-    let own = identity.and_then(|i| if original.is_some() { i.reply_signature_id } else { i.new_signature_id });
-    let default = own.or_else(|| sigs.defaults.iter().find(|d| d.account_id == account_id).and_then(|d| if original.is_some() { d.reply_id } else { d.new_id }));
-    let signature = default.and_then(|id| sigs.signatures.iter().find(|x| x.id == id));
+    let wanted = a.bool("signature") != Some(false);
+    let signature = signature_for(&sigs, account_id, identity, original.is_some()).filter(|_| wanted);
+    // An AI app often signs what it writes though it's told not to: not signed twice.
+    let written = body.trim_end().to_string();
+    let body = match signature {
+        Some(sig) => {
+            let account = accounts.iter().find(|x| x.id == account_id);
+            let names = [identity.map(|i| i.name.as_str()), account.map(|x| x.display_name.as_str())];
+            without_sign_off(&body, &signature_text(&sig.html), &names.into_iter().flatten().collect::<Vec<_>>())
+        }
+        None => body,
+    };
+    let signed = Signed { cut: body.trim_end() != written, text: signature.map(|x| signature_text(&x.html)), body: body.clone() };
     let text_html = text_to_html(&body);
     let mut html = text_html.clone();
     if let Some(sig) = signature {
@@ -689,7 +810,7 @@ async fn compose<H: Host>(core: &Core, _host: &H, s: &Settings, a: &Args<'_>) ->
         // (An AI's mail always waits the 10 s, for the user's Undo.)
         delay_secs: None,
     };
-    Ok((req, state))
+    Ok((req, state, signed))
 }
 
 async fn run<H: Host>(core: &Core, host: &H, session: &Session, s: &Settings, name: &str, args: &Value) -> Result<Value> {
@@ -699,13 +820,22 @@ async fn run<H: Host>(core: &Core, host: &H, session: &Session, s: &Settings, na
         host.activity(Activity { client: client.clone(), tool: name.to_string(), summary, ok: true, undo_op, undo_send })
     };
     match name {
-        "list_accounts" => Ok(json!(
+        "list_accounts" => {
+            let (sigs, identities) = (core.signatures()?, core.identities()?);
+            Ok(json!(
             core.accounts()?
                 .into_iter()
                 .filter(|x| s.account_allowed(x.id))
-                .map(|x| json!({ "id": x.id, "email": x.email, "name": x.display_name }))
+                .map(|x| {
+                    let own: Vec<_> = identities.iter().filter(|i| i.account_id == x.id).cloned().collect();
+                    let from = crate::identities::default(&own);
+                    let identity = own.iter().find(|i| Some(i.id) == from);
+                    let text = |reply| signature_for(&sigs, x.id, identity, reply).map(|s| signature_text(&s.html));
+                    json!({ "id": x.id, "email": x.email, "name": x.display_name, "signature": { "new_message": text(false), "reply": text(true) } })
+                })
                 .collect::<Vec<_>>()
-        )),
+        ))
+        }
         "list_folders" => {
             let account = a.need_i64("account_id")?;
             if !s.account_allowed(account) {
@@ -807,11 +937,11 @@ async fn run<H: Host>(core: &Core, host: &H, session: &Session, s: &Settings, na
             Ok(json!({ "address_book": cards, "others": others }))
         }
         "create_draft" => {
-            let (req, _) = compose(core, host, s, &a).await?;
+            let (req, _, signed) = compose(core, host, s, &a).await?;
             let what = format!("Draft “{}” to {}", req.subject, req.to.iter().map(addr_text).collect::<Vec<_>>().join(", "));
             let id = core.save_draft(None, req)?;
-            done(what, None, None);
-            Ok(json!({ "draft_id": id, "saved": "In Drafts, for the user to look over and send." }))
+            done(format!("{what}{}", signed.log()), None, None);
+            Ok(json!({ "draft_id": id, "saved": "In Drafts, for the user to look over and send.", "signature": signed.note() }))
         }
         "mark_messages" => {
             let ids = a.ids()?;
@@ -914,7 +1044,7 @@ async fn run<H: Host>(core: &Core, host: &H, session: &Session, s: &Settings, na
             Ok(json!({ "done": true, "deleted": ids.len() }))
         }
         "send_message" => {
-            let (req, state) = compose(core, host, s, &a).await?;
+            let (req, state, signed) = compose(core, host, s, &a).await?;
             if req.to.is_empty() && req.cc.is_empty() && req.bcc.is_empty() {
                 bail!("Give at least one recipient.");
             }
@@ -931,7 +1061,10 @@ async fn run<H: Host>(core: &Core, host: &H, session: &Session, s: &Settings, na
             // What goes along with the text the AI app wrote, which it needn't have mentioned: the
             // message forwarded or answered, whole, and a forward's files. An app misled by a
             // message it read could send private mail under a harmless text.
-            let mut body = a.str("body").unwrap_or_default();
+            let mut body = signed.body.clone();
+            if let Some(text) = signed.text.as_deref().filter(|x| !x.is_empty()) {
+                body = format!("{}\n\n{text}", body.trim_end()).trim_start().to_string();
+            }
             if let Some(original) = req.forwarding.or(req.replying_to) {
                 let subject = core.store.message_subject(original)?.filter(|x| !x.trim().is_empty()).unwrap_or_else(|| "(no subject)".into());
                 lines.push(if req.forwarding.is_some() {
@@ -961,8 +1094,8 @@ async fn run<H: Host>(core: &Core, host: &H, session: &Session, s: &Settings, na
                 bail!("The user declined: the message wasn't sent.");
             }
             let queued = core.send_message(req).await?;
-            done(format!("Sent {what}"), None, Some(queued.id));
-            Ok(json!({ "sent": true, "note": "It goes out in a few seconds; the user can still undo it." }))
+            done(format!("Sent {what}{}", signed.log()), None, Some(queued.id));
+            Ok(json!({ "sent": true, "note": "It goes out in a few seconds; the user can still undo it.", "signature": signed.note() }))
         }
         "email_status" => bail!("AI apps are turned off in Email (Settings › AI apps)."),
         _ => bail!("No tool named {name}."),
@@ -1188,6 +1321,81 @@ mod tests {
             tool(&core, &h, &mut sess, "send_message", json!({ "to": ["someone@example.net"], "subject": "Hi", "body": "Hello" })).await;
             let asked = h.asked.borrow().last().unwrap().clone();
             assert_eq!((asked.lines.len(), asked.body.as_deref()), (3, Some("Hello")));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_message_is_signed_once() {
+        let names = ["John Doe"];
+        let plain = "John Doe\nExample Ltd, Sales\n+45 12 34 56 78";
+        let closing = "Best regards\nJohn Doe\nExample Ltd";
+        for (body, sig, want) in [
+            // The name goes, with what the signature repeats; the closing stays if it has none.
+            ("Hi Ann,\n\nYes.\n\nKind regards,\nJohn Doe", plain, "Hi Ann,\n\nYes.\n\nKind regards,"),
+            ("Yes.\n\nBest,\nJohn", plain, "Yes.\n\nBest,"),
+            ("Yes.\n\nKind regards,\n\nJohn Doe\nExample Ltd\n", plain, "Yes.\n\nKind regards,"),
+            ("Yes.\n\nThanks, John", plain, "Yes.\n\nThanks,"),
+            ("Yes.\n\nVenlig hilsen\nJohn", closing, "Yes."),
+            ("Yes.\n\nThanks, John", closing, "Yes."),
+            // The signature itself, broken otherwise, under dashes.
+            ("Yes.\n\n-- \njohn doe\nExample Ltd, Sales +45 12 34 56 78", plain, "Yes."),
+            // Only a closing and the name: something's left to send.
+            ("Thanks,\nJohn", closing, "Thanks,"),
+        ] {
+            assert_eq!(without_sign_off(body, sig, &names), want, "{body:?}");
+        }
+        // As written: no name, another's, the name as an answer, one the signature hasn't got, more
+        // than it says under it, and a name that's only a part of a word in it.
+        for (body, sig) in [
+            ("Yes.\n\nKind regards,", plain),
+            ("Yes.\n\nKind regards,\nAnn", plain),
+            ("Who's coming?\n\nJohn", plain),
+            ("Yes.\n\nBest,\nJohn", "Sent from Example Ltd"),
+            ("Yes.\n\nBest,\nJohn", "Johnson & Sons"),
+            ("Yes.\n\nBest,\nJohn\nPS: bring the keys", plain),
+            ("Yes.\n\nBest,\nJohn", ""),
+        ] {
+            assert_eq!(without_sign_off(body, sig, &names), body, "{body:?} over {sig:?}");
+        }
+
+        let (dir, core, me, other) = setup("signed");
+        let id = core.save_signature(None, "Work", "<p>John Doe<br><b>Example Ltd</b></p>").unwrap();
+        core.set_signature_defaults(me, Some(id), None).unwrap();
+        core.store.set_display_name(me, "John Doe").unwrap();
+        block(async {
+            let mut sess = Session { client: "test".into() };
+            let h = host(Settings { enabled: true, drafts: true, send: true, ..Default::default() }, false);
+            // Told what's added, and where nothing is.
+            let (_, text) = tool(&core, &h, &mut sess, "list_accounts", json!({})).await;
+            let accounts: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(accounts[0]["signature"], json!({ "new_message": "John Doe\nExample Ltd", "reply": null }));
+            assert_eq!(accounts[1]["signature"], json!({ "new_message": null, "reply": null }));
+            let signed = "See you at noon.\n\nBest,\nJohn Doe";
+            let args = |more: Value| {
+                let mut a = json!({ "to": ["bob@example.net"], "subject": "Lunch", "body": signed });
+                a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+                a
+            };
+            let mut draft = async |more: Value| {
+                let (err, text) = tool(&core, &h, &mut sess, "create_draft", args(more)).await;
+                assert!(!err, "{text}");
+                let said: Value = serde_json::from_str(&text).unwrap();
+                (core.open_draft(said["draft_id"].as_i64().unwrap()).unwrap(), said["signature"].as_str().unwrap().to_string())
+            };
+            let (state, said) = draft(json!({})).await;
+            assert_eq!((state["html"].as_str(), state["signatureId"].as_i64()), (Some("<p>See you at noon.</p><p>Best,</p>"), Some(id)));
+            assert!(said.contains("in place of the sign-off"), "{said}");
+            assert!(h.log.borrow().last().unwrap().summary.contains("sign-off left out"));
+            // Asked for none, or an account that has none: as written.
+            for more in [json!({ "signature": false }), json!({ "account_id": other })] {
+                let (state, said) = draft(more).await;
+                assert_eq!((state["html"].as_str(), state["signatureId"].as_i64()), (Some("<p>See you at noon.</p><p>Best,<br>John Doe</p>"), None));
+                assert_eq!(said, "None added.");
+            }
+            // Asked before it's sent: the user sees it as it goes, signature and all.
+            tool(&core, &h, &mut sess, "send_message", args(json!({}))).await;
+            assert_eq!(h.asked.borrow().last().unwrap().body.as_deref(), Some("See you at noon.\n\nBest,\n\nJohn Doe\nExample Ltd"));
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

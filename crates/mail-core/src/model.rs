@@ -651,13 +651,15 @@ pub struct AccountNotifications {
     pub sound: bool,
     /// Muted (#110): an account only kept an eye on. Nothing notifies, snoozed mail coming back
     /// neither (it comes back quietly), and the UI shows its unread counts subdued and lets Next
-    /// unread pass it by. The other three stay as set, for when it's unmuted.
+    /// unread pass it by. The others stay as set, for when it's unmuted.
     pub muted: bool,
+    /// Its Inbox's unread mail counts in the number on the Dock icon (macOS).
+    pub dock_count: bool,
 }
 
 impl Default for AccountNotifications {
     fn default() -> Self {
-        AccountNotifications { new_mail: true, details: true, sound: true, muted: false }
+        AccountNotifications { new_mail: true, details: true, sound: true, muted: false, dock_count: true }
     }
 }
 

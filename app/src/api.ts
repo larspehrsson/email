@@ -28,6 +28,7 @@ import type {
   ListFilter,
   SelectionInfo,
   DirectoryPerson,
+  RemoteSender,
   Scheduled,
   Unsent,
   GoogleStatus,
@@ -474,9 +475,11 @@ export const api = {
   /** Whether search reads the text in attachments (PDFs, plain-text files). */
   attachmentSearch: (): Promise<boolean> => call('attachment_search', undefined),
   setAttachmentSearch: (on: boolean): Promise<void> => call('set_attachment_search', { on }),
-  /** Senders whose images always load. */
-  remoteSenders: (): Promise<string[]> => call('remote_senders', undefined),
-  setRemoteSender: (addr: string, on: boolean): Promise<void> => call('set_remote_sender', { addr, on }),
+  /** Senders (and "@domain"s) whose images always load; with `mail`, also their names and how
+   *  much mail is from each. */
+  remoteSenders: (mail: boolean): Promise<RemoteSender[]> => call('remote_senders', { mail }),
+  /** `added`: putting one back, with the date it had. */
+  setRemoteSender: (addr: string, on: boolean, added: number | null = null): Promise<void> => call('set_remote_sender', { addr, on, added }),
   updatePassword: (accountId: number, password: string): Promise<void> =>
     call('update_password', { accountId, password }),
   /** Send through `host`:`port` once it takes the account's sign-in (nothing is sent); null:
@@ -542,8 +545,8 @@ export const api = {
   setAccountMark: (accountId: number, letter: string | null, color: string | null): Promise<void> =>
     call('set_account_mark', { accountId, letter, color }),
   /** Desktop notifications for new mail in an Inbox (while the window isn't in use). */
-  setNotifications: (enabled: boolean, whileInUse: boolean, details: boolean): Promise<void> =>
-    call('set_notifications', { enabled, whileInUse, details }),
+  setNotifications: (enabled: boolean, whileInUse: boolean, details: boolean, dockCount: boolean): Promise<void> =>
+    call('set_notifications', { enabled, whileInUse, details, dockCount }),
   /** Show a notification now, whatever the window: to see that they come through. */
   testNotification: (): Promise<void> => call('test_notification', undefined),
 };

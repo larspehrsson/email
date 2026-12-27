@@ -239,9 +239,28 @@ export const en = {
       domainRulesNote:
         'Where your mail service checks who mail is from (Gmail and Microsoft do), only mail that passes counts. Elsewhere, someone pretending to be from that company could see when you open their message.',
       noRemoteSenders: 'No one yet. “Always load…” over a message’s blocked images adds someone here.',
-      alwaysLoaded: 'Always loaded in mail from:',
-      ruleOff: ' (off)',
-      ruleOffTitle: 'Rules for everyone at a company are off',
+      alwaysLoaded: 'Always loaded from {who}',
+      companies: { one: '{count} company', other: '{count} companies' },
+      /** While the choice above is off: kept, but not in use. */
+      companiesOff: { one: '{count} company (off)', other: '{count} companies (off)' },
+      senders: { one: '{count} sender', other: '{count} senders' },
+      companiesAndSenders: '{companies} and {senders}',
+      manageRemoteSenders: 'Manage…',
+      /** The page Manage… opens. */
+      remoteSendersTitle: 'Images always loaded',
+      remoteSendersNote: 'Images in mail from these load by themselves. To add someone, choose “Always load…” over a message’s blocked images.',
+      backToGeneral: 'Back to General',
+      findRemoteSender: 'Find a sender or company',
+      noSuchRemoteSender: 'No sender or company matches.',
+      companiesTitle: 'Companies',
+      sendersTitle: 'Senders',
+      sortBy: 'Sort by',
+      columnName: 'Name',
+      columnMessages: 'Messages',
+      columnLatest: 'Last mail',
+      columnAdded: 'Added',
+      companyRulesOff: 'Turned off',
+      loadAgain: 'Undo: load images from {address} again',
       stopLoading: 'Stop loading images from {address}',
       insecurePictures: 'Insecure pictures',
       httpPictures: 'Load pictures from insecure (http) addresses',
@@ -294,6 +313,9 @@ export const en = {
       show: 'Show a notification when mail arrives in an Inbox',
       inUse: 'Also while Email is the window you’re using',
       details: 'Show who it’s from and the subject',
+      dock: 'Dock icon',
+      dockCount: 'Show how many unread messages your Inboxes have',
+      dockNote: 'Muted accounts aren’t counted, and one can be left out on its page in Accounts. No number? See that badges are on for Email in your system’s notification settings.',
       system: 'Sound, banners and the lock screen are set in your system’s notification settings.',
       testSent: 'Sent. Nothing showed? Look for Email in your system’s notification settings.',
       testAbout: 'See that they come through.',
@@ -1022,6 +1044,7 @@ export const en = {
     notify: 'Show a notification when mail arrives in its Inbox',
     details: 'Show who it’s from and the subject',
     sound: 'Play a sound',
+    dockCount: 'Count its unread messages in the number',
     /** One line under them, what applies now. */
     note: {
       muted: 'Muted: nothing notifies, not even snoozed mail coming back. Next unread passes it by.',
@@ -1078,7 +1101,7 @@ export const en = {
     showSource: 'Show source…',
     /** Shown while MCP is on (Settings › AI apps). */
     copyId: 'Copy message ID',
-    /** What it copies: for an AI app, whose MCP tools take a message by this id. */
+    /** What it copies, in quotes: for an AI app, whose MCP tools take a message by this id. */
     link: 'Email message {id}',
     idCopied: 'Message ID copied',
   },

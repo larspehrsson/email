@@ -490,6 +490,18 @@ fn whole_minute(ms: i64) -> i64 {
     (ms + 59_999) / 60_000 * 60_000
 }
 
+/// One whose images always load (`Core::remote_senders`): an address, or "@domain".
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSender {
+    pub addr: String,
+    pub added: i64,
+    pub name: Option<String>,
+    pub messages: i64,
+    pub latest: Option<i64>,
+    pub icon: Option<String>,
+}
+
 pub struct Core {
     /// One Google Contacts sync per account at a time.
     google_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
@@ -4339,8 +4351,29 @@ impl Core {
         self.store.set_choice("http_pictures", on)
     }
 
-    pub fn remote_senders(&self) -> Result<Vec<String>> {
-        self.store.remote_senders()
+    /// Those whose images always load, for Settings: when each was added and their company's logo
+    /// if one is kept (none is looked up here); with `mail`, also how much mail here is from each,
+    /// and the newest one's date and name (reads every message's sender).
+    pub fn remote_senders(&self, mail: bool) -> Result<Vec<RemoteSender>> {
+        let rules = self.store.remote_senders_added()?;
+        let mut from = if mail { self.store.mail_from(&rules.iter().map(|(a, _)| a.clone()).collect::<Vec<_>>())? } else { HashMap::new() };
+        rules
+            .into_iter()
+            .map(|(addr, added)| {
+                let icon = match icons::icon_domain(&addr) {
+                    Some(domain) => self.store.sender_icon(&domain)?.and_then(|(icon, _)| icon).map(|i| i.data_url()),
+                    None => None,
+                };
+                let m = from.remove(&addr);
+                let name = m.as_ref().map(|m| m.name.trim().to_string()).filter(|n| !addr.starts_with('@') && !n.is_empty() && !n.eq_ignore_ascii_case(&addr));
+                Ok(RemoteSender { addr, added, name, messages: m.as_ref().map_or(0, |m| m.messages), latest: m.map(|m| m.latest), icon })
+            })
+            .collect()
+    }
+
+    /// Undo of taking one off: back, as added when it first was.
+    pub fn restore_remote_sender(&self, addr: &str, added: i64) -> Result<()> {
+        self.store.restore_remote_sender(addr, added)
     }
 
     pub fn set_remote_sender(&self, addr: &str, on: bool) -> Result<()> {
