@@ -242,13 +242,18 @@ async fn settings_import(
 }
 
 #[tauri::command]
-async fn remote_senders(core: State<'_, Arc<Core>>) -> Res<Vec<String>> {
-    core.remote_senders().map_err(err)
+async fn remote_senders(core: State<'_, Arc<Core>>, mail: bool) -> Res<Vec<mail_core::RemoteSender>> {
+    core.remote_senders(mail).map_err(err)
 }
 
 #[tauri::command]
-async fn set_remote_sender(core: State<'_, Arc<Core>>, addr: String, on: bool) -> Res<()> {
-    core.set_remote_sender(&addr, on).map_err(err)
+async fn set_remote_sender(core: State<'_, Arc<Core>>, addr: String, on: bool, added: Option<i64>) -> Res<()> {
+    match added {
+        // (Undo: as it was before it was taken off.)
+        Some(added) if on => core.restore_remote_sender(&addr, added),
+        _ => core.set_remote_sender(&addr, on),
+    }
+    .map_err(err)
 }
 
 #[tauri::command]

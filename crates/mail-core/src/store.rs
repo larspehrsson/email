@@ -1738,6 +1738,15 @@ fn write_card(db: &Connection, card: crate::addressbook::Card) -> Result<i64> {
     Ok(c.id)
 }
 
+/// The mail here from a sender, or from a domain (`Store::mail_from`).
+#[derive(Debug, Clone, Default)]
+pub struct SenderMail {
+    pub messages: i64,
+    /// The newest one's date, and the name it gives.
+    pub latest: i64,
+    pub name: String,
+}
+
 pub struct Store {
     db: Mutex<Connection>,
     /// The reads of sync and the rest that no window waits on.
@@ -5242,6 +5251,54 @@ impl Store {
         let db = self.rdb();
         let mut stmt = db.prepare_cached("SELECT addr FROM remote_senders ORDER BY addr")?;
         Ok(stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Put back a rule just taken off, with the date it was first added.
+    pub fn restore_remote_sender(&self, addr: &str, added: i64) -> Result<()> {
+        self.db().execute("INSERT OR IGNORE INTO remote_senders (addr, added) VALUES (?1, ?2)", params![addr.trim().to_lowercase(), added])?;
+        Ok(())
+    }
+
+    /// When each of `remote_senders` was added.
+    pub fn remote_senders_added(&self) -> Result<Vec<(String, i64)>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached("SELECT addr, added FROM remote_senders ORDER BY addr")?;
+        Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The mail here from each of `rules` (addresses, and "@domain"s with their subdomains, as
+    /// `allow_remote` matches them); one with none isn't in it. One pass over the messages,
+    /// however many rules.
+    pub fn mail_from(&self, rules: &[String]) -> Result<std::collections::HashMap<String, SenderMail>> {
+        let rules: std::collections::HashSet<&str> = rules.iter().map(String::as_str).collect();
+        let mut out: std::collections::HashMap<String, SenderMail> = std::collections::HashMap::new();
+        if rules.is_empty() {
+            return Ok(out);
+        }
+        let db = self.rdb();
+        // (The name is the newest message's: SQLite takes the other columns from max()'s row.)
+        let mut stmt = db.prepare_cached("SELECT lower(from_addr) AS a, count(*), max(date), from_name FROM messages GROUP BY a")?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let addr: String = r.get(0)?;
+            let (messages, latest): (i64, i64) = (r.get(1)?, r.get(2)?);
+            // The address, then its domain and each one that's under.
+            let mut keys = vec![addr.clone()];
+            let mut domain = addr.rsplit_once('@').map(|(_, d)| d);
+            while let Some(d) = domain {
+                keys.push(format!("@{d}"));
+                domain = d.split_once('.').map(|(_, up)| up);
+            }
+            for key in keys.into_iter().filter(|k| rules.contains(k.as_str())) {
+                let sum = out.entry(key).or_default();
+                sum.messages += messages;
+                if latest >= sum.latest {
+                    sum.latest = latest;
+                    sum.name = r.get::<_, Option<String>>(3)?.unwrap_or_default();
+                }
+            }
+        }
+        Ok(out)
     }
 
     pub fn message_from_addr(&self, id: i64) -> Result<Option<String>> {
@@ -9795,6 +9852,24 @@ mod tests {
             assert!(!store.allow_remote(m.id, false, true).unwrap(), "{from}, unverified");
         }
         assert_eq!(store.remote_senders().unwrap(), ["@y.com"]);
+        // How much mail comes from each, for Settings' list: the address's, or the domain's.
+        let named: Vec<HeaderRecord> = [(7u32, "Ann@y.com", "Ann", 7_000), (8, "bo@mail.y.com", "Bo", 8_000), (9, "cy@xy.com", "Cy", 9_000), (10, "ann@y.com", "Ann Doe", 7_500)]
+            .iter()
+            .map(|&(u, from, name, date)| HeaderRecord { from_addr: from.into(), from_name: name.into(), date: 2_000_000_000 + date, message_id: Some(format!("r{u}@x")), ..rec(u, u64::from(u), &[]) })
+            .collect();
+        let count = |rule: &str| store.mail_from(&[rule.to_string()]).unwrap().get(rule).map_or(0, |m| m.messages);
+        let before = (count("ann@y.com"), count("@y.com"));
+        store.upsert_headers(acct.id, inbox, &named, &HashMap::new()).unwrap();
+        let mail = store.mail_from(&["ann@y.com".into(), "@y.com".into(), "nobody@y.com".into()]).unwrap();
+        let ann = &mail["ann@y.com"];
+        assert_eq!((ann.messages - before.0, ann.name.as_str(), ann.latest), (2, "Ann Doe", 2_000_007_500), "any case, named as in the newest");
+        let all = &mail["@y.com"];
+        assert_eq!((all.messages - before.1, all.latest), (3, 2_000_008_000), "a subdomain's too, not xy.com's");
+        assert!(!mail.contains_key("nobody@y.com"));
+        // Taken off and put back: added when it first was.
+        store.set_remote_sender("@y.com", false).unwrap();
+        store.restore_remote_sender("@Y.com", 1_700_000_000).unwrap();
+        assert_eq!(store.remote_senders_added().unwrap(), [("@y.com".to_string(), 1_700_000_000)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

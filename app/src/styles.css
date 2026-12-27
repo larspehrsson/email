@@ -8291,19 +8291,218 @@ body.dragging-message * {
   object-fit: cover;
 }
 
-/* Settings › General: senders whose images always load */
-.st-remote-senders {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+/* Settings › General: whose images always load, in one line; its button opens the page of them. */
+.st-remote-always {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--sep);
+  border-radius: 10px;
+}
+.st-remote-always .btn {
+  flex: none;
+  margin-left: auto;
+}
+.rs-summary {
+  min-width: 0;
+}
+.rs-faces {
+  flex: none;
+  display: flex;
+}
+.rs-faces .avatar {
+  outline: 2px solid var(--bg-elev);
+}
+.rs-faces .avatar + .avatar {
+  margin-left: -8px;
+}
+/* A page opened from a section, over it: the section stays as it was underneath. */
+.st-pane {
+  position: relative;
+}
+.rs-slide {
+  position: absolute;
+  inset: 56px 0 0;
+  z-index: 2;
+  overflow: hidden;
+}
+.rs-page {
+  height: 100%;
+  background: var(--bg-elev);
+  outline: none;
+  scrollbar-gutter: stable;
+  animation: rs-in 200ms var(--ease);
+}
+.rs-slide.leaving .rs-page {
+  animation: rs-out 180ms var(--ease) forwards;
+}
+@keyframes rs-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes rs-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+.st-sub-title {
+  display: flex;
+  align-items: center;
   gap: 4px;
 }
-.st-remote-senders li {
+.st-back {
+  margin-left: -10px;
+}
+.st-back svg {
+  transform: rotate(180deg);
+}
+.rs-filter {
+  width: 100%;
+  margin: 4px 0;
+}
+/* The columns' titles, over both groups' cards and in line with their rows; kept in sight. */
+.rs-cols {
+  position: sticky;
+  top: -16px;
+  z-index: 1;
   display: flex;
-  gap: 10px;
+  align-items: center;
+  gap: 12px;
+  height: 32px;
+  margin-top: 4px;
+  padding: 0 83px 0 15px;
+  background: var(--bg-elev);
+}
+.rs-col {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rs-col:hover,
+.rs-col.on {
+  color: var(--text);
+}
+.rs-col.on {
+  font-weight: 600;
+}
+/* (Its place is kept while another column is the one sorted by.) */
+.rs-col svg {
+  flex: none;
+  visibility: hidden;
+  transform: rotate(90deg);
+}
+.rs-col.on svg {
+  visibility: visible;
+}
+.rs-col.up svg {
+  transform: rotate(-90deg);
+}
+.rs-col.rs-name {
+  flex: 1;
+  justify-content: flex-start;
+}
+/* the arrow past the column's edge: the titles line up with what's under them */
+.rs-col:not(.rs-name) svg {
+  margin-right: -13px;
+}
+:is(.rs-messages, .rs-latest, .rs-added) {
+  flex: none;
+  width: 92px;
+  text-align: right;
+}
+.rs-count {
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+.rs-group .st-sect-title {
+  display: flex;
   align-items: baseline;
+  gap: 8px;
+}
+.rs-off {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-3);
+}
+.rs-card {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  border: 1px solid var(--sep);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.rs-card li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 10px 0 14px;
+}
+.rs-card li + li::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 58px;
+  right: 0;
+  height: 1px;
+  background: var(--sep);
+}
+.rs-card li:hover {
+  background: var(--bg-hover);
+}
+.rs-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.rs-title,
+.rs-addr {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rs-title {
+  font-size: 13.5px;
+  font-weight: 550;
+}
+.rs-card :is(.rs-addr, .rs-messages, .rs-latest, .rs-added) {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+/* one width for the cross and Undo: the columns stay put */
+.rs-do {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  width: 60px;
+}
+.rs-card li.off :is(.avatar, .rs-who),
+.rs-card li.gone :is(.avatar, .rs-who, .rs-messages, .rs-latest, .rs-added) {
+  opacity: 0.5;
+}
+.rs-card li.gone .rs-title {
+  text-decoration: line-through;
+}
+/* Narrow: when the last mail came says the most. */
+@media (max-width: 760px) {
+  :is(.rs-messages, .rs-added) {
+    display: none;
+  }
 }
 
 /* an account's own picture in its marker (Settings › Accounts › Marker) */

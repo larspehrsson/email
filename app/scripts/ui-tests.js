@@ -7128,11 +7128,16 @@ describe('images', () => {
       assert.equal(await page.locator('.reader .remote-banner').count(), 0, 'the next one too');
       await page.keyboard.press('ControlOrMeta+,');
       await page.locator('.st-nav-item', { hasText: 'General' }).click();
-      await page.locator('.st-remote-senders li').first().waitFor();
-      assert.match(await page.locator('.st-remote-senders').textContent(), /lumen/i);
-      await page.locator('.st-remote-senders .link-btn').first().click();
-      await page.waitForTimeout(200);
-      assert.equal(await page.locator('.st-remote-senders li').count(), 0, 'removed');
+      const always1 = page.locator('.st-remote-always');
+      await always1.getByRole('button', { name: 'Manage…' }).click();
+      const list = page.locator('.rs-page');
+      await list.getByText('news@lumengoods.com', { exact: true }).waitFor();
+      assert.equal((await list.locator('.rs-title').textContent()).trim(), 'Lumen Goods', 'by name');
+      await list.getByRole('button', { name: 'Stop loading images from news@lumengoods.com' }).click();
+      await list.locator('li.gone').waitFor();
+      await page.keyboard.press('Escape');
+      await always1.getByText('No one yet.').waitFor();
+      assert.equal(await always1.getByRole('button').count(), 0, 'nothing to manage');
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -7166,11 +7171,109 @@ describe('images from a domain', () => {
       assert.equal(await page.locator('.reader .remote-banner').count(), 0, 'the next one too');
       await page.keyboard.press('ControlOrMeta+,');
       await page.locator('.st-nav-item', { hasText: 'General' }).click();
-      await page.locator('.st-remote-senders li').first().waitFor();
-      assert.match(await page.locator('.st-remote-senders').textContent(), /@lumengoods\.com/);
+      const always = page.locator('.st-remote-always');
+      await always.getByText('Always loaded from 1 company', { exact: true }).waitFor();
       // Turned off again: the rule stays listed, marked as not in use.
       await page.locator('.st-remote input[type=checkbox]').uncheck();
-      assert.match(await page.locator('.st-remote-senders').textContent(), /@lumengoods\.com \(off\)/);
+      await always.getByText('Always loaded from 1 company (off)', { exact: true }).waitFor();
+      await always.getByRole('button', { name: 'Manage…' }).click();
+      const company = page.locator('.rs-page section', { hasText: 'Companies' });
+      await company.getByText('lumengoods.com', { exact: true }).waitFor();
+      await company.getByText('Turned off', { exact: true }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the page opens on the click, though their mail is still being counted; the counts come in', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&imagesenders&slowsenders' });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      const manage = page.locator('.st-remote-always').getByRole('button', { name: 'Manage…' });
+      await manage.waitFor();
+      // (Within the click itself: nothing is waited for.)
+      const now = await manage.evaluate((b) => (b.click(), document.querySelectorAll('.rs-page li').length));
+      assert.equal(now, 20);
+      const bank = page.locator('.rs-page li', { hasText: 'bank.example' });
+      assert.equal(await bank.locator('.rs-messages').textContent(), '…', 'not known yet, which isn’t none');
+      await page.locator('.rs-page li', { hasText: 'Harbor Coffee' }).waitFor();
+      assert.match(await bank.locator('.rs-messages').textContent(), /^\d+$/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a long list: one line in Settings; found, taken off and put back without anything moving', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&imagesenders' });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      await page.locator('.st-remote input[type=checkbox]').check();
+      const always = page.locator('.st-remote-always');
+      await always.getByText('Always loaded from 6 companies and 14 senders', { exact: true }).waitFor();
+      assert.ok((await always.boundingBox()).height < 60, 'one line, however many');
+      const line = await always.boundingBox();
+      await always.getByRole('button', { name: 'Manage…' }).click();
+      const dialog = page.locator('.rs-page');
+      await dialog.waitFor();
+      assert.equal(await dialog.locator('li').count(), 20);
+
+      // Typing finds one (the field has the focus), by name or address.
+      await page.keyboard.type('Coffee');
+      await dialog.locator('li').nth(1).waitFor({ state: 'detached' });
+      assert.deepEqual(await dialog.locator('.rs-title').allTextContents(), ['Harbor Coffee']);
+      await page.keyboard.type('zzz');
+      await dialog.getByText('No sender or company matches.').waitFor();
+      // Esc empties the field first.
+      await page.keyboard.press('Escape');
+      await dialog.locator('li').nth(19).waitFor({ state: 'attached' });
+
+      // Sorted by a column, within each group: the newest added first, until another is clicked.
+      const companies = dialog.locator('section', { hasText: 'Companies' });
+      const column = async (name) => (await companies.locator(`li .rs-${name}`).allTextContents()).map((x) => x.trim());
+      assert.equal(await companies.locator('.rs-count').textContent(), '6');
+      const heading = (name) => dialog.locator('.rs-cols').getByRole('button', { name, exact: true });
+      assert.equal(await heading('Added').getAttribute('aria-pressed'), 'true');
+      const added = await column('title');
+      await heading('Added').click();
+      assert.deepEqual(await column('title'), added.toReversed(), 'the other way round');
+      await heading('Messages').click();
+      const counts = (await column('messages')).map((n) => Number(n.replace(',', '')));
+      assert.deepEqual(counts, counts.toSorted((a, b) => b - a), 'most mail first');
+      await heading('Name').click();
+      assert.deepEqual(await column('title'), ['airline.example', 'bakery.example', 'bank.example', 'cinema.example', 'gardens.example', 'museum.example']);
+
+      // Taken off: crossed out where it was, with Undo.
+      const bankAdded = (await column('added'))[2];
+      const third = dialog.locator('li').nth(2);
+      const next = dialog.locator('li').nth(3);
+      const at = await next.boundingBox();
+      await third.getByRole('button', { name: 'Stop loading images from bank.example' }).click();
+      await dialog.locator('li.gone').waitFor();
+      assert.deepEqual(await next.boundingBox(), at, 'the next row stays put');
+      await dialog.locator('li').nth(4).getByRole('button').click();
+      await dialog.locator('li.gone').nth(1).waitFor();
+      await third.getByRole('button', { name: 'Undo: load images from bank.example again' }).click();
+      await dialog.locator('li.gone').nth(1).waitFor({ state: 'detached' });
+      assert.equal(await companies.locator('.rs-count').textContent(), '5');
+
+      // Back to General, scrolled where it was.
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+      assert.deepEqual(await always.boundingBox(), line, 'General is where it was');
+      await always.getByText('Always loaded from 5 companies and 14 senders', { exact: true }).waitFor();
+      assert.equal(await page.locator('.st-nav-item').first().isVisible(), true, 'Settings is still open');
+      // Opened again, the one taken off is gone, the one put back there. The arrow goes back too.
+      await always.getByRole('button', { name: 'Manage…' }).click();
+      await dialog.waitFor();
+      const names = await dialog.locator('.rs-title').allTextContents();
+      assert.ok(names.includes('bank.example') && !names.includes('gardens.example'), names.join());
+      assert.equal((await dialog.locator('li', { hasText: 'bank.example' }).locator('.rs-added').textContent()).trim(), bankAdded, 'added when it first was');
+      await page.getByRole('button', { name: 'Back to General' }).click();
+      await dialog.waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);
     } finally {
       await close();

@@ -15,6 +15,8 @@ export function Avatar(props: {
   vouched?: boolean;
   /** Ask for the picture only once it's on screen (a long list that isn't virtualized). */
   lazy?: boolean;
+  /** The picture, already known (null: none): none is asked for. */
+  picture?: string | null;
 }) {
   const size = () => props.size ?? 40;
   const [seen, setSeen] = createSignal(!props.lazy);
@@ -29,7 +31,7 @@ export function Avatar(props: {
     io.observe(el);
     onCleanup(() => io.disconnect());
   });
-  const pic = () => (senderPictures() && seen() && !props.noPicture && props.addr ? senderIcon(props.addr, !!props.vouched) : null);
+  const pic = () => (props.picture !== undefined ? props.picture : senderPictures() && seen() && !props.noPicture && props.addr ? senderIcon(props.addr, !!props.vouched) : null);
   return (
     <div
       ref={el}

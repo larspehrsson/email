@@ -4,9 +4,10 @@ import { Portal } from 'solid-js/web';
 import { AiAppsSection } from './AiApps';
 import { GoogleClientNote, GoogleContactsField } from './GoogleContacts';
 import { DirectoryField } from './DirectoryField';
+import { leaveSendersPage, RemoteSenders, RemoteSendersPage, sendersPage, sendersPageEscape, sendersPageShown, setSendersPage } from './RemoteSenders';
 import { googleStatus } from '../lib/googleContacts';
 import { BrowserSignIn, SwitchToGoogle } from './AccountSignIn';
-import { attachmentSearch, domainRules, httpPictures, setAttachmentSearch, setDomainRules, setHttpPictures } from '../lib/privacy';
+import { attachmentSearch, httpPictures, setAttachmentSearch, setHttpPictures } from '../lib/privacy';
 import { chatEnter, setChatEnter, setUndoSeconds, undoSeconds, UNDO_SECONDS, type ChatEnter } from '../lib/compose';
 import { pinFavorites, setPinFavorites } from '../lib/favorites';
 import { SendSettings } from './SettingsImport';
@@ -77,6 +78,7 @@ const [open, setOpen] = createSignal(false);
 const [section, setSectionSig] = createSignal<SettingsSection>(loadPref<SettingsSection>('ui.settingsSection', 'accounts'));
 const setSection = (s: SettingsSection) => {
   setSectionSig(s);
+  setSendersPage(false);
   savePref('ui.settingsSection', s);
 };
 let returnFocus: HTMLElement | null = null;
@@ -127,6 +129,7 @@ function close() {
   setPresetMenu(false);
   setRecording(null);
   setStatus(null);
+  setSendersPage(false);
   setOpen(false);
   queueMicrotask(() => returnFocus?.focus({ preventScroll: true }));
 }
@@ -1297,7 +1300,7 @@ const CHAT_ENTER_OPTIONS: { value: ChatEnter; label: string }[] = [
 
 function GeneralSection() {
   return (
-    <div class="st-body">
+    <div class="st-body" inert={sendersPage()}>
       <SettingsGroup title={t('settings.general.language')}>
         <Field label="" class="st-field-top">
           {/* Each named in itself; choosing one starts the windows again in it. */}
@@ -1453,48 +1456,6 @@ function GeneralSection() {
   );
 }
 
-/** Senders (and "@domain"s) whose remote images always load ("Always load…" in the reader). */
-function RemoteSenders() {
-  /** The main window forgets what it read with the rule on (lib/body.ts). */
-  const removeRemoteSender = async (addr: string) => {
-    await api.setRemoteSender(addr, false);
-    broadcast('setting-changed', { name: 'remoteSenders' });
-  };
-  const [list, { refetch }] = createResource(() => api.remoteSenders().catch(() => [] as string[]));
-  return (
-    <Field label={t('settings.general.remoteImages')} class="st-field-top st-divided">
-      <div class="st-remote">
-        <Choice
-          checked={domainRules()}
-          onChange={(on) => void setDomainRules(on)}
-          label={t('settings.general.domainRules')}
-          note={t('settings.general.domainRulesNote')}
-        />
-        <Show when={(list() ?? []).length > 0} fallback={<span class="st-muted">{t('settings.general.noRemoteSenders')}</span>}>
-          <ul class="st-remote-senders">
-            <li class="st-muted">{t('settings.general.alwaysLoaded')}</li>
-            <For each={list()}>
-              {(addr) => (
-                <li>
-                  <span>
-                    {addr}
-                    <Show when={addr.startsWith('@') && !domainRules()}>
-                      <span class="st-muted" title={t('settings.general.ruleOffTitle')}>{t('settings.general.ruleOff')}</span>
-                    </Show>
-                  </span>
-                  <button class="link-btn" aria-label={t('settings.general.stopLoading', { address: addr })} onClick={() => void removeRemoteSender(addr).then(refetch)}>
-                    {t('settings.remove')}
-                  </button>
-                </li>
-              )}
-            </For>
-          </ul>
-        </Show>
-      </div>
-    </Field>
-  );
-}
-
 function NotificationsSection() {
   const [testSent, setTestSent] = createSignal(false);
   return (
@@ -1636,6 +1597,8 @@ function escapeInside(e: KeyboardEvent): boolean | null {
   if (presetMenu()) setPresetMenu(false);
   // The shortcuts' search empties first.
   else if (section() === 'keyboard' && keySearch()) setKeySearch('');
+  // Remote images' page: its search empties, then back to General.
+  else if (section() === 'general' && sendersPage()) sendersPageEscape();
   else return null;
   return true;
 }
@@ -1753,7 +1716,16 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
       </nav>
       <div class="st-pane">
         <header class="st-pane-head">
-          <Show when={section() === 'accounts' ? accountShown() : undefined} fallback={<h3>{title()}</h3>}>
+          <Show when={section() === 'accounts' ? accountShown() : undefined} fallback={
+            <Show when={section() === 'general' && sendersPage()} fallback={<h3>{title()}</h3>}>
+              <h3 class="st-sub-title">
+                <button class="icon-btn st-back" onClick={leaveSendersPage} title={title()} aria-label={t('settings.general.backToGeneral')}>
+                  <ChevronIcon />
+                </button>
+                {t('settings.general.remoteSendersTitle')}
+              </h3>
+            </Show>
+          }>
             {(a) => (
               <h3 class="st-acct-title">
                 <span class="st-acct-name" title={accountName(a())}>
@@ -1797,6 +1769,9 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
         <Switch>
           <Match when={section() === 'general'}>
             <GeneralSection />
+            <Show when={sendersPageShown()}>
+              <RemoteSendersPage />
+            </Show>
           </Match>
           <Match when={section() === 'accounts'}>
             <AccountsSection />

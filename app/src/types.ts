@@ -806,6 +806,21 @@ export interface DiskUsage {
   availableBytes: number | null;
 }
 
+/** One whose images always load: an address, or "@domain" (everyone there). */
+export interface RemoteSender {
+  addr: string;
+  /** When the rule was added. */
+  added: number;
+  /** As its newest message gives it; none for a domain. */
+  name: string | null;
+  /** How many messages here are from it. */
+  messages: number;
+  /** The newest one's date. */
+  latest: number | null;
+  /** The company's logo, if one is kept (a data: URL). */
+  icon: string | null;
+}
+
 export interface AccountStorage {
   accountId: number;
   messages: number;
@@ -1135,7 +1150,7 @@ export interface CommandMap {
   unsubscribe: { args: { id: number; method: UnsubscribeMethod }; ret: UnsubscribeOutcome };
   unsubscribe_counts: { args: { id: number }; ret: ListCounts };
   answer_invite: { args: { id: number; answer: InviteAnswer; delaySecs: number }; ret: SendQueued };
-  remote_senders: { args: undefined; ret: string[] };
+  remote_senders: { args: { mail: boolean }; ret: RemoteSender[] };
   domain_rules: { args: undefined; ret: boolean };
   set_domain_rules: { args: { on: boolean }; ret: void };
   settings_file: { args: { ui: Record<string, unknown> }; ret: SettingsSaved };
@@ -1145,7 +1160,7 @@ export interface CommandMap {
   set_http_pictures: { args: { on: boolean }; ret: void };
   attachment_search: { args: undefined; ret: boolean };
   set_attachment_search: { args: { on: boolean }; ret: void };
-  set_remote_sender: { args: { addr: string; on: boolean }; ret: void };
+  set_remote_sender: { args: { addr: string; on: boolean; added: number | null }; ret: void };
   update_password: { args: { accountId: number; password: string }; ret: void };
   change_smtp_server: { args: { accountId: number; host: string | null; port: number | null }; ret: void };
   set_keep_attachments: { args: { accountId: number; keep: boolean }; ret: void };

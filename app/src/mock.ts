@@ -933,7 +933,7 @@ export function createMockBackend(): Backend {
     const a = addr.toLowerCase();
     if (remoteSenders.has(a)) return true;
     const host = a.split('@')[1] ?? '';
-    return domainRules && [...remoteSenders].some((r) => r.startsWith('@') && (host === r.slice(1) || host.endsWith(`.${r.slice(1)}`)));
+    return domainRules && [...remoteSenders.keys()].some((r) => r.startsWith('@') && (host === r.slice(1) || host.endsWith(`.${r.slice(1)}`)));
   };
   /** Settings › General › Privacy: "Always load…" can cover everyone at a domain */
   let domainRules = false;
@@ -950,7 +950,39 @@ export function createMockBackend(): Backend {
   };
   const idSave = (l: Identity[]) => localStorage.setItem('mock.identities', JSON.stringify(l));
   /** "Always from this sender": lowercase addresses */
-  const remoteSenders = new Set<string>();
+  const remoteSenders = new Map<string, number>();
+  const SENDER_NAMES: Record<string, string> = {
+    'news@books.example': 'The Corner Bookshop',
+    'orders@shop.example': 'Shop Orders',
+    'jane.doe@example.org': 'Jane Doe',
+    'tickets@theater.example': 'City Theater',
+    'hello@coffee.example': 'Harbor Coffee',
+    'updates@school.example': 'Elm Street School',
+    'team@library.example': 'Town Library',
+    'digest@recipes.example': 'Weeknight Recipes',
+    'offers@hotel.example': 'Lakeside Hotel',
+    'photos@family.example': 'Family Photos',
+    'club@runners.example': 'Sunday Runners',
+    'care@clinic.example': 'Green Clinic',
+    'weekly@science.example': 'Science Weekly',
+    'info@townhall.example': 'Town Hall',
+  };
+  /** The logos kept for some of them. */
+  const SENDER_LOGOS: Record<string, [string, string]> = {
+    'airline.example': ['#0b5cad', '✈'],
+    'bakery.example': ['#b4632d', 'B'],
+    'cinema.example': ['#8e1f3b', '★'],
+    'museum.example': ['#2b2b2b', 'M'],
+    'coffee.example': ['#5b3a29', 'H'],
+    'books.example': ['#1f6f5c', '§'],
+  };
+  // `?imagesenders`: a long list of them (Settings › General › Remote images).
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('imagesenders')) {
+    const SAMPLE: string[] = [];
+    for (const d of ['airline.example', 'bakery.example', 'bank.example', 'cinema.example', 'gardens.example', 'museum.example']) SAMPLE.push(`@${d}`);
+    SAMPLE.push(...Object.keys(SENDER_NAMES));
+    SAMPLE.forEach((a, i) => remoteSenders.set(a, Math.floor(Date.now() / 1000) - ((i * 7) % 20) * 5 * 86400 - 3600));
+  }
   /** resolves a pending mock browser sign-in as cancelled */
   let signInCancel: (() => void) | null = null;
   /** accounts downloading whole messages (Settings › Accounts › Offline) */
@@ -3587,7 +3619,7 @@ export function createMockBackend(): Backend {
       await sleep(3);
       const m = byId.get(id);
       if (!m) throw 'This message has no sender.';
-      remoteSenders.add(m.fromAddr.toLowerCase());
+      remoteSenders.set(m.fromAddr.toLowerCase(), Math.floor(Date.now() / 1000));
       return m.fromAddr;
     },
     async allow_remote_domain({ id }) {
@@ -3596,7 +3628,7 @@ export function createMockBackend(): Backend {
       const d = m && senderDomainOf(m.fromAddr);
       if (!domainRules) throw 'Rules for everyone at a domain are off: allow this sender instead.';
       if (!d) throw 'Anyone can have an address there: allow this sender instead.';
-      remoteSenders.add(`@${d}`);
+      remoteSenders.set(`@${d}`, Math.floor(Date.now() / 1000));
       return `@${d}`;
     },
     async domain_rules() {
@@ -3663,13 +3695,28 @@ export function createMockBackend(): Backend {
       await sleep(3);
       attachmentSearch = on;
     },
-    async remote_senders() {
-      await sleep(3);
-      return [...remoteSenders].sort();
+    async remote_senders({ mail }) {
+      // `?slowsenders`: their mail takes a while to count.
+      await sleep(mail && new URLSearchParams(location.search).has('slowsenders') ? 1500 : 3);
+      return [...remoteSenders.keys()].sort().map((addr, i) => {
+        const domain = addr.slice(addr.indexOf('@') + 1);
+        const from = [...byId.values()].filter((m) => (addr.startsWith('@') ? m.fromAddr.toLowerCase().endsWith(addr) : m.fromAddr.toLowerCase() === addr));
+        const newest = from.reduce<(typeof from)[number] | null>((a, m) => (!a || m.date > a.date ? m : a), null);
+        const logo = SENDER_LOGOS[domain];
+        const svg = logo && `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${logo[0]}"/><text x="32" y="44" font-family="sans-serif" font-size="34" font-weight="700" text-anchor="middle" fill="#fff">${logo[1]}</text></svg>`;
+        return {
+          addr,
+          added: remoteSenders.get(addr)!,
+          name: !mail || addr.startsWith('@') ? null : (newest?.fromName ?? SENDER_NAMES[addr] ?? null),
+          messages: !mail ? 0 : from.length || ((i * 37) % 11) * 19 + 1,
+          latest: !mail ? null : newest?.date ?? Math.floor(Date.now() / 1000) - (i * i * 2 + 1) * 86400,
+          icon: svg ? `data:image/svg+xml;utf8,${encodeURIComponent(svg)}` : null,
+        };
+      });
     },
-    async set_remote_sender({ addr, on }) {
+    async set_remote_sender({ addr, on, added }) {
       await sleep(3);
-      if (on) remoteSenders.add(addr.toLowerCase());
+      if (on) remoteSenders.set(addr.toLowerCase(), added ?? Math.floor(Date.now() / 1000));
       else remoteSenders.delete(addr.toLowerCase());
     },
     async set_allow_remote({ id, allow }) {
