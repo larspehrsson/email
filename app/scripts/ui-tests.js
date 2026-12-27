@@ -1266,6 +1266,34 @@ describe('reader', () => {
     }
   });
 
+  for (const [what, label, title] of [
+    ['a template as tall as the window (height: 100vh)', 'a template as tall as the window', 'Your books are due'],
+    ['a page sized to 100%, with a margin,', 'a page sized to 100%', 'Your tickets are here'],
+  ])
+    for (const threaded of [false, true])
+      test(`${what} settles: the message doesn't grow for ever (${threaded ? 'conversations' : 'messages'})`, async () => {
+        const { page, errors, close } = await open({ threaded, query: '&picture' });
+        try {
+          await page.locator('.folder-layer .row', { hasText: label }).first().click();
+          const frame = page.frameLocator('.card-frame').first();
+          await frame.locator('h1', { hasText: title }).waitFor();
+          await page.waitForTimeout(500);
+          // Its height, ten times over a second: the same each time.
+          const heights = [];
+          for (let i = 0; i < 10; i++) {
+            heights.push(await page.locator('.card-frame').first().evaluate((f) => f.offsetHeight));
+            await page.waitForTimeout(100);
+          }
+          assert.equal(new Set(heights).size, 1, `the frame's height: ${heights}`);
+          // All of it is in the frame, down to the end of its last line.
+          const cut = await page.locator('.card-frame').first().evaluate((f) => f.contentDocument.querySelector('.under').getBoundingClientRect().bottom - f.clientHeight);
+          assert.ok(cut <= 0, `the last line ends in the frame (${cut} px under it)`);
+          assert.deepEqual(errors, []);
+        } finally {
+          await close();
+        }
+      });
+
   test('in a conversation, a picture at its actual size widens its card; the pane scrolls sideways', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&picture' });
     try {
