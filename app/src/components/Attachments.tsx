@@ -2,6 +2,7 @@ import { createEffect, createMemo, createResource, createRoot, createSignal, For
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Attachment } from '../api';
 import { fmtSize } from '../lib/format';
+import { phone } from '../lib/phone';
 import { showToast } from './Toast';
 import { ChevronIcon, CloudIcon, DownloadIcon, FileIcon, ImageIcon } from './Icons';
 import { contextMenuOpen, openContextMenu, type MenuItem } from './ContextMenu';
@@ -37,13 +38,13 @@ export { ToastHost as AttachmentToast } from './Toast';
 // ------------------------------------------------------------- actions (shared busy state)
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() || p;
-type Action = 'open' | 'save';
+type Action = 'open' | 'save' | 'drag';
 /** "msgId:index" -> running action; shared so the chip and the popover agree. */
 const [busy, setBusy] = createStore<Record<string, Action | undefined>>({});
 const [savingAll, setSavingAll] = createStore<Record<number, boolean>>({});
 const key = (messageId: number, a: Attachment) => `${messageId}:${a.index}`;
 
-async function runAttachment(messageId: number, a: Attachment, action: Action) {
+async function runAttachment(messageId: number, a: Attachment, action: 'open' | 'save') {
   const k = key(messageId, a);
   if (busy[k]) return;
   if (action === 'open' && !a.openable) action = 'save';
@@ -134,12 +135,32 @@ function attachmentMenu(e: MouseEvent, messageId: number, a: Attachment, saveFir
   openContextMenu(e, items, about);
 }
 
+/** The mouse dragging an attachment's chip out: its file goes along (`drag_out.rs`), once it's
+ *  here. */
+async function dragAttachment(messageId: number, a: Attachment) {
+  const k = key(messageId, a);
+  if (busy[k]) return;
+  setBusy(k, 'drag');
+  try {
+    // Let go while it was still downloading: it's here for the next time.
+    if (!(await api.dragAttachment(messageId, a.index)) && !a.downloaded) showToast({ kind: 'ok', text: t('attachmentChips.dragAgain', { name: a.name }) });
+  } catch (e) {
+    showToast({ kind: 'error', text: errorMessage(e) });
+  } finally {
+    setBusy(k, undefined);
+  }
+}
+
+/** Pressed on a chip: moved this far (px) with the button down, it's a drag, not a click. */
+const DRAG_FROM = 5;
+
 function Chip(props: { messageId: number; a: Attachment; match?: boolean }) {
   const b = () => busy[key(props.messageId, props.a)];
   const tip = () =>
     [
       `${props.a.name} · ${sizeLabel(props.a)}`,
       props.a.openable ? t('attachmentChips.tipOpen') : t('attachmentChips.tipSave'),
+      phone() ? '' : t('attachmentChips.tipDrag'),
       !props.a.downloaded ? t('attachmentChips.tipRemote') : '',
       props.match ? t('attachmentChips.tipMatch') : '',
     ]
@@ -153,6 +174,29 @@ function Chip(props: { messageId: number; a: Attachment; match?: boolean }) {
   /** The ▾ is a toggle: a press while its own menu is open closes the menu (the menu's
    *  outside-press does that), and the click that follows doesn't open it again. */
   let wasOpen = false;
+  /** It was dragged since it was pressed: letting go of it there isn't a click. */
+  let dragged = false;
+  const pressed = (e: PointerEvent) => {
+    dragged = false;
+    // (A finger scrolls.)
+    if (e.button !== 0 || e.pointerType === 'touch' || phone()) return;
+    const move = (m: PointerEvent) => {
+      if (Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < DRAG_FROM) return;
+      over();
+      // (Let go outside the window, unseen.)
+      if (!(m.buttons & 1)) return;
+      dragged = true;
+      void dragAttachment(props.messageId, props.a);
+    };
+    const over = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', over);
+      window.removeEventListener('pointercancel', over);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', over);
+    window.addEventListener('pointercancel', over);
+  };
   // Split in two: the chip opens it; the ▾ at its end, after a line, has the rest, saving
   // first. Both are always there, so what a click does doesn't depend on hovering.
   return (
@@ -163,7 +207,11 @@ function Chip(props: { messageId: number; a: Attachment; match?: boolean }) {
       aria-disabled={!!b()}
       aria-label={t(props.a.openable ? 'attachmentChips.openNamed' : 'attachmentChips.saveNamed', { name: props.a.name, size: fmtSize(props.a.size) })}
       title={tip()}
-      onClick={() => void runAttachment(props.messageId, props.a, 'open')}
+      onPointerDown={pressed}
+      onClick={() => {
+        if (dragged) dragged = false;
+        else void runAttachment(props.messageId, props.a, 'open');
+      }}
       onContextMenu={(e) => attachmentMenu(e, props.messageId, props.a)}
       onKeyDown={(e) => {
         if (saveKey(e) || e.key === 'Enter' || e.key === ' ') {
@@ -206,7 +254,8 @@ function Chip(props: { messageId: number; a: Attachment; match?: boolean }) {
 
 /**
  * A message's attachments, under its header: one chip per file with its name and size. A click
- * opens it (or saves one that can't be opened); right-click for Open, Save to Downloads,
+ * opens it (or saves one that can't be opened), dragging it out copies it to a folder or another
+ * program; right-click for Open, Save to Downloads,
  * Save As…, and for several Open All / Save All. Clicks don't reach the header (which toggles
  * conversation cards).
  */

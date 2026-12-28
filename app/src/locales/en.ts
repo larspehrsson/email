@@ -1344,8 +1344,11 @@ export const en = {
     /** A chip's tooltip, line by line. */
     tipOpen: 'Click to open · ▾ to save',
     tipSave: "Click to save: this file type can't be opened directly",
+    tipDrag: 'Drag it to a folder, or another app, to copy it there',
     tipRemote: 'Will be downloaded from the server',
     tipMatch: 'Has a word you searched for',
+    /** Let go of before it was downloaded. */
+    dragAgain: '{name} is downloaded now: drag it again.',
     /** A chip, for screen readers: {size} like "1.2 MB". */
     openNamed: 'Open {name}, {size}',
     saveNamed: 'Save {name}, {size}',

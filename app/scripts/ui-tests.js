@@ -7396,6 +7396,89 @@ describe('attachments, one', () => {
     return chips;
   }
 
+  test('dragged with the mouse, a chip hands its file to the system: it isn’t opened, and a press alone still opens it', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      page.setDefaultTimeout(8000);
+      const chip = (await withChips(page, 2, true)).first();
+      const name = (await chip.locator('.att-chip-name').textContent()).trim();
+      const dragged = () => page.evaluate(() => window.__dragged ?? []);
+      const busy = () => chip.getAttribute('aria-disabled');
+      // What a click on it does: counted, as the browser opens no file.
+      await page.evaluate(() => {
+        window.__spins = 0;
+        new MutationObserver(() => (window.__spins += document.querySelectorAll('.reader .att-chip.busy').length)).observe(document.querySelector('.reader .att-chips'), { subtree: true, attributes: true, attributeFilter: ['class'] });
+      });
+      const b = await chip.boundingBox();
+      const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+      const settled = async () => {
+        await page.waitForTimeout(150);
+        await page.waitForFunction(() => !document.querySelector('.reader .att-chip.busy'));
+      };
+      // It's here by the first drag (else it's downloaded first).
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 3, y + 1);
+      assert.deepEqual(await dragged(), [], 'not from a hand that shakes');
+      await page.mouse.move(x + 12, y + 30, { steps: 4 });
+      await page.waitForFunction(() => window.__dragged?.length === 1);
+      await page.mouse.up();
+      await settled();
+      assert.deepEqual(await dragged(), [name], 'once');
+      // Dragged and let go on the chip itself: not a click.
+      let spins = await page.evaluate(() => window.__spins);
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 14, y, { steps: 3 });
+      await page.mouse.move(x, y, { steps: 3 });
+      await page.mouse.up();
+      await settled();
+      assert.equal((await dragged()).length, 2);
+      const forDrag = (await page.evaluate(() => window.__spins)) - spins;
+      assert.equal(await busy(), 'false');
+      // The right button's is the menu's; and the next click opens it again.
+      await page.mouse.click(x, y, { button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      await page.keyboard.press('Escape');
+      spins = await page.evaluate(() => window.__spins);
+      await chip.click();
+      await page.waitForTimeout(20);
+      await settled();
+      assert.ok((await page.evaluate(() => window.__spins)) > spins && forDrag > 0, 'opened');
+      assert.equal((await dragged()).length, 2);
+      assert.match(await chip.getAttribute('title'), /Drag it to a folder/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('an attachment still on the server, let go before it was here: it says to drag it again', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      page.setDefaultTimeout(8000);
+      await withChips(page, 1, true);
+      const rows = page.locator('.folder-layer .row');
+      const remote = page.locator('.reader .att-chip:has(.att-cloud)').first();
+      for (let k = 0; k < 30 && !(await remote.count()); k++) {
+        await rows.nth(k).click();
+        await page.waitForTimeout(250);
+      }
+      const name = (await remote.locator('.att-chip-name').textContent()).trim();
+      await page.evaluate(() => (window.__letGo = true));
+      const b = await remote.boundingBox();
+      await page.mouse.move(b.x + 30, b.y + 10);
+      await page.mouse.down();
+      await page.mouse.move(b.x + 60, b.y + 60, { steps: 4 });
+      await page.waitForFunction(() => document.querySelector('.reader .att-chip.busy .spinner'), null, { timeout: 2000 });
+      await page.mouse.up();
+      await page.locator('.toast', { hasText: `${name} is downloaded now: drag it again.` }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a chip is split: the chip opens it, its ▾ (always there) has the menu, saving first', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

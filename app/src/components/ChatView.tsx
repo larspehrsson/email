@@ -1113,7 +1113,7 @@ export function ChatView(props: {
   const bubbleMenu = useRowMenu();
 
   let chatEl!: HTMLDivElement;
-  onMount(() => onCleanup(onFileDropOn(chatEl, setDropping, addFiles)));
+  onMount(() => onCleanup(onFileDropOn(chatEl, '.chat-box', setDropping, addFiles)));
 
   return (
     <div class="chat" classList={{ dropping: dropping() }} ref={chatEl} data-drop={t('composer.dropFiles')}>
