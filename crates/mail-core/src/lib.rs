@@ -2460,6 +2460,10 @@ impl Core {
                 self.store.insert_local_copy(account.id, folder.id, &raw, id)?
             };
             message_id = Some(copy);
+            // (Its upload waits for this row.)
+            if let Some(s) = self.running.lock().unwrap().get(&account.id).filter(|_| later) {
+                s.wake_sender();
+            }
             if let Some(before) = before.filter(|_| later) {
                 self.replaced(before, copy, folder.id)?;
             }
