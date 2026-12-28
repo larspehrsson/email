@@ -15822,13 +15822,314 @@ describe('on a phone', () => {
     }
   });
 
+  /** A finger on `page`: `down`, `to` (in steps, as a finger goes), `up`; `off`: the system took it. */
+  const finger = async (page, context) => {
+    const touch = await context.newCDPSession(page);
+    const send = (type, x, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: x == null ? [] : [{ x, y }] });
+    let at;
+    return {
+      down: (x, y) => send('touchStart', ...(at = [x, y])),
+      async to(dx, dy = 0) {
+        for (let i = 1; i <= 10; i++) await send('touchMove', at[0] + (dx * i) / 10, at[1] + (dy * i) / 10);
+      },
+      up: () => send('touchEnd'),
+      off: () => send('touchCancel'),
+    };
+  };
+  /** The list's rows, and one swiped by `dx` (from its middle, or `from` the left) and kept there. */
+  const swiping = async (page, context) => {
+    page.setDefaultTimeout(8000); // so a wait that fails is named
+    const f = await finger(page, context);
+    const rows = page.locator('.list-scroll .row[data-id]:visible');
+    const byId = (id) => page.locator(`.list-scroll .row[data-id="${id}"]:visible`);
+    const idAt = (i) => rows.nth(i).getAttribute('data-id');
+    return {
+      ...f,
+      rows,
+      byId,
+      idAt,
+      async swipe(id, dx, { dy = 0, from } = {}) {
+        const b = await byId(id).boundingBox();
+        await f.down(from ?? b.x + b.width / 2, b.y + b.height / 2);
+        await f.to(dx, dy);
+      },
+      /** How far the row's text is from its place. */
+      off_: (id) => byId(id).evaluate((e) => Math.round(new DOMMatrix(getComputedStyle(e.querySelector('.row-inner')).transform).m41)),
+      still: () => page.waitForFunction(() => !document.querySelector('.row.swiped')),
+      gone: (id) => page.waitForFunction((i) => !document.querySelector(`.list-scroll .row[data-id="${i}"]`), id),
+      toast: (text) => page.locator('.toast', { hasText: text }).waitFor(),
+    };
+  };
+
+  for (const platform of ['android', 'ios']) {
+    test(`a message swiped left is deleted, swiped right it's moved (${platform})`, async () => {
+      const { page, errors, context, close } = await open({ threaded: false, query: '&many', viewport: PHONE, platform });
+      try {
+        await listOnTop(page);
+        const s = await swiping(page, context);
+        const [id, next] = [await s.idAt(2), await s.idAt(3)];
+        const strip = s.byId(id).locator('.swipe');
+        const enough = () => strip.evaluate((e) => e.classList.contains('enough'));
+
+        // Not far enough, or back again: nothing's done.
+        await s.swipe(id, -90);
+        assert.equal(await s.off_(id), -90, 'it goes along with the finger');
+        assert.equal(await s.off_(next), 0, 'alone');
+        assert.equal(await strip.innerText(), 'Delete');
+        assert.equal(Math.round((await strip.boundingBox()).width), 90, 'where the row was');
+        assert.equal(await enough(), false);
+        await s.up();
+        await s.still();
+        await s.swipe(id, -200);
+        assert.equal(await enough(), true);
+        await s.to(-30);
+        assert.equal(await enough(), false);
+        await s.up();
+        await s.still();
+        // The system takes the finger (a call comes in): neither.
+        await s.swipe(id, -200);
+        await s.off();
+        await s.still();
+        assert.equal(await s.idAt(2), id);
+        assert.equal(await page.locator('.toast').count(), 0);
+
+        // Far enough: gone, the next in its place, and Undo has it back.
+        await s.swipe(id, -170);
+        await s.up();
+        await s.gone(id);
+        assert.equal(await s.idAt(2), next);
+        await s.toast('Deleted');
+        await page.locator('.toast button', { hasText: 'Undo' }).tap();
+        await s.byId(id).waitFor();
+        assert.equal(await s.idAt(2), id);
+
+        // Right: the folders, without the keyboard over them. A tap beside only closes them, as Back does.
+        const picker = page.locator('.move-picker');
+        await s.swipe(id, 170);
+        assert.equal(await strip.innerText(), 'Move to…');
+        await s.up();
+        await picker.waitFor();
+        await s.still();
+        assert.equal(await picker.locator('input:focus').count(), 0);
+        const first = await s.rows.first().boundingBox();
+        await page.touchscreen.tap(60, first.y + first.height / 2);
+        await picker.waitFor({ state: 'detached' });
+        await s.swipe(id, 170);
+        await s.up();
+        await picker.waitFor();
+        await page.goBack();
+        await picker.waitFor({ state: 'detached' });
+        assert.equal(await s.idAt(2), id, 'not moved');
+        await s.swipe(id, 170);
+        await s.up();
+        await picker.locator('.mp-row', { hasText: 'Receipts' }).tap();
+        await s.gone(id);
+        await s.toast('Moved to Receipts');
+
+        // Several quickly, each while the one before still slides out: every one of them.
+        const three = [await s.idAt(1), await s.idAt(2), await s.idAt(3)];
+        const fourth = await s.idAt(4);
+        for (const one of three) {
+          await s.swipe(one, -170);
+          await s.up();
+        }
+        for (const one of three) await s.gone(one);
+        await page.waitForTimeout(400);
+        assert.equal(await s.idAt(1), fourth);
+        assert.equal(await page.locator('.row.swiped').count(), 0);
+        assert.equal(await page.locator('.app.phone-reading').count(), 0, 'no message was opened');
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+  }
+
+  test('a swipe starts in from the edge and sideways; the list still scrolls and is pulled', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, query: '&many', viewport: PHONE, platform: 'android' });
+    try {
+      await listOnTop(page);
+      const s = await swiping(page, context);
+      const list = page.locator('.folder-layer .list-scroll');
+      const id = await s.idAt(5);
+      const swiped = () => page.locator('.row.swiped').count();
+      // From the edges the system goes Back.
+      await s.swipe(id, 170, { from: 6 });
+      assert.equal(await swiped(), 0);
+      await s.up();
+      await s.swipe(id, -170, { from: PHONE.width - 6 });
+      assert.equal(await swiped(), 0);
+      await s.up();
+      // Up, and a little sideways: it scrolls.
+      await s.swipe(id, -60, { dy: -200 });
+      assert.equal(await swiped(), 0);
+      await page.waitForTimeout(200); // (at rest, so it doesn't coast on)
+      await s.up();
+      await page.waitForFunction(() => document.querySelector('.folder-layer .list-scroll').scrollTop > 100);
+      await list.evaluate((e) => (e.scrollTop = 0));
+      await page.waitForTimeout(300);
+      // Pulled down, then on sideways: still the pull, and no swipe too.
+      await s.swipe(id, 0, { dy: 170 });
+      await s.to(200, 170);
+      assert.equal(await swiped(), 0);
+      assert.equal(await page.locator('.folder-layer .pull-disc').evaluate((e) => e.classList.contains('enough')), true);
+      await s.off();
+      // Swiped, then on down: still the swipe.
+      await s.swipe(id, -170);
+      await s.to(-170, 150);
+      assert.equal(await swiped(), 1);
+      assert.equal(await page.locator('.folder-layer .pull-disc').evaluate((e) => e.classList.contains('held')), false);
+      // Drawn anew under the finger, as when mail comes in: still the swipe, and it's done.
+      await s.byId(id).locator('.row-inner').evaluate((e) => e.replaceWith(e.cloneNode(true)));
+      await s.to(-180, 20);
+      assert.equal(await s.off_(id), -180);
+      await s.up();
+      await s.gone(id);
+      await s.toast('Deleted');
+      // The core can't do it: the message is back, and it says why.
+      await page.evaluate(() => (window.__failActions = 'The mail server refused it.'));
+      const other = await s.idAt(1);
+      await s.swipe(other, -170);
+      await s.up();
+      await s.toast('The mail server refused it.');
+      await s.byId(other).waitFor();
+      assert.equal(await s.idAt(1), other);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('what a swipe does is chosen in Settings › General, on a phone', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, query: '&many', viewport: PHONE, platform: 'android' });
+    try {
+      await listOnTop(page);
+      const s = await swiping(page, context);
+      const pick = async (way, what) => {
+        await page.locator('.phone-tab').last().tap();
+        await page.locator('.st-nav-item', { hasText: 'General' }).tap();
+        const field = page.locator('.st-field', { hasText: way });
+        await field.scrollIntoViewIfNeeded();
+        await choose(field.locator('.st-swipe'), what);
+        await page.goBack();
+        await page.goBack();
+        await page.locator('.st-nav-item').first().waitFor({ state: 'detached' });
+      };
+      await page.locator('.phone-tab').last().tap();
+      await page.locator('.st-nav-item', { hasText: 'General' }).tap();
+      assert.deepEqual(await page.locator('.st-swipe').allInnerTexts(), ['Delete', 'Move to…']);
+      await page.goBack();
+      await page.goBack();
+
+      const id = await s.idAt(1);
+      await pick('Swipe left', 'Nothing');
+      await s.swipe(id, -170);
+      assert.equal(await page.locator('.row.swiped').count(), 0);
+      await s.up();
+
+      await pick('Swipe right', 'Mark read / unread');
+      const unread = () => s.byId(id).evaluate((e) => e.classList.contains('unread') || !!e.querySelector('.unread'));
+      const was = await unread();
+      await s.swipe(id, 170);
+      const says = was ? 'Mark as read' : 'Mark as unread';
+      assert.equal(await s.byId(id).locator('.swipe').innerText(), says);
+      // Also while it slides back, done by then.
+      await page.evaluate(() => {
+        window.__said = new Set();
+        new MutationObserver(() => window.__said.add(document.querySelector('.swipe-does')?.textContent ?? '')).observe(document.querySelector('.folder-layer .list-scroll'), { subtree: true, childList: true, characterData: true, attributes: true });
+      });
+      await s.up();
+      await s.still();
+      assert.deepEqual(await page.evaluate(() => [...window.__said].filter(Boolean)), [says]);
+      await page.waitForTimeout(100);
+      assert.equal(await unread(), !was);
+      assert.equal(await s.idAt(1), id, 'it stays');
+
+      await pick('Swipe right', 'Snooze…');
+      await s.swipe(id, 170);
+      await s.up();
+      await page.locator('.snooze-menu .vm-item', { hasText: 'Tomorrow' }).first().tap();
+      await s.byId(id).locator('.snooze-mark').waitFor();
+
+      await pick('Swipe right', 'Archive');
+      await s.swipe(id, 170);
+      await s.up();
+      await s.gone(id);
+      await s.toast('Archived');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+    const wide = await open({ threaded: false });
+    try {
+      await wide.page.keyboard.press('Meta+,');
+      await wide.page.locator('.st-nav-item', { hasText: 'General' }).click();
+      await wide.page.locator('.st-undo-send').waitFor();
+      assert.equal(await wide.page.locator('.st-swipe').count(), 0);
+    } finally {
+      await wide.close();
+    }
+  });
+
+  test('swiped in Trash it asks first; a conversation goes whole; a search result stays', async () => {
+    const { page, errors, context, close } = await open({ threaded: true, viewport: PHONE, platform: 'android' });
+    try {
+      await listOnTop(page);
+      const s = await swiping(page, context);
+      // The first of more than one message.
+      const id = await page.locator('.folder-layer .row[data-id]', { has: page.locator('.thread-count') }).first().getAttribute('data-id');
+      const n = Number(await s.byId(id).locator('.thread-count').innerText());
+      assert.ok(n > 1);
+      await s.swipe(id, -170);
+      await s.up();
+      await s.gone(id);
+      await s.toast('Deleted');
+      assert.match(await page.locator('.toast').innerText(), /Deleted \d+ messages/);
+
+      await toFolder(page, 'Trash');
+      await page.waitForTimeout(300);
+      await listOnTop(page);
+      const old = await s.idAt(0);
+      const swipe = async () => {
+        await s.swipe(old, -170);
+        assert.equal(await s.byId(old).locator('.swipe').innerText(), 'Delete forever');
+        await s.up();
+        await page.locator('.modal.confirm').waitFor();
+        assert.match(await page.locator('.modal.confirm').innerText(), /forever\?/);
+      };
+      await swipe();
+      await s.still();
+      await page.locator('.modal.confirm .btn', { hasText: 'Cancel' }).tap();
+      assert.equal(await s.idAt(0), old);
+      await swipe();
+      await page.locator('.modal.confirm .btn.danger, .modal.confirm .btn.primary').tap();
+      await s.gone(old);
+
+      // Found by a search, it's done as well; the row slides back, and the results are looked up anew.
+      await toFolder(page, 'Inbox');
+      await page.locator('.search-bar input').first().fill('invoice');
+      await page.waitForTimeout(700);
+      const found = await s.idAt(0);
+      await page.waitForFunction(() => !document.querySelector('.toast'));
+      await s.swipe(found, -170);
+      await s.up();
+      await s.still();
+      await s.toast('Deleted');
+      await s.gone(found);
+      assert.equal(await page.locator('.app.phone-reading').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   for (const platform of ['android', 'ios']) {
     test(`a folder pulled down is checked, alone (${platform}); the rows stay where they are`, async () => {
       const { page, errors, context, close } = await open({ threaded: false, query: '&many', viewport: PHONE, platform });
       try {
         await listOnTop(page);
         const touch = await context.newCDPSession(page);
-        const at = (type, x, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+        const at = (type, x, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: /End|Cancel/.test(type) ? [] : [{ x, y }] });
         const list = page.locator('.folder-layer .list-scroll');
         const box = await list.boundingBox();
         const x = box.x + box.width / 2;
@@ -15894,7 +16195,7 @@ describe('on a phone', () => {
         await page.waitForTimeout(300);
         await pull(60, 150);
         assert.ok((await out()) <= 0);
-        await at('touchEnd');
+        await at('touchCancel');
         assert.equal((await checks()).length, 2);
 
         // No way to the server: it says so.

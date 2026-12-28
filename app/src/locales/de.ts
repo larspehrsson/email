@@ -266,6 +266,11 @@ export const de = {
       chatEnterSendNote: 'Umschalt+Eingabe beginnt eine neue Zeile.',
       /** {keys}: ⌘↵ (Ctrl+Enter elsewhere). */
       chatEnterLineNote: '{keys} sendet die Nachricht, wie im Editor.',
+      swiping: 'Über eine Nachricht wischen',
+      swipeLeft: 'Nach links wischen',
+      swipeRight: 'Nach rechts wischen',
+      swipeNothing: 'Nichts',
+      swipeNote: 'In der Nachrichtenliste. Wenn Sie früh loslassen oder zurückwischen, passiert nichts.',
       emailLinks: 'E-Mail-Links',
       defaultApp: 'Standard-E-Mail-Programm',
       inSystemSettings: 'Stellen Sie es in den Einstellungen Ihres Systems ein.',

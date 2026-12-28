@@ -24,6 +24,8 @@ export const SETTINGS_KEYS: string[] = [
   'ui.senderPane',
   'ui.conversationScope',
   'ui.includeTrash',
+  'ui.swipeLeft',
+  'ui.swipeRight',
   'ui.searchScope',
   'ui.searchIn',
   'ui.searchTrash',

@@ -6,6 +6,7 @@ import { readAhead } from '../lib/body';
 import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
 import { PullRefresh } from './PullRefresh';
+import { useRowSwipe } from './RowSwipe';
 import { fmtWake } from './Snooze';
 import { clock, dayStart, fmtNum, fmtSendAt, fmtSize, longDate, rowDate } from '../lib/format';
 import {
@@ -69,6 +70,7 @@ import {
 } from '../state';
 import { platform } from '../lib/platform';
 import { phone } from '../lib/phone';
+import type { SwipeDoes } from '../lib/swipe';
 import { ChevronIcon, ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, ShieldAlertIcon, StarFilledIcon, TrashIcon } from './Icons';
 import { confirmDialog, useRowMenu, type ActionTarget } from './Actions';
 import { pickedInfo, pickedTarget, pickedTargetShown, type Picked, type PickedRows } from './MultiPane';
@@ -839,6 +841,13 @@ export function MessageList(props: {
     e.preventDefault();
     e.stopPropagation();
     const several = multiPicked() && picked().has(it.id);
+    const { id, shown, ready } = rowTarget(it, several);
+    rowMenu.open(e, el, shown, messageItems(id, threaded && !props.search && !several ? (it as ThreadSummary) : null, !several), ready);
+    setMenuRow(it.id);
+  }
+  /** What an action chosen for a row (or, `several`, all those picked) is done to: `shown` at
+   *  once, for what the menu says; `ready` once its messages are in (none: they all are). */
+  function rowTarget(it: MessageSummary | ThreadSummary, several: boolean) {
     const items = several ? [...picked()] : [it.id];
     const id = threaded ? (it as ThreadSummary).latestMessageId : it.id;
     const toTarget = (i: Picked): ActionTarget => {
@@ -880,9 +889,86 @@ export function MessageList(props: {
       snoozedUntil: null,
       ...(several ? { forwardAll: () => {} } : {}),
     };
-    rowMenu.open(e, el, shown, messageItems(id, threaded && !props.search && !several ? (it as ThreadSummary) : null, !several), ready);
-    setMenuRow(it.id);
+    return { id, shown, ready };
   }
+
+  // ---- a row swiped, on a phone
+
+  const folderOf = (it: Item) => (search ? folderById((it as MessageSummary).folderId) : props.folder);
+  const rowOf = (id: number) => model.row(model.indexOfId(id));
+  let swiping: ReturnType<typeof rowTarget> | null = null;
+  /** Its row goes off the list for it. Results stay where they are (as they still match), and so
+   *  does what's asked about first. */
+  const leaves = (does: SwipeDoes, id: number) => {
+    const it = rowOf(id);
+    const role = it && folderOf(it)?.role;
+    return !!it && !search && (does === 'archive' || does === 'spam' || (does === 'delete' && role !== 'trash' && role !== 'junk'));
+  };
+  const swipe = useRowSwipe({
+    list: () => scrollEl,
+    starts(does, id) {
+      const it = rowOf(id);
+      const role = it && folderOf(it)?.role;
+      if (!it || multiPicked() || (does === 'archive' && (role === 'archive' || role === 'all'))) return false;
+      swiping = rowTarget(it, false);
+      return true;
+    },
+    leaves,
+    async done(does, id, el, slid) {
+      if (!swiping?.ready) return;
+      const { shown, ready } = swiping;
+      // Another isn't opened in its place: it wasn't being read.
+      const run = () => rowMenu.run(does, el, shown, ready!.then((x) => x && { ...x, advance: false }));
+      if (!leaves(does, id)) return void run();
+      // Off the list once it's out; what's read of the list until the core has it off is old.
+      const release = model.hold();
+      try {
+        const did = run();
+        await slid;
+        dropRow(id);
+        await did;
+      } finally {
+        release();
+        model.invalidate(); // (back, if it couldn't be done)
+      }
+    },
+  });
+  /** Take a row off the list, whatever is open: nothing else is opened. */
+  function dropRow(id: number) {
+    const k = model.indexOfId(id);
+    if (k < 0) return;
+    const at = selIndex();
+    const open = untrack(selectedId) === id;
+    batch(() => {
+      if (model.remove(new Set([id])) > 0) setGroups(removeRows(groups(), [k]));
+      anchorIdx = -1;
+      if (open) {
+        threaded ? selectThread(null) : selectMessage(null);
+        setSelIndex(-1);
+      } else if (k < at) setSelIndex(at - 1);
+    });
+  }
+  const swipeLabel = (it: Item) => (does: SwipeDoes) => {
+    const role = folderOf(it)?.role;
+    switch (does) {
+      case 'delete':
+        return role === 'trash' || role === 'junk' ? t('actions.deleteForever') : t('actions.delete');
+      case 'archive':
+        return t('actions.archive');
+      case 'move':
+        return t('actions.move');
+      case 'unread':
+        return it.unread ? t('actions.markRead') : t('actions.markUnread');
+      case 'star':
+        return it.flagged ? t('actions.unstar') : t('actions.star');
+      case 'snooze':
+        return t('actions.snoozeMenu');
+      case 'spam':
+        return role === 'junk' ? t('actions.notSpam') : t('actions.spam');
+      default:
+        return '';
+    }
+  };
   /** Shown as selected: the rows picked together, or else the open one. */
   const shownSelected = (id: number) => (multiPicked() ? picked().has(id) : isSelected(id));
   const shownAt = (i: number) => {
@@ -1676,6 +1762,7 @@ export function MessageList(props: {
                     unread: !!m()?.unread,
                     // the next group's header follows: it's the divider
                     'before-group': !!startsGroup(groups(), mi() + 1),
+                    ...swipe.cls(m()?.id),
                   }}
                   aria-selected={!!m() && shownSelected(m()!.id)}
                   style={{
@@ -1683,6 +1770,7 @@ export function MessageList(props: {
                     ...selectedRowVars(!!m() && shownSelected(m()!.id), listFocused(), !windowActive()),
                     ...rowRadius(mi()),
                     ...rowHead(mi()),
+                    ...swipe.style(m()?.id),
                   }}
                   onMouseDown={(e) => {
                     if (e.button !== 0) return;
@@ -1734,6 +1822,10 @@ export function MessageList(props: {
                     if (it) void openRowMenu(e, e.currentTarget, it);
                   }}
                 >
+                  {swipe.under(
+                    () => m()?.id,
+                    (does) => swipeLabel(m()!)(does),
+                  )}
                   <Show when={m()} fallback={<SkeletonRow />}>
                     {(it) =>
                       threaded ? (

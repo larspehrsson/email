@@ -289,6 +289,12 @@ export const en = {
       chatEnterSendNote: 'Shift+Enter starts a new line.',
       /** {keys}: ⌘↵ (Ctrl+Enter elsewhere). */
       chatEnterLineNote: '{keys} sends the message, as in the compose window.',
+      /** On a phone: what a message swiped sideways in the list does. */
+      swiping: 'Swiping a message',
+      swipeLeft: 'Swipe left',
+      swipeRight: 'Swipe right',
+      swipeNothing: 'Nothing',
+      swipeNote: 'In the list of messages. Let go early, or slide it back, and nothing happens.',
       emailLinks: 'Email links',
       defaultApp: 'Default mail app',
       inSystemSettings: 'Set it in your system’s settings.',

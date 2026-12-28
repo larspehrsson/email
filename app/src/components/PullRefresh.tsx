@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { RefreshIcon } from './Icons';
+import { followFinger } from '../lib/finger';
 import { t } from '../locales';
 
 /** The disc follows the finger at this share of its way, */
@@ -33,61 +34,38 @@ export function PullRefresh(props: { list: () => HTMLElement; refresh: () => Pro
 
   onMount(() => {
     const list = props.list();
-    /** Where the finger came down, with the list at its top; null: nothing to pull (anymore). */
-    let from: { x: number; y: number } | null = null;
-    /** What the finger is on: it's told of the finger until it's up, and of a row drawn anew
-     *  meanwhile (mail coming in), only that is told, not the list. */
-    let on: EventTarget | null = null;
-    const start = (e: TouchEvent) => {
-      const f = e.touches[0]!;
-      letGo(false);
-      if (e.touches.length > 1 || busy() || list.scrollTop > 0) return;
-      from = { x: f.clientX, y: f.clientY };
-      on = e.target!;
-      on.addEventListener('touchmove', move as EventListener, { passive: false });
-      on.addEventListener('touchend', end);
-      on.addEventListener('touchcancel', cancel);
-    };
-    const move = (e: TouchEvent) => {
-      if (!from) return;
-      const f = e.touches[0]!;
-      const down = f.clientY - from.y;
-      if (!held()) {
-        const across = Math.abs(f.clientX - from.x);
-        if (!down && !across) return;
-        // Up or sideways, or it scrolls already: the list's own, until the next touch.
-        if (down <= across || !e.cancelable) {
-          from = null;
-          return;
-        }
-        setHeld(true);
-      }
-      // Its first move decides: let through, the list would scroll (and spring, on an iPhone).
-      e.preventDefault();
-      setY(Math.min(MOST, Math.max(0, down * FOLLOWS)));
-    };
+    /** Where the finger came down, with the list at its top. */
+    let from = { x: 0, y: 0 };
     const letGo = (pulled: boolean) => {
-      from = null;
-      on?.removeEventListener('touchmove', move as EventListener);
-      on?.removeEventListener('touchend', end);
-      on?.removeEventListener('touchcancel', cancel);
-      on = null;
       if (!held()) return;
       setHeld(false);
       if (pulled && y() >= ENOUGH) void run();
       else setY(0);
     };
-    const end = () => letGo(true);
-    const cancel = () => letGo(false);
-    // The browser asks before it scrolls only where someone listens like this from the start.
-    const asked = () => {};
-    list.addEventListener('touchstart', start, { passive: true });
-    list.addEventListener('touchmove', asked, { passive: false });
-    onCleanup(() => {
-      letGo(false);
-      list.removeEventListener('touchstart', start);
-      list.removeEventListener('touchmove', asked);
-    });
+    onCleanup(
+      followFinger(list, {
+        start(e) {
+          from = { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY };
+          return !busy() && list.scrollTop <= 0;
+        },
+        move(e) {
+          const f = e.touches[0]!;
+          const down = f.clientY - from.y;
+          if (!held()) {
+            const across = Math.abs(f.clientX - from.x);
+            if (!down && !across) return true;
+            // Up or sideways, or it scrolls already.
+            if (down <= across || !e.cancelable) return false;
+            setHeld(true);
+          }
+          e.preventDefault();
+          setY(Math.min(MOST, Math.max(0, down * FOLLOWS)));
+          return true;
+        },
+        end: () => letGo(true),
+        cancel: () => letGo(false),
+      }),
+    );
   });
 
   return (

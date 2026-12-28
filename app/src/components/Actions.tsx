@@ -14,7 +14,7 @@ import { ArchiveIcon, ClockIcon, DeleteForeverIcon, ForwardIcon, InboxIcon, Junk
 import { forwardAsAttachments, startReply } from '../lib/compose';
 import { openContextMenu, type MenuItem } from './ContextMenu';
 import { printMessage } from './BodyMenu';
-import { phone } from '../lib/phone';
+import { backCloses, phone } from '../lib/phone';
 import { t } from '../locales';
 
 // ------------------------------------------------------------- popover placement
@@ -28,6 +28,17 @@ export function placeNear(anchor: HTMLElement, w: number, h: number) {
   return { left, top: up ? Math.max(8, r.top - 6 - h) : r.bottom + 6, up };
 }
 
+/** On a phone, behind a picker: a tap beside it only closes it (it doesn't open the message there
+ *  too), and so does Back. */
+export function BehindPicker(props: { close: () => void }) {
+  backCloses(() => true, () => props.close());
+  return (
+    <Show when={phone()}>
+      <div class="picker-behind" onClick={() => props.close()} />
+    </Show>
+  );
+}
+
 /** Close on outside mousedown / a scroll that moves the anchor / resize while mounted. A press on
  *  the anchor is left to it, as the button that opened it closes it too; but not on a message
  *  (a list row, a chat's bubble), whose right-click menu opened it by it: that's outside. */
@@ -36,7 +47,8 @@ export function useDismiss(el: () => HTMLElement | undefined, anchor: HTMLElemen
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
       if (el()?.contains(t) || (anchor.contains(t) && !anchor.matches('.row, .chat-bubble'))) return;
-      if ((t as Element).closest?.('.modal-backdrop')) return;
+      // (Behind a phone's picker: it's closed once the tap is over, which else goes on to what's there.)
+      if ((t as Element).closest?.('.modal-backdrop, .picker-behind')) return;
       close();
     };
     // Only a scroll that carries the anchor away (the page, or a pane it's in): others (the
@@ -294,13 +306,15 @@ export function MovePicker(props: {
     reposition();
     queueMicrotask(() => {
       reposition();
-      input.focus();
+      // (On a phone that brings the keyboard up, over the folders.)
+      if (!phone()) input.focus();
     });
   });
   const scrollActive = () => queueMicrotask(() => el?.querySelector('.mp-row.active')?.scrollIntoView({ block: 'nearest' }));
 
   return (
     <Portal>
+      <BehindPicker close={() => props.onClose(false)} />
       <div
         ref={el}
         class="move-picker"
@@ -929,6 +943,31 @@ export function useRowMenu() {
   const [target, setTarget] = createSignal<ActionTarget | null>(null);
   let row!: HTMLElement;
   const a = useActions(target);
+  /** What does a command to the row, once what it has (`ready`) is in. */
+  function runner(ready?: Promise<ActionTarget | null>) {
+    // Settled at once, so a failure is said only if something is chosen.
+    const acting = ready?.then(
+      (t) => ({ t }),
+      (err: unknown) => ({ err }),
+    );
+    return (c: BarCommand) => async () => {
+      if (acting) {
+        const r = await acting;
+        if ('err' in r) return showToast({ kind: 'error', text: errorMessage(r.err) });
+        if (!r.t) return;
+        setTarget(r.t);
+      }
+      await a.command(c, row);
+    };
+  }
+  /** `c` done to the row at once, without a menu (swiped, on a phone): `x` and `ready` as for
+   *  `open`. Resolves once it's done, or its picker is up. */
+  function run(c: BarCommand, el: HTMLElement, x: ActionTarget, ready: Promise<ActionTarget | null>): Promise<unknown> {
+    a.closePickers();
+    setTarget(x);
+    row = el;
+    return runner(ready)(c)();
+  }
   /** `more`: the row's own items (Copy message ID, Show source), after a line. `x` is what the
    *  menu shows; `ready`, when given, what's chosen acts on, once it's in (null: nothing).
    *  `opts.first`: the caller's own items over the rest (a chat bubble's Reply, React, Copy);
@@ -938,20 +977,7 @@ export function useRowMenu() {
     a.closePickers();
     setTarget(x);
     row = el;
-    // Settled at once, so a failure is said only if something is chosen.
-    const acting = ready?.then(
-      (t) => ({ t }),
-      (err: unknown) => ({ err }),
-    );
-    const run = (c: BarCommand) => async () => {
-      if (acting) {
-        const r = await acting;
-        if ('err' in r) return showToast({ kind: 'error', text: errorMessage(r.err) });
-        if (!r.t) return;
-        setTarget(r.t);
-      }
-      await a.command(c, row);
-    };
+    const run = runner(ready);
     const several = !!x.forwardAll;
     const noReply = x.replyId == null;
     // Each with its key at the right, as the bar's tooltips have them (the keys act on the open one).
@@ -999,5 +1025,5 @@ export function useRowMenu() {
       {a.snoozeMenuEl()}
     </>
   );
-  return { open, pickers };
+  return { open, run, pickers };
 }

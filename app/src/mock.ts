@@ -3883,6 +3883,8 @@ export function createMockBackend(): Backend {
     },
     async apply_action({ action, messageIds, folderId }) {
       await sleep(4);
+      const no = (window as unknown as { __failActions?: string }).__failActions;
+      if (no) throw no; // (a test's: the core couldn't do it)
       // A chat's mark on a message going to Trash or Spam: on the newest of the rest (as the core).
       const chats = ['trash', 'deleteForever', 'spam'].includes(action.kind)
         ? [...new Set(messageIds.filter((id) => chatMarks.has(id)).map((id) => threadOf(byId.get(id)!)))]

@@ -266,6 +266,11 @@ export const da = {
       chatEnterSendNote: 'Shift+Enter starter en ny linje.',
       /** {keys}: ⌘↵ (Ctrl+Enter elsewhere). */
       chatEnterLineNote: '{keys} sender beskeden, som i skrivevinduet.',
+      swiping: 'Stryg på en besked',
+      swipeLeft: 'Stryg til venstre',
+      swipeRight: 'Stryg til højre',
+      swipeNothing: 'Ingenting',
+      swipeNote: 'I listen over beskeder. Slip tidligt, eller stryg tilbage igen, så sker der ingenting.',
       emailLinks: 'Maillinks',
       defaultApp: 'Standardprogram til mail',
       inSystemSettings: 'Vælg det i systemets indstillinger.',

@@ -263,6 +263,11 @@ export const zhCN = {
       chatEnterSendNote: 'Shift+Enter 换行。',
       /** {keys}: ⌘↵ (Ctrl+Enter elsewhere). */
       chatEnterLineNote: '{keys} 发送消息，与撰写窗口相同。',
+      swiping: '滑动邮件',
+      swipeLeft: '向左滑动',
+      swipeRight: '向右滑动',
+      swipeNothing: '无操作',
+      swipeNote: '在邮件列表中。提前松手或滑回原处，则不执行任何操作。',
       emailLinks: '邮件链接',
       defaultApp: '默认邮件应用',
       inSystemSettings: '请在系统设置中设置。',

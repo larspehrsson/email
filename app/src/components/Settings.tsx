@@ -8,6 +8,7 @@ import { leaveSendersPage, RemoteSenders, RemoteSendersPage, sendersPage, sender
 import { googleStatus } from '../lib/googleContacts';
 import { BrowserSignIn, SwitchToGoogle } from './AccountSignIn';
 import { attachmentSearch, httpPictures, setAttachmentSearch, setHttpPictures } from '../lib/privacy';
+import { setSwipeLeft, setSwipeRight, swipeLeft, swipeRight, SWIPES, type SwipeDoes } from '../lib/swipe';
 import { chatEnter, setChatEnter, setUndoSeconds, undoSeconds, UNDO_SECONDS, type ChatEnter } from '../lib/compose';
 import { pinFavorites, setPinFavorites } from '../lib/favorites';
 import { SendSettings } from './SettingsImport';
@@ -1297,6 +1298,18 @@ const UNDO_OPTIONS = UNDO_SECONDS.map((n) => ({
   label: n === 0 ? t('settings.general.undoOff') : t('settings.general.undoSeconds', { n }),
 }));
 
+const SWIPE_LABELS: Record<SwipeDoes, string> = {
+  delete: t('actions.delete'),
+  archive: t('actions.archive'),
+  move: t('actions.move'),
+  unread: t('shortcuts.unread'),
+  star: t('shortcuts.star'),
+  snooze: t('actions.snoozeMenu'),
+  spam: t('shortcuts.spam'),
+  none: t('settings.general.swipeNothing'),
+};
+const SWIPE_OPTIONS = SWIPES.map((value) => ({ value, label: SWIPE_LABELS[value] }));
+
 const CHAT_ENTER_OPTIONS: { value: ChatEnter; label: string }[] = [
   { value: 'send', label: t('settings.general.chatEnterSend') },
   { value: 'newline', label: t('settings.general.chatEnterLine') },
@@ -1371,6 +1384,19 @@ function GeneralSection() {
           </label>
         </Field>
       </SettingsGroup>
+      <Show when={phone()}>
+        <SettingsGroup title={t('settings.general.swiping')}>
+          <Field label={t('settings.general.swipeLeft')}>
+            <Select value={swipeLeft()} options={SWIPE_OPTIONS} onChange={setSwipeLeft} label={t('settings.general.swipeLeft')} class="st-swipe" />
+          </Field>
+          <Field label={t('settings.general.swipeRight')} class="st-field-top">
+            <div class="st-stack">
+              <Select value={swipeRight()} options={SWIPE_OPTIONS} onChange={setSwipeRight} label={t('settings.general.swipeRight')} class="st-swipe" />
+              <span class="st-muted st-field-note">{t('settings.general.swipeNote')}</span>
+            </div>
+          </Field>
+        </SettingsGroup>
+      </Show>
       <SettingsGroup title={t('settings.general.privacy')}>
         {/* How far pictures may be looked up: each level contacts more senders' websites. View
             options switches between Off and the level chosen here. */}
