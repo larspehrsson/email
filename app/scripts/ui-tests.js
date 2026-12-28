@@ -15793,6 +15793,35 @@ describe('on a phone', () => {
     });
   }
 
+  test('in the list, a group\'s band starts at the screen\'s edge, and unread mail is bold, without a dot in the margin', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'android' });
+    try {
+      await listOnTop(page);
+      const band = await page.locator('.folder-layer .group-head').first().boundingBox();
+      assert.equal(band.x, 0);
+      assert.equal(band.width, await page.locator('.folder-layer .list-scroll').evaluate((e) => e.clientWidth));
+      const row = (which) => page.locator(`.folder-layer .row${which}`).first();
+      const look = (which) =>
+        row(which).evaluate((r) => {
+          const from = r.querySelector('.row-from');
+          return { weight: getComputedStyle(from).fontWeight, time: getComputedStyle(r.querySelector('.row-date')).color, x: from.getBoundingClientRect().x, dot: r.querySelector('.unread-dot').getClientRects().length };
+        });
+      const [unread, read] = [await look('.unread:not(.selected)'), await look(':not(.unread):not(.selected)')];
+      assert.equal(unread.dot, 0);
+      assert.equal(unread.weight, '700');
+      assert.notEqual(read.weight, '700');
+      assert.notEqual(unread.time, read.time);
+      assert.equal(unread.x, read.x);
+      assert.ok(unread.x < 30, `less margin: ${unread.x}`);
+      // A tag's bar is still there, on the screen.
+      const bar = await page.locator('.folder-layer .row-inner.tagged').first().evaluate((e) => e.getBoundingClientRect().x + parseFloat(getComputedStyle(e, '::before').left));
+      assert.ok(bar >= 2, `the tag's bar at ${bar}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   for (const platform of ['android', 'ios']) {
     test(`a folder pulled down is checked, alone (${platform}); the rows stay where they are`, async () => {
       const { page, errors, context, close } = await open({ threaded: false, query: '&many', viewport: PHONE, platform });
