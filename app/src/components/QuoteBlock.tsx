@@ -56,25 +56,47 @@ export function quoteStart(doc: PMNode, attribution: string | null): number | nu
 /** A split block's height in the whole it came from, by id: where its frame starts. */
 const sizeHint = new Map<string, number>();
 
+/** Put `find`'s element where `place` scrolls it, now and at `times` (ms), while the frames around
+ *  load and settle. Not once the page was scrolled meanwhile: whoever scrolled would be taken
+ *  back, and a button being pressed would go from under the pointer. */
+function keepPlaced(find: () => HTMLElement | null | undefined, place: (el: HTMLElement, pane: HTMLElement) => void, times: number[]): void {
+  let left: { scroll: number; top: number } | null = null;
+  let over = false;
+  const go = () => {
+    const el = over ? null : find();
+    const pane = el?.closest<HTMLElement>('.cmp-scroll');
+    if (!el || !pane) return;
+    const moved = (a: number, b: number) => Math.abs(a - b) > 1;
+    // (Both: a browser that scrolls by itself, for what changed above, leaves it in its place.)
+    if (left && moved(pane.scrollTop, left.scroll) && moved(el.getBoundingClientRect().top, left.top)) {
+      over = true;
+      return;
+    }
+    place(el, pane);
+    left = { scroll: pane.scrollTop, top: el.getBoundingClientRect().top };
+  };
+  go();
+  requestAnimationFrame(go);
+  for (const ms of times) setTimeout(go, ms);
+}
+
 /** The cursor's line kept where the click was (`anchor`, in the window), while the frames
  *  around it settle to their heights: what's under the pointer doesn't move. Scrolled only as
  *  far as needed to show it, without an anchor (Enter on a picked block) or if it'd be out of
  *  view. */
 function reveal(view: import('@tiptap/pm/view').EditorView, anchor: number | null = null): void {
-  const go = () => {
-    if (view.isDestroyed) return;
+  const line = () => {
+    if (view.isDestroyed) return null;
     const { node } = view.domAtPos(view.state.selection.from);
-    const el = node instanceof Element ? node : node.parentElement;
-    const pane = el?.closest<HTMLElement>('.cmp-scroll');
-    if (!el || !pane) return;
+    return node instanceof HTMLElement ? node : node.parentElement;
+  };
+  const place = (el: HTMLElement, pane: HTMLElement) => {
     const r = el.getBoundingClientRect();
     const p = pane.getBoundingClientRect();
     if (anchor != null && anchor >= p.top && anchor + r.height <= p.bottom) pane.scrollTop += r.top - anchor;
     else el.scrollIntoView({ block: 'nearest' });
   };
-  go();
-  requestAnimationFrame(go);
-  for (const ms of [150, 400, 1000]) setTimeout(go, ms);
+  keepPlaced(line, place, [150, 400, 1000]);
 }
 
 // ------------------------------------------------------------- pruning
@@ -103,15 +125,8 @@ function quoteParts(doc: PMNode): { pos: number; node: PMNode }[] {
 /** Keep `id`'s block's top at `top` on screen while the parts above it go (and the frames
  *  around settle): what's under the pointer doesn't move. */
 function holdAt(view: EditorView, id: string, top: number): void {
-  const go = () => {
-    const el = view.dom.querySelector<HTMLElement>(`.qb[data-quote-block="${id}"]`);
-    const pane = el?.closest<HTMLElement>('.cmp-scroll');
-    if (!el || !pane) return;
-    pane.scrollTop += el.getBoundingClientRect().top - top;
-  };
-  go();
-  requestAnimationFrame(go);
-  for (const ms of [150, 400]) setTimeout(go, ms);
+  const part = () => view.dom.querySelector<HTMLElement>(`.qb[data-quote-block="${id}"]`);
+  keepPlaced(part, (el, pane) => (pane.scrollTop += el.getBoundingClientRect().top - top), [150, 400]);
 }
 
 // Several parts picked together: dragged along their bar (or ⇧-clicked there), or a picked

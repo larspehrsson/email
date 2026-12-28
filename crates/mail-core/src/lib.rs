@@ -2046,23 +2046,27 @@ impl Core {
     }
 
     /// A conversation is shown as a chat on every device (#131): the `$chat` keyword
-    /// (`tags::CHAT_KEYWORD`) on one of its messages, its newest outside Trash and Spam (and
-    /// moved to another should that one be deleted, `keep_chat_mark`). Off: from each that has it.
+    /// (`tags::CHAT_KEYWORD`) on at least one of its messages, its newest outside Trash and Spam
+    /// when it has none (and on another should that one be deleted, `keep_chat_mark`). Off: from
+    /// each that has it, those in Trash and Spam too. Here it's recorded with the conversation
+    /// (`Store::record_chat`), which is what the app goes by.
     pub fn set_chat(&self, thread_id: i64, on: bool) -> Result<()> {
         let marks = self.store.chat_marks(thread_id)?;
         if on {
             if !marks.is_empty() {
-                return Ok(());
+                return self.store.record_chat(thread_id, true);
             }
             let Some((id, folder)) = self.store.chat_mark_place(thread_id, &[])? else {
                 bail!("This conversation has no message outside Trash and Spam to show as a chat.");
             };
-            return self.chat_keyword(id, folder, true);
+            self.chat_keyword(id, folder, true)?;
+            return self.store.record_chat(thread_id, true);
         }
-        for (id, folder) in marks {
+        for (id, folder) in marks.into_iter().chain(self.store.binned_chat_marks(thread_id)?) {
             self.chat_keyword(id, folder, false)?;
         }
-        Ok(())
+        // (Also when none of its messages here has the mark: the one that did was deleted elsewhere.)
+        self.store.record_chat(thread_id, false)
     }
 
     /// The marked message of a chat went to Trash or Spam (`gone`): the mark goes on another.
@@ -6096,6 +6100,7 @@ mod chat_tests {
 
         core.set_chat(thread, false).unwrap();
         assert!(core.store.chat_marks(thread).unwrap().is_empty());
+        assert!(core.store.binned_chat_marks(thread).unwrap().is_empty(), "nor on the one in Trash: put back, it would be a chat again");
         assert!(core.list_chats(None, &[], 0, 50).unwrap().threads.is_empty());
         // Marked on this computer (a server that keeps no keywords): listed all the same.
         assert_eq!(core.list_chats(None, &[thread], 0, 50).unwrap().threads.len(), 1);

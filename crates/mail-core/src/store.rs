@@ -217,8 +217,8 @@ CREATE INDEX IF NOT EXISTS messages_list ON messages(account_id, list_id) WHERE 
 CREATE INDEX IF NOT EXISTS messages_local ON messages(account_id) WHERE local_copy = 1;
 -- Messages stored without their attachments (counted for download progress without a scan).
 CREATE INDEX IF NOT EXISTS messages_omitted ON messages(account_id) WHERE omitted IS NOT NULL;
--- the messages marked as a chat (#131, `tags::CHAT_KEYWORD`), for Chats (`list_chats`): without
--- it, each read of the chats looked through every message
+-- the messages marked as a chat (#131, `tags::CHAT_KEYWORD`), looked for without reading every
+-- message (which conversations are chats is in `conversations`)
 CREATE INDEX IF NOT EXISTS messages_chat ON messages(thread_id) WHERE keywords LIKE '% $chat %';
 -- The snoozed ones, looked for every half minute (`snoozed_due`) among all an account's messages.
 CREATE INDEX IF NOT EXISTS messages_snoozed ON messages(account_id) WHERE keywords LIKE '%$snooze-%';
@@ -231,6 +231,38 @@ CREATE TABLE IF NOT EXISTS msgrefs (
 );
 CREATE INDEX IF NOT EXISTS msgrefs_ref ON msgrefs(account_id, ref_msgid);
 CREATE INDEX IF NOT EXISTS msgrefs_msg ON msgrefs(message_id);
+
+-- What's recorded about a conversation as a whole, by its id (messages.thread_id): a row only for
+-- one with something to record. `chat`: it's shown as a chat (#131). On the server a chat has the
+-- `$chat` keyword on at least one of its messages, which is how the user's computers tell each
+-- other; this is what the app goes by, so a marked message that's out of sight for a while
+-- (moved elsewhere, its new folder not synced yet) doesn't make it ordinary mail, and a new
+-- message is in a chat as soon as its conversation is known. The triggers keep it: on once a
+-- message has the mark, off once it's taken from one that's still here and no other outside Trash
+-- and Spam has it (not from a copy of ours, whose keywords are cleared to send it again). A
+-- marked message that only disappears changes nothing. Two that become one: `assign_thread`.
+CREATE TABLE IF NOT EXISTS conversations (
+    id   INTEGER PRIMARY KEY,
+    chat INTEGER NOT NULL DEFAULT 0
+);
+CREATE TRIGGER IF NOT EXISTS conversations_marked AFTER UPDATE OF keywords ON messages
+WHEN NEW.thread_id IS NOT NULL AND NEW.keywords LIKE '% $chat %' AND OLD.keywords NOT LIKE '% $chat %' BEGIN
+    INSERT INTO conversations (id, chat) VALUES (NEW.thread_id, 1) ON CONFLICT(id) DO UPDATE SET chat=1;
+END;
+CREATE TRIGGER IF NOT EXISTS conversations_joined AFTER UPDATE OF thread_id ON messages
+WHEN NEW.thread_id IS NOT NULL AND NEW.keywords LIKE '% $chat %' BEGIN
+    INSERT INTO conversations (id, chat) VALUES (NEW.thread_id, 1) ON CONFLICT(id) DO UPDATE SET chat=1;
+END;
+CREATE TRIGGER IF NOT EXISTS conversations_unmarked AFTER UPDATE OF keywords ON messages
+WHEN OLD.keywords LIKE '% $chat %' AND NEW.keywords NOT LIKE '% $chat %' AND NEW.local_copy = 0 BEGIN
+    UPDATE conversations SET chat=0 WHERE id=NEW.thread_id AND NOT EXISTS (
+        SELECT 1 FROM messages m JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id
+        WHERE m.thread_id = NEW.thread_id AND m.keywords LIKE '% $chat %' AND coalesce(f.role, '') NOT IN ('trash', 'junk'));
+END;
+CREATE TRIGGER IF NOT EXISTS conversations_del AFTER DELETE ON messages
+WHEN EXISTS (SELECT 1 FROM conversations WHERE id=OLD.thread_id) BEGIN
+    DELETE FROM conversations WHERE id=OLD.thread_id AND NOT EXISTS (SELECT 1 FROM messages WHERE thread_id=OLD.thread_id);
+END;
 
 -- The user's own names for chats, on this computer only (`set_chat_name`). By a message's
 -- Message-ID (the chat's first when it was named), not the thread's id: that changes when two
@@ -584,6 +616,11 @@ INSERT INTO message_id_floor (id)
 CREATE TRIGGER IF NOT EXISTS messages_id_floor AFTER INSERT ON messages BEGIN
     UPDATE message_id_floor SET id = NEW.id WHERE id < NEW.id;
 END;
+
+-- The chats from before `conversations`, by their marks (nothing to add at later starts).
+INSERT OR IGNORE INTO conversations (id, chat)
+    SELECT DISTINCT m.thread_id, 1 FROM messages m JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id
+    WHERE m.thread_id IS NOT NULL AND m.keywords LIKE '% $chat %' AND coalesce(f.role, '') NOT IN ('trash', 'junk');
 "#;
 
 /// A new message's id, in an INSERT: past every id used before (see `message_id_floor`).
@@ -1278,7 +1315,15 @@ fn assign_thread(
     let thread = threads.first().copied().unwrap_or(id);
     {
         let mut merge = tx.prepare_cached("UPDATE messages SET thread_id=?1 WHERE thread_id=?2")?;
+        // What was recorded about either: a chat and a conversation that turn out to be one are a chat.
+        let mut record = tx.prepare_cached(
+            "INSERT INTO conversations (id, chat) SELECT ?1, chat FROM conversations WHERE id=?2
+             ON CONFLICT(id) DO UPDATE SET chat=max(chat, excluded.chat)",
+        )?;
+        let mut forget = tx.prepare_cached("DELETE FROM conversations WHERE id=?1")?;
         for other in threads.iter().skip(1) {
+            record.execute(params![thread, other])?;
+            forget.execute([other])?;
             merge.execute(params![thread, other])?;
         }
     }
@@ -1294,18 +1339,44 @@ fn assign_thread(
 /// every client); otherwise, and everywhere else, by its own date.
 /// A message's keywords as its server reports them (`server`), to store: on an account whose
 /// tags and snooze go through Graph, those it has now stay (the server has none of them).
-fn server_keywords(db: &Connection, message_id: i64, server: &[String]) -> Result<String> {
+/// `folder_id`: the folder it's reported in, `gmail`: with Gmail's labels. There a chat's mark is
+/// gone only when All Mail says so (see `mark_waits_for_all_mail`).
+fn server_keywords(db: &Connection, message_id: i64, folder_id: i64, gmail: bool, server: &[String]) -> Result<String> {
     let (stored, graph): (String, bool) = db
         .prepare_cached("SELECT m.keywords, coalesce(a.graph, 0) FROM messages m JOIN accounts a ON a.id = m.account_id WHERE m.id=?1")?
         .query_row([message_id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?
         .unwrap_or_default();
     if !graph {
+        let is_mark = |k: &String| k == crate::tags::CHAT_KEYWORD;
+        if gmail
+            && crate::tags::parse(&stored).iter().any(is_mark)
+            && !server.iter().any(is_mark)
+            && mark_waits_for_all_mail(db, message_id, folder_id)?
+        {
+            let mut kept = server.to_vec();
+            kept.push(crate::tags::CHAT_KEYWORD.into());
+            return Ok(crate::tags::join(&kept));
+        }
         return Ok(crate::tags::join(server));
     }
     let mut all: Vec<String> = crate::tags::parse(&stored).into_iter().filter(|k| crate::tags::kept_by_graph(k)).collect();
     all.extend(server.iter().filter(|k| !crate::tags::kept_by_graph(k)).cloned());
     Ok(crate::tags::join(&all))
+}
+
+/// Whether a chat's mark missing from a Gmail message in `folder_id` is to be believed only once
+/// All Mail, which has the message, says so too. A chat has the mark on at least one message, often
+/// only one, and on another once Chat is turned off and on again: the Inbox shows it gone from the old
+/// one at once, but the new one may be a reply in Sent, seen only when All Mail is synced, minutes
+/// later. In between, the conversation would be ordinary mail. All Mail has both changes together.
+fn mark_waits_for_all_mail(db: &Connection, message_id: i64, folder_id: i64) -> Result<bool> {
+    Ok(db
+        .prepare_cached(
+            "SELECT 1 FROM entries e JOIN folders f ON f.id = e.folder_id
+             WHERE e.message_id=?1 AND f.role='all' AND e.uid IS NOT NULL AND f.id<>?2",
+        )?
+        .exists([message_id, folder_id])?)
 }
 
 fn settle_inbox_date(db: &Connection, message_id: i64) -> Result<()> {
@@ -2734,7 +2805,7 @@ impl Store {
                 };
                 let id = match existing {
                     Some(id) => {
-                        update_flags.execute(params![id, rec.flags, server_keywords(&tx, id, &rec.keywords)?])?;
+                        update_flags.execute(params![id, rec.flags, server_keywords(&tx, id, folder_id, rec.gm_labels.is_some(), &rec.keywords)?])?;
                         adopt.execute(params![id, rec.gm_msgid.map(|g| g as i64), identity])?;
                         // Stored without what puts it in its conversation (Microsoft Graph's
                         // listings before they asked for it): it joins its conversation now.
@@ -2885,7 +2956,7 @@ impl Store {
                 let Some((id, date)) = found else {
                     continue;
                 };
-                if set.execute(params![id, c.flags, server_keywords(&tx, id, &c.keywords)?])? > 0 {
+                if set.execute(params![id, c.flags, server_keywords(&tx, id, folder_id, c.labels.is_some(), &c.keywords)?])? > 0 {
                     changed.insert(folder_id);
                 }
                 if let Some(labels) = &c.labels {
@@ -3135,7 +3206,7 @@ impl Store {
     }
 
     /// The conversations shown as chats (#131), of `account_id` or every account, newest first:
-    /// those with a message marked as one (`tags::CHAT_KEYWORD`) outside Trash and Spam, and
+    /// those recorded as one (`conversations`), and
     /// `extra` (marked on this computer: their server keeps no keywords). Each with its messages
     /// outside Trash and Spam, seen from the folder its newest one is in (the Inbox, if one is).
     pub fn list_chats(&self, account_id: Option<i64>, extra: &[i64], offset: u32, limit: u32) -> Result<ThreadPage> {
@@ -3143,11 +3214,9 @@ impl Store {
         let extra = serde_json::to_string(extra)?;
         let from = format!(
             "messages m WHERE (?1 IS NULL OR m.account_id = ?1) AND {live} AND {not_draft} AND {not_edit}
-               AND m.thread_id IN (SELECT c.thread_id FROM messages c WHERE c.keywords LIKE '% {k} %' AND {live_c}
+               AND m.thread_id IN (SELECT id FROM conversations WHERE chat = 1
                                    UNION SELECT value FROM json_each(?2))",
-            k = crate::tags::CHAT_KEYWORD,
             live = LIVE.replace("{m}", "m"),
-            live_c = LIVE.replace("{m}", "c"),
             not_draft = NOT_DRAFT.replace("{m}", "m"),
             not_edit = NOT_EDIT.replace("{m}", "m"),
         );
@@ -3236,8 +3305,30 @@ impl Store {
         Ok(stmt.query_map([thread_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The conversation's marked messages in Trash or Spam only, each with a folder it's in there.
+    pub fn binned_chat_marks(&self, thread_id: i64) -> Result<Vec<(i64, i64)>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached(&format!(
+            "SELECT m.id, min(e.folder_id) FROM messages m JOIN entries e ON e.message_id = m.id
+             WHERE m.thread_id = ?1 AND m.keywords LIKE '% {} %' AND NOT {}
+             GROUP BY m.id ORDER BY m.id",
+            crate::tags::CHAT_KEYWORD,
+            LIVE.replace("{m}", "m"),
+        ))?;
+        Ok(stmt.query_map([thread_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Record the conversation as shown as a chat, or not (`conversations`).
+    pub fn record_chat(&self, thread_id: i64, on: bool) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO conversations (id, chat) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET chat=excluded.chat",
+            params![thread_id, on],
+        )?;
+        Ok(())
+    }
+
     /// A new message's chat, for its notification: None unless its conversation is shown as
-    /// one (has a `$chat` message outside Trash and Spam).
+    /// one (`conversations`).
     pub fn chat_note(&self, message_id: i64) -> Result<Option<ChatNote>> {
         let db = self.rdb();
         let note = db
@@ -3246,9 +3337,7 @@ impl Store {
                     "SELECT (SELECT f.subject FROM messages f WHERE f.thread_id = m.thread_id ORDER BY f.date, f.id LIMIT 1), m.snippet,
                             nullif(m.reaction, ''), m.thread_id
                      FROM messages m WHERE m.id = ?1
-                       AND EXISTS (SELECT 1 FROM messages c WHERE c.thread_id = m.thread_id AND c.keywords LIKE '% {} %' AND {})",
-                    crate::tags::CHAT_KEYWORD,
-                    LIVE.replace("{m}", "c"),
+                       AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = m.thread_id AND c.chat = 1)",
                 ),
                 [message_id],
                 |r| Ok((ChatNote { subject: r.get(0)?, name: None, text: r.get(1)?, reaction: r.get(2)? }, r.get::<_, i64>(3)?)),
@@ -3395,11 +3484,7 @@ impl Store {
             }
         }
         view.chat = db.query_row(
-            &format!(
-                "SELECT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = ?1 AND m.keywords LIKE '% {} %' AND {})",
-                crate::tags::CHAT_KEYWORD,
-                LIVE.replace("{m}", "m"),
-            ),
+            "SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1 AND chat = 1)",
             [thread_id],
             |r| r.get(0),
         )?;
@@ -8971,7 +9056,7 @@ mod tests {
         };
         store.upsert_headers(acct.id, inbox, &[mk(1, true), mk(2, false), mk(3, true)], &HashMap::new()).unwrap();
         // The marked ones are looked up in their index, not by reading every message: the
-        // index's condition is the one `list_chats` asks (the same keyword, written the same way).
+        // index's condition is the one asked (the same keyword, written the same way).
         let plan: Vec<String> = {
             let db = store.rdb();
             let mut stmt = db
@@ -8985,6 +9070,159 @@ mod tests {
         assert_eq!((all.total, all.threads.len()), (2, 2));
         let first = store.list_chats(None, &[], 0, 1).unwrap();
         assert_eq!((first.total, first.threads.len()), (2, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Chat turned off and on again on another computer: the old mark, on a message in the Inbox,
+    /// is seen gone there at once; the new one, on a reply in Sent, only with All Mail.
+    #[test]
+    fn a_gmail_chat_whose_mark_moved_stays_a_chat_until_all_mail_has_the_new_one() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-mark-moved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "h", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role: Some(role), selectable: true };
+        store.sync_folder_list(acct.id, &[lf("INBOX", FolderRole::Inbox), lf("[Gmail]/All Mail", FolderRole::All)]).unwrap();
+        let fid = |role| store.folders(acct.id).unwrap().iter().find(|f| f.role == Some(role)).unwrap().id;
+        let (inbox, all) = (fid(FolderRole::Inbox), fid(FolderRole::All));
+        let labels = HashMap::from([("\\Inbox".to_string(), inbox)]);
+        let mark = || vec![crate::tags::CHAT_KEYWORD.to_string()];
+        let msg = |uid: u32, gm: u64, l: &[&str], keywords: Vec<String>| HeaderRecord {
+            message_id: Some(format!("m{gm}@example.net")),
+            refs: (gm > 1).then(|| "<m1@example.net>".to_string()),
+            date: 1_700_000_000 + gm as i64,
+            keywords,
+            ..rec(uid, gm, l)
+        };
+        // The first message, marked, in the Inbox; the user's reply only in All Mail.
+        store.upsert_headers(acct.id, all, &[msg(11, 1, &["\\Inbox"], mark()), msg(12, 2, &[], vec![])], &labels).unwrap();
+        store.upsert_headers(acct.id, inbox, &[msg(1, 1, &[], mark())], &labels).unwrap();
+        let thread = store.list_threads(inbox, ThreadScope::default(), 0, 10).unwrap().threads[0].id;
+        let is_chat = || store.thread_messages(thread, inbox, ThreadScope::default()).unwrap().chat;
+        assert!(is_chat());
+        let now = |uid: u32, l: &[&str], keywords: Vec<String>| FlagChange {
+            uid,
+            keywords,
+            labels: Some(l.iter().map(|s| s.to_string()).collect()),
+            ..Default::default()
+        };
+
+        // The Inbox first: the mark is gone from its message, but not from the conversation yet.
+        store.update_flags(inbox, &[now(1, &[], vec![])], &labels).unwrap();
+        assert!(is_chat(), "still a chat after the Inbox's changes");
+        store.upsert_headers(acct.id, inbox, &[msg(1, 1, &[], vec![]), msg(2, 3, &[], vec![])], &labels).unwrap();
+        assert!(is_chat(), "and a new message comes into a chat");
+        // All Mail has both changes.
+        store.update_flags(all, &[now(11, &["\\Inbox"], vec![]), now(12, &[], mark())], &labels).unwrap();
+        assert_eq!(store.chat_marks(thread).unwrap().len(), 1, "the mark is on the reply only");
+        assert!(is_chat());
+        // Turned off for good elsewhere: All Mail says so.
+        store.update_flags(all, &[now(12, &[], vec![])], &labels).unwrap();
+        assert!(!is_chat());
+        // Not in All Mail here yet: only the Inbox can say so, and does.
+        store.update_flags(inbox, &[now(2, &[], mark())], &labels).unwrap();
+        assert!(is_chat());
+        store.update_flags(inbox, &[now(2, &[], vec![])], &labels).unwrap();
+        assert!(!is_chat());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The chat is recorded with the conversation: the marked message leaving a folder before it's
+    /// found in the one it was moved to doesn't end it; its mark taken off does.
+    #[test]
+    fn a_conversation_stays_a_chat_until_its_mark_is_taken_off() {
+        let dir = std::env::temp_dir().join(format!("mail-core-conversation-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role, selectable: true };
+        store.sync_folder_list(acct.id, &[lf("INBOX", Some(FolderRole::Inbox)), lf("My Chats", None)]).unwrap();
+        let fid = |n: &str| store.folders(acct.id).unwrap().iter().find(|f| f.raw_name == n).unwrap().id;
+        let (inbox, moved) = (fid("INBOX"), fid("My Chats"));
+        let none = HashMap::new();
+        let mark = || vec![crate::tags::CHAT_KEYWORD.to_string()];
+        let msg = |uid: u32, n: u32, refs: &str, keywords: Vec<String>| HeaderRecord {
+            uid,
+            message_id: Some(format!("m{n}@example.net")),
+            refs: (!refs.is_empty()).then(|| refs.to_string()),
+            date: 1_700_000_000 + n as i64,
+            size: 100 + n,
+            keywords,
+            ..Default::default()
+        };
+        let thread_of = |folder: i64, uid: u32| store.message_thread_id(store.message_ids_for_uids(folder, &[uid]).unwrap()[0]).unwrap().unwrap();
+        let is_chat = |t: i64| store.thread_messages(t, inbox, ThreadScope::default()).unwrap().chat;
+        store.upsert_headers(acct.id, inbox, &[msg(1, 1, "", vec![]), msg(2, 2, "<m1@example.net>", mark())], &none).unwrap();
+        let thread = thread_of(inbox, 1);
+        assert!(is_chat(thread));
+
+        // Moved on another computer: gone from the Inbox, its new folder not synced yet.
+        store.remove_uids(inbox, &[2]).unwrap();
+        assert!(store.chat_marks(thread).unwrap().is_empty());
+        assert!(is_chat(thread), "a message out of sight isn't a chat turned off");
+        store.upsert_headers(acct.id, inbox, &[msg(3, 3, "<m1@example.net>", vec![])], &none).unwrap();
+        let new = store.message_ids_for_uids(inbox, &[3]).unwrap()[0];
+        assert!(store.chat_note(new).unwrap().is_some(), "a new message is a chat's from the start");
+        assert_eq!(store.list_chats(None, &[], 0, 10).unwrap().threads.len(), 1);
+        drop(store);
+        let store = Store::open(&dir).unwrap();
+        let is_chat = |t: i64| store.thread_messages(t, inbox, ThreadScope::default()).unwrap().chat;
+        assert!(is_chat(thread), "also after a restart");
+
+        // Two marks (at least one is what counts): one taken off, still a chat; both, not.
+        store.upsert_headers(acct.id, moved, &[msg(7, 2, "<m1@example.net>", mark())], &none).unwrap();
+        let set = |folder: i64, uid: u32, keywords: Vec<String>| {
+            store.update_flags(folder, &[FlagChange { uid, keywords, ..Default::default() }], &none).unwrap();
+        };
+        set(inbox, 3, mark());
+        assert_eq!(store.chat_marks(thread).unwrap().len(), 2);
+        set(moved, 7, vec![]);
+        assert!(is_chat(thread));
+        set(inbox, 3, vec![]);
+        assert!(!is_chat(thread), "turned off on another computer");
+        assert!(store.list_chats(None, &[], 0, 10).unwrap().threads.is_empty());
+
+        // A chat and an earlier conversation turn out to be one: a chat.
+        store.upsert_headers(acct.id, inbox, &[msg(4, 4, "", vec![]), msg(5, 5, "", mark())], &none).unwrap();
+        let ids = store.message_ids_for_uids(inbox, &[4, 5]).unwrap();
+        let of = |id: i64| store.message_thread_id(id).unwrap().unwrap();
+        assert!(!is_chat(of(ids[0])) && is_chat(of(ids[1])));
+        store.upsert_headers(acct.id, inbox, &[msg(6, 6, "<m4@example.net> <m5@example.net>", vec![])], &none).unwrap();
+        assert_eq!(of(ids[0]), of(ids[1]));
+        assert!(is_chat(of(ids[0])));
+        // Its last message gone, nothing is left recorded.
+        store.remove_uids(inbox, &[4, 5, 6]).unwrap();
+        let left: i64 = store.db().query_row("SELECT count(*) FROM conversations WHERE chat=1", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A database from before `conversations`: its chats are recorded from their marks.
+    #[test]
+    fn chats_from_before_are_recorded_by_their_marks() {
+        let dir = std::env::temp_dir().join(format!("mail-core-conversations-filled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let marked = HeaderRecord { message_id: Some("a@example.net".into()), keywords: vec![crate::tags::CHAT_KEYWORD.into()], ..rec(1, 1, &[]) };
+        let plain = HeaderRecord { message_id: Some("b@example.net".into()), ..rec(2, 2, &[]) };
+        store.upsert_headers(acct.id, inbox, &[marked, plain], &HashMap::new()).unwrap();
+        store
+            .db()
+            .execute_batch(
+                "DROP TRIGGER conversations_marked; DROP TRIGGER conversations_joined; DROP TRIGGER conversations_unmarked;
+                 DROP TRIGGER conversations_del; DROP TABLE conversations;",
+            )
+            .unwrap();
+        drop(store);
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.list_chats(None, &[], 0, 10).unwrap().threads.len(), 1);
+        drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
