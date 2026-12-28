@@ -635,6 +635,8 @@ export const en = {
     try: 'Try {from}, {to}, {subject}, {phrase} or {exclude}, {tag}',
     phrase: '"exact phrase"',
     exclude: '-exclude',
+    /** A folder pulled down on a phone, to be checked. */
+    checkFailed: 'Couldn’t check for new mail. The phone may be offline, the mail server may not be answering, or the account may need you to sign in again.',
     loadFailed: 'Couldn’t load messages',
     /** Under `loadFailed`, when no reason is given. */
     couldNotLoad: 'Could not load messages',

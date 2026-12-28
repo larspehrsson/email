@@ -548,6 +548,7 @@ export const de = {
     try: 'Versuchen Sie {from}, {to}, {subject}, {phrase} oder {exclude}, {tag}',
     phrase: '"genauer Ausdruck"',
     exclude: '-ausschließen',
+    checkFailed: 'Es konnte nicht nach neuen E-Mails gesucht werden. Vielleicht ist das Telefon offline, der Mailserver antwortet nicht oder das Konto verlangt eine neue Anmeldung.',
     loadFailed: 'Nachrichten konnten nicht geladen werden',
     couldNotLoad: 'Nachrichten konnten nicht geladen werden',
     selectGroup: 'Alle {count} in „{name}“ auswählen',

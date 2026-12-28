@@ -1067,6 +1067,7 @@ export interface CommandMap {
   set_chat_name: { args: { threadId: number; name: string }; ret: void };
   get_sync_status: { args: undefined; ret: SyncStatus[] };
   check_now: { args: undefined; ret: void };
+  check_folder: { args: { folderId: number }; ret: void };
   set_read: { args: { id: number; read: boolean }; ret: void };
   open_attachment: { args: { messageId: number; index: number }; ret: void };
   attachment_matches: { args: { messageId: number; words: string[] }; ret: number[] };

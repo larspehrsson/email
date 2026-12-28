@@ -1452,6 +1452,11 @@ async fn check_now(core: State<'_, Arc<Core>>) -> Res<()> {
 }
 
 #[tauri::command]
+async fn check_folder(core: State<'_, Arc<Core>>, folder_id: i64) -> Res<()> {
+    core.check_folder(folder_id).await.map_err(err)
+}
+
+#[tauri::command]
 async fn get_sync_status(core: State<'_, Arc<Core>>) -> Res<Vec<SyncStatus>> {
     Ok(core.sync_status())
 }
@@ -2806,6 +2811,7 @@ pub fn run() {
             get_message,
             get_sync_status,
             check_now,
+            check_folder,
             set_read,
             set_allow_remote,
             list_threads,

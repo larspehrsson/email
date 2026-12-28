@@ -548,6 +548,7 @@ export const da = {
     try: 'Prøv {from}, {to}, {subject}, {phrase} eller {exclude}, {tag}',
     phrase: '"præcis sætning"',
     exclude: '-udelad',
+    checkFailed: 'Kunne ikke tjekke for nye mails. Telefonen er måske offline, mailserveren svarer måske ikke, eller kontoen kræver måske, at du logger ind igen.',
     loadFailed: 'Kunne ikke indlæse beskeder',
     couldNotLoad: 'Beskederne kunne ikke indlæses',
     selectGroup: 'Vælg alle {count} i “{name}”',

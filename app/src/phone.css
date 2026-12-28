@@ -151,9 +151,67 @@ html.phone .flyout .folder {
   min-height: 40px;
 }
 
+/* the list pulled down (PullRefresh.tsx): a disc comes out from the list's top edge, over the rows */
+.pull {
+  position: relative;
+  z-index: 3;
+  height: 0;
+  pointer-events: none;
+  /* from the edge down only: above it, the disc is behind what's there */
+  clip-path: inset(0 0 -140px 0);
+}
+.pull-disc {
+  position: absolute;
+  /* its shadow out of sight too */
+  top: -54px;
+  left: calc(50% - 20px);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  background: var(--bg-elev);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22), 0 0 0 1px var(--sep);
+  transition: transform 200ms var(--ease);
+}
+.pull-disc.held {
+  transition: none;
+}
+.pull-turn {
+  display: grid;
+}
+/* far enough: let go, and it refreshes */
+.pull-disc.enough,
+.pull-disc.busy {
+  color: var(--accent);
+}
+.pull-disc.busy svg {
+  animation: spin 0.8s linear infinite;
+}
+/* (for a screen reader) */
+.pull-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 html.phone .toast-host {
   bottom: calc(var(--phone-tabs-h) + 12px);
   z-index: 70;
+}
+/* what went wrong, whole: there's no pointer to hold over it for the rest */
+html.phone .toast.error {
+  height: auto;
+  min-height: 40px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+html.phone .toast.error .toast-text {
+  white-space: normal;
 }
 
 /* a message being written */

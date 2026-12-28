@@ -4946,6 +4946,13 @@ export function createMockBackend(): Backend {
       // the servers take a moment to answer
       await new Promise((r) => setTimeout(r, 1500));
     },
+    async check_folder({ folderId }) {
+      // which ones, for the UI tests; `__offline`: no way to the server
+      const w = window as unknown as { __folderChecks?: number[]; __offline?: boolean };
+      (w.__folderChecks ??= []).push(folderId);
+      await new Promise((r) => setTimeout(r, 1200));
+      if (w.__offline) throw new Error("couldn't connect to the server");
+    },
   };
 
   return {

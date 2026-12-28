@@ -5,6 +5,7 @@ import { createPagedList } from '../lib/messageList';
 import { readAhead } from '../lib/body';
 import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
+import { PullRefresh } from './PullRefresh';
 import { fmtWake } from './Snooze';
 import { clock, dayStart, fmtNum, fmtSendAt, fmtSize, longDate, rowDate } from '../lib/format';
 import {
@@ -40,6 +41,7 @@ import {
   searchQuery,
   setSearchQuery,
   selectedMessageId,
+  selectedFolderId,
   selectedThreadId,
   selectMessage,
   selectThread,
@@ -1398,6 +1400,17 @@ export function MessageList(props: {
   onCleanup(() => window.removeEventListener('keydown', onKey));
 
 
+  /** The list pulled down, on a phone. */
+  const checkThisFolder = async () => {
+    const id = props.folder.id;
+    try {
+      await api.checkFolder(id);
+    } catch (e) {
+      console.warn('check_folder failed', e);
+      if (selectedFolderId() === id) showToast({ kind: 'error', text: t('messageList.checkFailed') });
+    }
+  };
+
   return (
     <section class="list" aria-label={search ? t('messageList.searchLabel') : t('messageList.label')}>
       <Show when={props.search}>
@@ -1511,6 +1524,9 @@ export function MessageList(props: {
           </button>
         </div>
       </Show>
+      </Show>
+      <Show when={phone() && !search}>
+        <PullRefresh list={() => scrollEl} refresh={checkThisFolder} />
       </Show>
       <div
         class="list-scroll"

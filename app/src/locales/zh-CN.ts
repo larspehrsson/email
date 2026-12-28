@@ -545,6 +545,7 @@ export const zhCN = {
     try: '试试 {from}、{to}、{subject}、{phrase} 或 {exclude}、{tag}',
     phrase: '"精确短语"',
     exclude: '-排除词',
+    checkFailed: '无法检查新邮件。手机可能处于离线状态，邮件服务器可能没有响应，或者该账户可能需要重新登录。',
     loadFailed: '无法加载邮件',
     couldNotLoad: '无法加载邮件',
     selectGroup: '选择“{name}”中的全部 {count} 封',

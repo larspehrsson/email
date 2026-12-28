@@ -1667,6 +1667,14 @@ impl Core {
         futures::future::join_all(checks).await;
     }
 
+    /// Check one folder now, and nothing else (its list pulled down, on a phone). Returns once
+    /// what the server has is here; an error when it can't be reached.
+    pub async fn check_folder(&self, folder_id: i64) -> Result<()> {
+        let (account_id, _) = self.store.folder(folder_id)?.ok_or_else(|| anyhow!("no such folder"))?;
+        let check = self.running.lock().unwrap().get(&account_id).map(|s| s.check_folder(folder_id));
+        check.ok_or_else(|| anyhow!("This account isn't connected."))?.await
+    }
+
     pub fn list_messages(&self, folder_id: i64, offset: u32, limit: u32) -> Result<MessagePage> {
         self.store.list_messages(folder_id, offset, limit)
     }

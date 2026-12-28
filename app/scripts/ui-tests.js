@@ -15793,6 +15793,97 @@ describe('on a phone', () => {
     });
   }
 
+  for (const platform of ['android', 'ios']) {
+    test(`a folder pulled down is checked, alone (${platform}); the rows stay where they are`, async () => {
+      const { page, errors, context, close } = await open({ threaded: false, query: '&many', viewport: PHONE, platform });
+      try {
+        await listOnTop(page);
+        const touch = await context.newCDPSession(page);
+        const at = (type, x, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+        const list = page.locator('.folder-layer .list-scroll');
+        const box = await list.boundingBox();
+        const x = box.x + box.width / 2;
+        const top = box.y + 60;
+        /** The finger down, moved by `dy` (and `dx`), and kept there. */
+        const pull = async (dy, dx = 0) => {
+          await at('touchStart', x, top);
+          for (let i = 1; i <= 10; i++) await at('touchMove', x + (dx * i) / 10, top + (dy * i) / 10);
+        };
+        const disc = page.locator('.folder-layer .pull-disc');
+        /** How far below the list's top edge the disc's lower edge is; 0 or less: out of sight. */
+        const out = async () => {
+          const b = await disc.boundingBox();
+          return Math.round(b.y + b.height - box.y);
+        };
+        const away = () => page.waitForFunction((y) => document.querySelector('.pull-disc').getBoundingClientRect().bottom <= y - 12, box.y);
+        const checks = () => page.evaluate(() => window.__folderChecks ?? []);
+        const enough = () => disc.evaluate((e) => e.classList.contains('enough'));
+        page.setDefaultTimeout(8000); // so a wait that fails is named
+        const first = page.locator('.folder-layer .row').first();
+        const before = await first.boundingBox();
+        assert.ok((await out()) <= -12, 'out of sight, its shadow too');
+
+        // Not far enough: nothing's checked.
+        await pull(80);
+        assert.ok((await out()) > 20, 'it comes down with the finger');
+        assert.equal(await enough(), false);
+        await at('touchEnd');
+        await away();
+        assert.deepEqual(await checks(), []);
+
+        // Far enough: this folder, once, however often it's pulled meanwhile; the disc turns until it's done.
+        await pull(170);
+        assert.equal(await enough(), true);
+        assert.deepEqual(await first.boundingBox(), before, 'the rows stay');
+        await at('touchEnd');
+        await page.waitForFunction(() => window.__folderChecks?.length === 1);
+        await page.waitForTimeout(300);
+        assert.ok((await out()) > 40, 'it waits in sight');
+        assert.equal(await page.locator('.folder-layer .pull').innerText(), 'Check for new mail');
+        await pull(170);
+        await at('touchEnd');
+        await away();
+        assert.equal((await checks()).length, 1);
+        assert.equal(await page.evaluate(() => window.__checks ?? 0), 0, 'not every account');
+        assert.equal(await page.locator('.app.phone-reading').count(), 0, 'no message was opened');
+
+        // The row under the finger drawn anew meanwhile, as when mail comes in: still a pull.
+        await at('touchStart', x, top);
+        await page.evaluate(([x, y]) => document.elementFromPoint(x, y).remove(), [x, top]);
+        for (let i = 1; i <= 10; i++) await at('touchMove', x, top + 17 * i);
+        assert.equal(await enough(), true, 'pulled by a row that is gone');
+        await at('touchEnd');
+        await page.waitForFunction(() => window.__folderChecks.length === 2);
+        await away();
+
+        // Scrolled down, or sideways: not a pull.
+        await list.evaluate((e) => (e.scrollTop = 400));
+        await pull(170);
+        assert.ok((await out()) <= 0);
+        await at('touchEnd');
+        await list.evaluate((e) => (e.scrollTop = 0));
+        await page.waitForTimeout(300);
+        await pull(60, 150);
+        assert.ok((await out()) <= 0);
+        await at('touchEnd');
+        assert.equal((await checks()).length, 2);
+
+        // No way to the server: it says so.
+        await page.evaluate(() => (window.__offline = true));
+        await pull(170);
+        assert.equal(await enough(), true, 'pulled again after the scrolling');
+        await at('touchEnd');
+        const said = page.locator('.toast.error', { hasText: 'Couldn’t check for new mail. The phone may be offline' });
+        await said.waitFor();
+        assert.ok(await said.locator('.toast-text').evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight), 'the whole of it can be read');
+        await away();
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+  }
+
   test('a wider window keeps its panes', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
