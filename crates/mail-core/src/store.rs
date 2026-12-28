@@ -1294,18 +1294,44 @@ fn assign_thread(
 /// every client); otherwise, and everywhere else, by its own date.
 /// A message's keywords as its server reports them (`server`), to store: on an account whose
 /// tags and snooze go through Graph, those it has now stay (the server has none of them).
-fn server_keywords(db: &Connection, message_id: i64, server: &[String]) -> Result<String> {
+/// `folder_id`: the folder it's reported in, `gmail`: with Gmail's labels. There a chat's mark is
+/// gone only when All Mail says so (see `mark_waits_for_all_mail`).
+fn server_keywords(db: &Connection, message_id: i64, folder_id: i64, gmail: bool, server: &[String]) -> Result<String> {
     let (stored, graph): (String, bool) = db
         .prepare_cached("SELECT m.keywords, coalesce(a.graph, 0) FROM messages m JOIN accounts a ON a.id = m.account_id WHERE m.id=?1")?
         .query_row([message_id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?
         .unwrap_or_default();
     if !graph {
+        let is_mark = |k: &String| k == crate::tags::CHAT_KEYWORD;
+        if gmail
+            && crate::tags::parse(&stored).iter().any(is_mark)
+            && !server.iter().any(is_mark)
+            && mark_waits_for_all_mail(db, message_id, folder_id)?
+        {
+            let mut kept = server.to_vec();
+            kept.push(crate::tags::CHAT_KEYWORD.into());
+            return Ok(crate::tags::join(&kept));
+        }
         return Ok(crate::tags::join(server));
     }
     let mut all: Vec<String> = crate::tags::parse(&stored).into_iter().filter(|k| crate::tags::kept_by_graph(k)).collect();
     all.extend(server.iter().filter(|k| !crate::tags::kept_by_graph(k)).cloned());
     Ok(crate::tags::join(&all))
+}
+
+/// Whether a chat's mark missing from a Gmail message in `folder_id` is to be believed only once
+/// All Mail, which has the message, says so too. A chat has the mark on at least one message, often
+/// only one, and on another once Chat is turned off and on again: the Inbox shows it gone from the old
+/// one at once, but the new one may be a reply in Sent, seen only when All Mail is synced, minutes
+/// later. In between, the conversation would be ordinary mail. All Mail has both changes together.
+fn mark_waits_for_all_mail(db: &Connection, message_id: i64, folder_id: i64) -> Result<bool> {
+    Ok(db
+        .prepare_cached(
+            "SELECT 1 FROM entries e JOIN folders f ON f.id = e.folder_id
+             WHERE e.message_id=?1 AND f.role='all' AND e.uid IS NOT NULL AND f.id<>?2",
+        )?
+        .exists([message_id, folder_id])?)
 }
 
 fn settle_inbox_date(db: &Connection, message_id: i64) -> Result<()> {
@@ -2734,7 +2760,7 @@ impl Store {
                 };
                 let id = match existing {
                     Some(id) => {
-                        update_flags.execute(params![id, rec.flags, server_keywords(&tx, id, &rec.keywords)?])?;
+                        update_flags.execute(params![id, rec.flags, server_keywords(&tx, id, folder_id, rec.gm_labels.is_some(), &rec.keywords)?])?;
                         adopt.execute(params![id, rec.gm_msgid.map(|g| g as i64), identity])?;
                         // Stored without what puts it in its conversation (Microsoft Graph's
                         // listings before they asked for it): it joins its conversation now.
@@ -2885,7 +2911,7 @@ impl Store {
                 let Some((id, date)) = found else {
                     continue;
                 };
-                if set.execute(params![id, c.flags, server_keywords(&tx, id, &c.keywords)?])? > 0 {
+                if set.execute(params![id, c.flags, server_keywords(&tx, id, folder_id, c.labels.is_some(), &c.keywords)?])? > 0 {
                     changed.insert(folder_id);
                 }
                 if let Some(labels) = &c.labels {
@@ -8985,6 +9011,60 @@ mod tests {
         assert_eq!((all.total, all.threads.len()), (2, 2));
         let first = store.list_chats(None, &[], 0, 1).unwrap();
         assert_eq!((first.total, first.threads.len()), (2, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Chat turned off and on again on another computer: the old mark, on a message in the Inbox,
+    /// is seen gone there at once; the new one, on a reply in Sent, only with All Mail.
+    #[test]
+    fn a_gmail_chat_whose_mark_moved_stays_a_chat_until_all_mail_has_the_new_one() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-mark-moved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "h", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role: Some(role), selectable: true };
+        store.sync_folder_list(acct.id, &[lf("INBOX", FolderRole::Inbox), lf("[Gmail]/All Mail", FolderRole::All)]).unwrap();
+        let fid = |role| store.folders(acct.id).unwrap().iter().find(|f| f.role == Some(role)).unwrap().id;
+        let (inbox, all) = (fid(FolderRole::Inbox), fid(FolderRole::All));
+        let labels = HashMap::from([("\\Inbox".to_string(), inbox)]);
+        let mark = || vec![crate::tags::CHAT_KEYWORD.to_string()];
+        let msg = |uid: u32, gm: u64, l: &[&str], keywords: Vec<String>| HeaderRecord {
+            message_id: Some(format!("m{gm}@example.net")),
+            refs: (gm > 1).then(|| "<m1@example.net>".to_string()),
+            date: 1_700_000_000 + gm as i64,
+            keywords,
+            ..rec(uid, gm, l)
+        };
+        // The first message, marked, in the Inbox; the user's reply only in All Mail.
+        store.upsert_headers(acct.id, all, &[msg(11, 1, &["\\Inbox"], mark()), msg(12, 2, &[], vec![])], &labels).unwrap();
+        store.upsert_headers(acct.id, inbox, &[msg(1, 1, &[], mark())], &labels).unwrap();
+        let thread = store.list_threads(inbox, ThreadScope::default(), 0, 10).unwrap().threads[0].id;
+        let is_chat = || store.thread_messages(thread, inbox, ThreadScope::default()).unwrap().chat;
+        assert!(is_chat());
+        let now = |uid: u32, l: &[&str], keywords: Vec<String>| FlagChange {
+            uid,
+            keywords,
+            labels: Some(l.iter().map(|s| s.to_string()).collect()),
+            ..Default::default()
+        };
+
+        // The Inbox first: the mark is gone from its message, but not from the conversation yet.
+        store.update_flags(inbox, &[now(1, &[], vec![])], &labels).unwrap();
+        assert!(is_chat(), "still a chat after the Inbox's changes");
+        store.upsert_headers(acct.id, inbox, &[msg(1, 1, &[], vec![]), msg(2, 3, &[], vec![])], &labels).unwrap();
+        assert!(is_chat(), "and a new message comes into a chat");
+        // All Mail has both changes.
+        store.update_flags(all, &[now(11, &["\\Inbox"], vec![]), now(12, &[], mark())], &labels).unwrap();
+        assert_eq!(store.chat_marks(thread).unwrap().len(), 1, "the mark is on the reply only");
+        assert!(is_chat());
+        // Turned off for good elsewhere: All Mail says so.
+        store.update_flags(all, &[now(12, &[], vec![])], &labels).unwrap();
+        assert!(!is_chat());
+        // Not in All Mail here yet: only the Inbox can say so, and does.
+        store.update_flags(inbox, &[now(2, &[], mark())], &labels).unwrap();
+        assert!(is_chat());
+        store.update_flags(inbox, &[now(2, &[], vec![])], &labels).unwrap();
+        assert!(!is_chat());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
