@@ -10968,7 +10968,8 @@ describe('a message that failed to send', () => {
       await page.locator('.scheduled-banner').getByRole('button', { name: 'Edit' }).click();
       const e = await popup;
       const strip = e.locator('.cmp-unscheduled');
-      await strip.waitFor();
+      // (Not just the line: it says "Taking it off the schedule…" first.)
+      await strip.getByText('Not scheduled while you edit it.').waitFor();
       assert.match(await strip.innerText(), /^Not scheduled while you edit it\. “Schedule” sets it for Fri, Oct 30 at 2:15\sPM again\.$/);
       assert.equal(await e.locator('.cmp-send').innerText(), 'Schedule');
       assert.match(await e.locator('.cmp-hint').innerText(), /to schedule/);
@@ -12438,6 +12439,35 @@ describe('answering inline', () => {
       await blocksIn(w, 8);
       assert.equal(await shape(), 'TQQTQTQQQQQ');
       assert.match(await blocks.nth(2).locator('iframe').evaluate((f) => f.contentDocument.body.innerHTML), /Markets/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('scrolled just after Insert reply, the quote stays where it was scrolled', async () => {
+    const { w, errors, close } = await replyInline('morningbrief');
+    try {
+      const blocks = w.locator('.cmp-editor .qb');
+      await blocksIn(w, 7);
+      const part = blocks.nth(1);
+      const at = await part.locator('iframe').boundingBox();
+      await w.mouse.move(at.x + 120, at.y + at.height - 3);
+      await part.locator('.qb-cut:not([hidden])').waitFor();
+      // (The reply's line is kept in its place while the frames around it settle, for a second.
+      // Timed in the page: scrolled within it.)
+      const { scrolled, later } = await w.evaluate(async () => {
+        const pane = document.querySelector('.cmp-scroll');
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        document.querySelectorAll('.cmp-editor .qb')[1].querySelector('.qb-cut-insert').click();
+        await wait(250);
+        pane.scrollTop += 300;
+        const scrolled = pane.scrollTop;
+        await wait(1000);
+        return { scrolled, later: pane.scrollTop };
+      });
+      assert.ok(scrolled > 100, 'there is something to scroll');
+      assert.equal(later, scrolled, 'not taken back to the reply');
       assert.deepEqual(errors, []);
     } finally {
       await close();
