@@ -12536,6 +12536,12 @@ describe('answering inline', () => {
         const b = await blocks.nth(i).locator('.qb-bar').boundingBox();
         return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
       };
+      // All three in sight, away from the pane's edges: held near one, the pane scrolls along, and
+      // more are picked the longer it takes to let go.
+      await blocks.nth(1).evaluate((e) => {
+        const pane = e.closest('.cmp-scroll');
+        pane.scrollTop += e.getBoundingClientRect().top - pane.getBoundingClientRect().top - 40;
+      });
       // (Once the parts have stopped moving: Remove above kept the line in place by scrolling.)
       let was = null;
       for (let i = 0; i < 40; i++) {
