@@ -938,6 +938,36 @@ async fn save_attachment_as(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
+/// A message saved whole where the user chooses (Save message as…), as an `.eml` with all its
+/// headers and attachments: what other mail programs open. `kind` says what that is, in the
+/// dialog. None when it's canceled.
+#[tauri::command]
+async fn save_message_as(app: tauri::AppHandle, core: State<'_, Arc<Core>>, id: i64, kind: String) -> Res<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let name = core.message_file_name(id).map_err(err)?;
+    // Got while the dialog is up: one kept here without its attachments is downloaded first.
+    let core = core.inner().clone();
+    let whole = tauri::async_runtime::spawn(async move { core.whole_message(id).await });
+    // (With the type, a name typed without `.eml` gets it.)
+    let mut dialog = app.dialog().file().set_file_name(&name).add_filter(kind, &["eml"]);
+    if let Ok(dir) = downloads_dir(&app) {
+        dialog = dialog.set_directory(dir);
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    dialog.save_file(move |p| {
+        let _ = tx.send(p);
+    });
+    let Some(chosen) = rx.await.map_err(|e| e.to_string())? else {
+        whole.abort();
+        return Ok(None);
+    };
+    let path = chosen.into_path().map_err(|e| e.to_string())?;
+    let (data, _) = whole.await.map_err(|e| e.to_string())?.map_err(|e| format!("Couldn't download the message to save it: {e:#}"))?;
+    std::fs::write(&path, &data).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    mark_downloaded(&path);
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
 /// A picture in a message, saved where the user chooses (right-click › Save image as…): `src`
 /// is the address it's shown from (`icons::picture_to_save`), `name` a name to start from.
 /// Returns the path written, or None if the dialog was cancelled.
@@ -1919,6 +1949,7 @@ fn macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "address-book", "Address Book", true, Some("CmdOrCtrl+Shift+B"))?,
             &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "save-message", "Save Message As…", true, None::<&str>)?,
             &MenuItem::with_id(app, "print", "Print…", true, Some("CmdOrCtrl+P"))?,
             &PredefinedMenuItem::separator(app)?,
             // ⌘W: closes a compose window (asking about its draft), hides the main one.
@@ -2660,6 +2691,7 @@ pub fn run() {
             save_attachment,
             save_all_attachments,
             save_attachment_as,
+            save_message_as,
             save_image_as,
             image_data,
             draft_attachment_files,

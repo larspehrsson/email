@@ -9566,7 +9566,7 @@ describe('message source', () => {
       await frame.locator('body').waitFor();
       await frame.locator('body').click({ button: 'right', position: { x: 40, y: 20 } });
       const labels = async () => (await page.locator('.ctx-menu .vm-item').allTextContents()).map((t) => t.trim());
-      assert.deepEqual(await labels(), ['Print…', 'Show source…'], 'nothing selected, not on a link');
+      assert.deepEqual(await labels(), ['Print…', 'Save message as…', 'Show source…'], 'nothing selected, not on a link');
       // At the pointer, in the window (not at the frame's own coordinates).
       const box = await page.locator('.ctx-menu').boundingBox();
       const fbox = await page.locator('.reader .card-frame').boundingBox();
@@ -9605,7 +9605,7 @@ describe('message source', () => {
       await frame.locator('img').waitFor();
       await frame.locator('img').click({ button: 'right', position: { x: 30, y: 30 } });
       const labels = async (p = page) => (await p.locator('.ctx-menu .vm-item').allTextContents()).map((t) => t.trim());
-      assert.deepEqual(await labels(), ['Save image as…', 'Copy image', 'Print…', 'Show source…'], 'an inline picture: no address to copy');
+      assert.deepEqual(await labels(), ['Save image as…', 'Copy image', 'Print…', 'Save message as…', 'Show source…'], 'an inline picture: no address to copy');
       await page.locator('.ctx-menu .vm-item', { hasText: 'Save image as…' }).click();
       await page.locator('.toast', { hasText: 'Saved image.svg' }).waitFor();
       // Copy image: on the clipboard as a PNG.
@@ -9622,7 +9622,7 @@ describe('message source', () => {
       assert.deepEqual(copied, { types: ['image/png'], w: 1400, h: 700 }, 'the picture, whole');
       // Not over a picture: no picture items.
       await frame.locator('body').click({ button: 'right', position: { x: 40, y: 8 } });
-      assert.deepEqual(await labels(), ['Print…', 'Show source…']);
+      assert.deepEqual(await labels(), ['Print…', 'Save message as…', 'Show source…']);
       await page.keyboard.press('Escape');
       // A reply quotes it in frames of its own (opened, its parts in the message): the picture's
       // menu there too (no Show source).
@@ -9640,6 +9640,59 @@ describe('message source', () => {
       assert.deepEqual(errors, []);
     } finally {
       await close();
+    }
+  });
+
+  test('Save message as… saves the message as an .eml file: from its row, a card and the Mac’s File menu', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&mac' });
+    try {
+      const rows = page.locator('.folder-layer .row');
+      const saved = async (name) => {
+        const toast = page.locator('.toast', { hasText: 'Saved' });
+        await toast.waitFor();
+        assert.equal((await toast.locator('.toast-text').innerText()).trim(), `Saved ${name}`);
+        await toast.getByRole('button', { name: 'Show in folder' }).waitFor();
+        await toast.locator('button').last().click();
+        await toast.waitFor({ state: 'detached' });
+      };
+      /** The name its subject gives a file. */
+      const file = (subject) => `${subject.replace(/[/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)}.eml`;
+      const subjectOf = async () => (await page.locator('.reader .reader-subject').textContent()).trim();
+      await rows.nth(1).click();
+      await page.waitForTimeout(250);
+      const other = await subjectOf();
+      await rows.nth(0).click();
+      await page.waitForTimeout(250);
+      const shown = await subjectOf();
+      // The row right-clicked, not the one open.
+      await rows.nth(1).click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Save message as…' }).click();
+      await saved(file(other));
+      // The Mac's File menu: the one open.
+      await page.evaluate(() => window.__menu('save-message'));
+      await saved(file(shown));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+    // One message of a conversation, from its ⋯.
+    const c = await open({ threaded: true });
+    try {
+      const { page } = c;
+      const rows = page.locator('.folder-layer .row', { has: page.locator('.thread-count') });
+      const more = page.locator('.card-msg .card-acts [aria-label="More actions"]');
+      for (let k = 0; k < 10; k++) {
+        await rows.nth(k).click();
+        await page.waitForTimeout(250);
+        if (await more.count()) break;
+      }
+      await more.last().click({ force: true });
+      await page.locator('.card-menu .vm-item', { hasText: 'Save message as…' }).click();
+      await page.locator('.toast', { hasText: /^Saved .+\.eml/ }).waitFor();
+      await page.locator('.card-menu').waitFor({ state: 'detached' });
+      assert.deepEqual(c.errors, []);
+    } finally {
+      await c.close();
     }
   });
 
@@ -9763,14 +9816,14 @@ describe('ai apps', () => {
       };
       const row = page.locator('.folder-layer .row').first();
       await row.click({ button: 'right' });
-      assert.deepEqual(await rowLabels(), ['Print…', 'Show source…'], 'MCP off: nothing to paste it into');
+      assert.deepEqual(await rowLabels(), ['Print…', 'Save message as…', 'Show source…'], 'MCP off: nothing to paste it into');
       await page.keyboard.press('Escape');
       await page.keyboard.press('ControlOrMeta+,');
       await page.locator('.st-nav-item', { hasText: 'AI apps' }).click();
       await page.locator('.mcp-master input').check();
       await page.keyboard.press('Escape');
       await row.click({ button: 'right' });
-      assert.deepEqual(await rowLabels(), ['Print…', 'Copy message ID', 'Show source…']);
+      assert.deepEqual(await rowLabels(), ['Print…', 'Save message as…', 'Copy message ID', 'Show source…']);
       await page.locator('.ctx-menu .vm-item', { hasText: 'Copy message ID' }).click();
       await page.locator('.toast', { hasText: 'Message ID copied' }).waitFor();
       const copied = await page.evaluate(() => navigator.clipboard.readText());
@@ -9783,7 +9836,7 @@ describe('ai apps', () => {
       await page.waitForTimeout(250);
       if ((await page.locator('.reader .card-frame').count()) > 0) await page.frameLocator('.reader .card-frame').locator('body').click({ button: 'right', position: { x: 40, y: 20 } });
       else await page.locator('.reader .plain').first().click({ button: 'right' });
-      assert.deepEqual(await labels(), ['Print…', 'Copy message ID', 'Show source…']);
+      assert.deepEqual(await labels(), ['Print…', 'Save message as…', 'Copy message ID', 'Show source…']);
       await page.keyboard.press('Escape');
       // Turned off again: gone.
       await page.keyboard.press('ControlOrMeta+,');
@@ -9791,7 +9844,7 @@ describe('ai apps', () => {
       await page.locator('.mcp-master input').uncheck();
       await page.keyboard.press('Escape');
       await row.click({ button: 'right' });
-      assert.deepEqual(await rowLabels(), ['Print…', 'Show source…']);
+      assert.deepEqual(await rowLabels(), ['Print…', 'Save message as…', 'Show source…']);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -13971,7 +14024,7 @@ describe('a conversation as a chat', () => {
       };
       await acts.getByRole('button', { name: 'More actions' }).click();
       const byButton = await menu();
-      assert.deepEqual(byButton, ['Reply', 'React', 'Copy', 'Forward', 'Archive', 'Delete', 'Mark as unread', 'Star', 'Print…', 'Print conversation…', 'Show source…']);
+      assert.deepEqual(byButton, ['Reply', 'React', 'Copy', 'Forward', 'Archive', 'Delete', 'Mark as unread', 'Star', 'Print…', 'Print conversation…', 'Save message as…', 'Show source…']);
       assert.equal(await page.locator('.ctx-menu kbd').count(), 0);
       // Right-click: the same menu.
       await row.locator('.chat-bubble').click({ button: 'right' });

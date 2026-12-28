@@ -1084,6 +1084,10 @@ export const en = {
     imageNotCopied: "Couldn't copy the picture.",
     print: 'Print…',
     printConversation: 'Print conversation…',
+    saveMessage: 'Save message as…',
+    savedMessage: 'Saved {name}',
+    /** What the file is, in the system's save dialog. */
+    emlFile: 'Email message',
     showSource: 'Show source…',
     /** Shown while MCP is on (Settings › AI apps). */
     copyId: 'Copy message ID',

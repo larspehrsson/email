@@ -376,6 +376,9 @@ export const api = {
   setStartAtLogin: (on: boolean): Promise<void> => call('set_start_at_login', { on }),
   saveAttachmentAs: (messageId: number, index: number): Promise<string | null> =>
     call('save_attachment_as', { messageId, index }),
+  /** A message whole, as an .eml file (`kind`: what that is), where the user chooses (the system's
+   *  save dialog): its path, or null if canceled. */
+  saveMessageAs: (id: number, kind: string): Promise<string | null> => call('save_message_as', { id, kind }),
   /** A picture in a message, where the user chooses (the system's save dialog): its path, or null
    *  if cancelled. `src` is the address it's shown from, `name` a name to start from. */
   saveImageAs: (src: string, name: string): Promise<string | null> => call('save_image_as', { src, name }),
