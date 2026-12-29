@@ -41,6 +41,8 @@ export const zhCN = {
       overwrite: '覆盖',
       servers: '服务器：{servers}',
       opensThrough: '共享邮箱，通过 {account} 打开',
+      googleContacts: '曾连接其 Google 通讯录：请在“设置 › 账户 › 服务”中重新连接。',
+      outlookContacts: '曾连接其 Outlook 联系人：请在“设置 › 账户 › 服务”中重新连接。',
       signIn: '新账户会在侧边栏中要求登录：设置中不包含密码。',
       settings: '设置',
       settingsBox: '签名、标签、图片规则、隐私选项和窗口选项',

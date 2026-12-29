@@ -5201,6 +5201,9 @@ describe('settings mailed to yourself', () => {
       const boxes = dialog.locator('.si-account input');
       assert.equal(await boxes.count(), 4, 'two accounts, a shared mailbox, the settings');
       assert.match(await account('team@example.net').textContent(), /Shared mailbox, opens through john\.doe@example\.net/);
+      // Contacts connected on the other computer have a sign-in of their own (#195).
+      assert.match(await account('john.doe@example.net').textContent(), /Its Outlook contacts were connected: connect them again in Settings › Accounts › Services\./);
+      assert.equal(await dialog.getByText('contacts were connected').count(), 1, 'only on the account that had them');
       for (const b of await boxes.all()) assert.ok(await b.isChecked(), 'all ticked to start');
       // Keep this computer's options (the window would start again with the file's).
       await settings.locator('input').uncheck();

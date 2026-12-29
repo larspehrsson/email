@@ -41,6 +41,8 @@ export const da = {
       overwrite: 'Overskriv',
       servers: 'Servere: {servers}',
       opensThrough: 'Delt postkasse, åbnes gennem {account}',
+      googleContacts: 'Dens Google-kontakter var forbundet: forbind dem igen i Indstillinger › Konti › Tjenester.',
+      outlookContacts: 'Dens Outlook-kontakter var forbundet: forbind dem igen i Indstillinger › Konti › Tjenester.',
       signIn: 'En ny konto beder om login i sidepanelet: adgangskoder er ikke med i indstillingerne.',
       settings: 'Indstillinger',
       settingsBox: 'Signaturer, mærker, billedregler, privatlivsvalg og vinduesindstillinger',

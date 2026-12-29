@@ -42,6 +42,8 @@ export const en = {
       overwrite: 'Overwrite',
       servers: 'Servers: {servers}',
       opensThrough: 'Shared mailbox, opens through {account}',
+      googleContacts: 'Its Google contacts were connected: connect them again in Settings › Accounts › Services.',
+      outlookContacts: 'Its Outlook contacts were connected: connect them again in Settings › Accounts › Services.',
       signIn: 'A new account asks for its sign-in in the sidebar: passwords aren\'t in the settings.',
       settings: 'Settings',
       settingsBox: 'Signatures, tags, picture rules, privacy choices and window options',

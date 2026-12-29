@@ -3686,9 +3686,9 @@ export function createMockBackend(): Backend {
           made: Date.UTC(2026, 9, 12, 15),
           app: '0.1.0',
           accounts: [
-            { email: 'john.doe@example.com', new: !here('john.doe@example.com'), signIn: 'Google sign-in', servers: null, notes: [], opensThrough: null },
-            { email: 'john.doe@example.net', new: !here('john.doe@example.net'), signIn: 'Microsoft sign-in', servers: null, notes: [], opensThrough: null },
-            { email: 'team@example.net', new: !here('team@example.net'), signIn: 'Microsoft sign-in', servers: null, notes: [], opensThrough: 'john.doe@example.net' },
+            { email: 'john.doe@example.com', new: !here('john.doe@example.com'), signIn: 'Google sign-in', servers: null, notes: [], opensThrough: null, contacts: null },
+            { email: 'john.doe@example.net', new: !here('john.doe@example.net'), signIn: 'Microsoft sign-in', servers: null, notes: [], opensThrough: null, contacts: 'outlook' },
+            { email: 'team@example.net', new: !here('team@example.net'), signIn: 'Microsoft sign-in', servers: null, notes: [], opensThrough: 'john.doe@example.net', contacts: null },
           ],
           ownGoogleClient: false,
         },

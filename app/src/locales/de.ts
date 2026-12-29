@@ -41,6 +41,8 @@ export const de = {
       overwrite: 'Überschreiben',
       servers: 'Server: {servers}',
       opensThrough: 'Geteiltes Postfach, geöffnet über {account}',
+      googleContacts: 'Seine Google-Kontakte waren verbunden: Verbinden Sie sie erneut unter Einstellungen › Konten › Dienste.',
+      outlookContacts: 'Seine Outlook-Kontakte waren verbunden: Verbinden Sie sie erneut unter Einstellungen › Konten › Dienste.',
       signIn: 'Ein neues Konto fragt in der Seitenleiste nach seiner Anmeldung: Passwörter sind nicht in den Einstellungen.',
       settings: 'Einstellungen',
       settingsBox: 'Signaturen, Schlagwörter, Bilderregeln, Datenschutz und Fensteroptionen',

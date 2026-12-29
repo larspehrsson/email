@@ -113,6 +113,11 @@ function ImportDialog(props: { messageId: number; preview: SettingsPreview; onCl
                     {(through) => <span class="si-detail">{t('settingsTransfer.preview.opensThrough', { account: through() })}</span>}
                   </Show>
                   <For each={a.notes}>{(n) => <span class="si-detail">{n}</span>}</For>
+                  <Show when={a.contacts}>
+                    <span class="si-detail">
+                      {a.contacts === 'outlook' ? t('settingsTransfer.preview.outlookContacts') : t('settingsTransfer.preview.googleContacts')}
+                    </span>
+                  </Show>
                 </Tick>
               )}
             </For>
