@@ -317,6 +317,7 @@ export const de = {
   sidebar: {
     mailboxes: 'Postfächer',
     contacts: 'Kontakte',
+    settings: 'Einstellungen',
     mail: 'E-Mail',
     mailUnread: '{n} ungelesen in deinen Posteingängen',
     addressBook: 'Adressbuch',

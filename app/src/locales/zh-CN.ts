@@ -314,6 +314,7 @@ export const zhCN = {
   sidebar: {
     mailboxes: '邮箱',
     contacts: '联系人',
+    settings: '设置',
     mail: '邮件',
     mailUnread: '收件箱中有 {n} 封未读邮件',
     addressBook: '通讯录',
