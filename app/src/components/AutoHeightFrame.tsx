@@ -66,6 +66,7 @@ export function AutoHeightFrame(props: {
       }
     };
     let ro: ResizeObserver | undefined;
+    let paneRo: ResizeObserver | undefined;
     let unmark: (() => void) | undefined;
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
     let last = -1;
@@ -106,6 +107,19 @@ export function AutoHeightFrame(props: {
       ro.observe(doc.documentElement);
       if (doc.body) ro.observe(doc.body);
       ro.observe(f); // width changes (pane resize) reflow the content
+      // A widened card has a width of its own, which a pane made wider or narrower doesn't change:
+      // it's measured again then. (Only for another width: measuring takes a pane scrolled
+      // sideways back to its left edge.)
+      paneRo?.disconnect();
+      if (pane) {
+        let paneW = pane.clientWidth;
+        paneRo = new ResizeObserver(() => {
+          if (pane.clientWidth === paneW) return;
+          paneW = pane.clientWidth;
+          if (wide) measure();
+        });
+        paneRo.observe(pane);
+      }
       // Expanding/collapsing quoted history (native <details>): 'toggle' doesn't bubble, so capture.
       doc.addEventListener('toggle', measure, true);
       // Settled once every image has loaded (or failed), or after a while regardless.
@@ -135,6 +149,7 @@ export function AutoHeightFrame(props: {
     onCleanup(() => {
       unmark?.();
       ro?.disconnect();
+      paneRo?.disconnect();
       clearTimeout(settleTimer);
     });
   });
