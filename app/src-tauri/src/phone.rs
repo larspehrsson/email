@@ -100,6 +100,15 @@ pub fn is_24_hour(app: &AppHandle) -> Option<bool> {
     ask::<Clock>(app, "clock", NoArgs {}).map_err(|e| tracing::warn!("asking for the clock setting: {e}")).ok().map(|c| c.is_24_hour)
 }
 
+/// The status bar: there, or away (a swipe from the screen's top shows it for a moment).
+pub fn show_status_bar(app: &AppHandle, shown: bool) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct StatusBar {
+        shown: bool,
+    }
+    ask(app, "statusBar", StatusBar { shown })
+}
+
 /// Whether Email opens email links.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

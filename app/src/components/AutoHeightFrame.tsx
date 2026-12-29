@@ -8,6 +8,7 @@ import { watchFrameMenu } from './BodyMenu';
 import { watchBodyMarks } from '../lib/bodyMarks';
 import { noteBodyShown } from '../lib/findInMessage';
 import { phone } from '../lib/phone';
+import { fingerOnMessage } from '../lib/headAway';
 import { watchPinch } from '../lib/pinch';
 import { t } from '../locales';
 
@@ -165,7 +166,10 @@ export function AutoHeightFrame(props: {
       forwardFrameKeys(f);
       watchFrameLinks(f, props.sender ?? null);
       watchFrameMenu(f, props.messageId ?? null);
-      if (box) pinch(doc);
+      if (box) {
+        pinch(doc);
+        for (const type of ['touchstart', 'touchmove']) doc.addEventListener(type, fingerOnMessage, { passive: true });
+      }
       zoomableImages(doc, () => measure());
       if (props.remote && httpPictures()) rescueHttpImages(doc, mailImageUrl);
       unmark?.();

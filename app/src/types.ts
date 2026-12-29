@@ -1081,6 +1081,7 @@ export interface CommandMap {
   get_sync_status: { args: undefined; ret: SyncStatus[] };
   check_now: { args: undefined; ret: void };
   check_folder: { args: { folderId: number }; ret: void };
+  show_status_bar: { args: { shown: boolean }; ret: void };
   set_read: { args: { id: number; read: boolean }; ret: void };
   open_attachment: { args: { messageId: number; index: number }; ret: void };
   attachment_matches: { args: { messageId: number; words: string[] }; ret: number[] };

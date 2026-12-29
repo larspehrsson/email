@@ -86,6 +86,7 @@ import { openSource, SourceHost } from './components/SourceView';
 import { printConversation, printMessage, saveMessage } from './components/BodyMenu';
 import { DRAG, platform } from './lib/platform';
 import { backCloses, hideReader, phone, reading, showReader } from './lib/phone';
+import { headAway, watchReading } from './lib/headAway';
 import { PhoneBackBar, PhoneCompose, PhoneTabs } from './components/PhoneBar';
 import { t } from './locales';
 
@@ -409,7 +410,7 @@ export function App() {
       <Match when={true}>
         <div
           class="app"
-          classList={{ 'rail-mode': sidebarMode() === 'rail', 'with-sender': senderPane() && !contacts() && !phone(), 'view-contacts': contacts(), 'list-aside': listAside(), 'phone-reading': reading() }}
+          classList={{ 'rail-mode': sidebarMode() === 'rail', 'with-sender': senderPane() && !contacts() && !phone(), 'view-contacts': contacts(), 'list-aside': listAside(), 'phone-reading': reading(), 'head-away': headAway() }}
           style={{ '--sidebar-w': `${sidebarMode() === 'rail' ? RAIL_W : sidebarW()}px`, '--list-w': `${listAside() ? 0 : listW()}px` }}
         >
           <div class="pane pane-sidebar">
@@ -489,7 +490,7 @@ export function App() {
               onDone={() => savePref(listOf().key, listW())}
             />
           </div>
-          <div class="pane pane-reader">
+          <div class="pane pane-reader" ref={watchReading}>
             <Show when={phone()}>
               <PhoneBackBar />
             </Show>

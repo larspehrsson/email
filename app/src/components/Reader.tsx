@@ -11,6 +11,7 @@ import { analyzePlain, collapseHtmlQuotes, QUOTE_FRAME_CSS, type QNode } from '.
 import { cacheClear, cacheGet, cacheMarkRemoteAllowed, cachePut, onMessageReady, readyAt } from '../lib/body';
 import { linkify, longDate, shortDate } from '../lib/format';
 import { phone } from '../lib/phone';
+import { watchBand } from '../lib/headAway';
 import { watchPinch } from '../lib/pinch';
 import { domainRules } from '../lib/privacy';
 import { watchPlainMarks } from '../lib/bodyMarks';
@@ -516,7 +517,7 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
         {(h) => (
           <>
             {/* Fixed-height band: lines up with the message list's header border. */}
-            <header class="reader-band" data-tauri-drag-region={DRAG}>
+            <header class="reader-band" data-tauri-drag-region={DRAG} ref={watchBand}>
               <div class="band-title">
                 <h1 class="reader-subject" title={h().subject || t('common.noSubject')}>
                   {h().subject || t('common.noSubject')}

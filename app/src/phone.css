@@ -60,12 +60,60 @@ html.phone .contacts-card-layer {
 }
 /* over a message, the band's own line is beside the arrow: when it came (or how many there are),
    and what can be done with it, on a line under that when the phone is upright */
-.phone-back:has(+ .reader > .reader-band),
-.phone-back:has(+ .reader > .conv-view > .reader-band) {
+.app:not(.view-contacts) .phone-back:has(+ .reader > .reader-band),
+.app:not(.view-contacts) .phone-back:has(+ .reader > .conv-view > .reader-band) {
   position: relative;
-  z-index: 1;
+  z-index: 5;
   width: 48px;
   margin-bottom: -48px;
+  /* (the band's own shade is behind it) */
+  background: none;
+  box-shadow: none;
+}
+/* sideways, the band lies over the top of the message, and goes as that's scrolled down
+   (lib/headAway.ts) */
+@media (orientation: landscape) and (max-height: 480px) {
+  html.phone .reader:has(> .reader-scroll, > .conv-view > .conv-scroll) {
+    position: relative;
+  }
+  html.phone .reader:has(> .reader-scroll, > .conv-view > .conv-scroll) .reader-band {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 4;
+    background: linear-gradient(var(--bg-band), var(--bg-band)), var(--bg-reader);
+  }
+  html.phone .conv-scroll {
+    padding-top: calc(var(--band-h, 87px) + 12px);
+  }
+  html.phone .reader-scroll {
+    padding-top: var(--band-h, 87px);
+  }
+  html.phone :is(.conv-scroll, .reader-scroll) {
+    scroll-padding-top: var(--band-h, 87px);
+  }
+  html.phone .who-dock {
+    top: var(--band-h, 87px);
+  }
+  html.phone .pane-reader .reader-band,
+  html.phone .pane-reader .phone-back {
+    transition:
+      transform 200ms var(--ease),
+      visibility 0s;
+  }
+  html.phone .head-away .reader-band,
+  html.phone .head-away .phone-back {
+    transform: translateY(calc(-1 * var(--band-h, 87px)));
+    visibility: hidden;
+    transition:
+      transform 200ms var(--ease),
+      visibility 0s 200ms;
+  }
+  html.phone .head-away .who-strip {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 /* the views, along the bottom */
@@ -113,6 +161,16 @@ html.phone .flyout {
 html.phone .flyout .sidebar-toggle,
 html.phone .flyout .sidebar-top-btns {
   display: none;
+}
+
+/* A tap leaves its button hovered until the next one elsewhere: no shade stays behind it. (No
+   heavier than the hover itself, so a button that's on, or pressed, keeps its own look.) */
+:where(html.phone) :is(.icon-btn, .act-btn):hover:where(:not(:active)) {
+  background: none;
+  color: var(--text-2);
+}
+:where(html.phone) .act-btn.danger:hover:where(:not(:active)) {
+  color: var(--text-2);
 }
 
 /* room for a finger */

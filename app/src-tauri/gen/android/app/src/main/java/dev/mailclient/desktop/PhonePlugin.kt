@@ -23,6 +23,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -50,6 +53,11 @@ class NoticeArgs {
   var folderId: Long = 0
   var messageId: Long? = null
   var sound: Boolean = true
+}
+
+@InvokeArg
+class StatusBarArgs {
+  var shown: Boolean = true
 }
 
 @InvokeArg
@@ -228,6 +236,19 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   /** The clock setting, which the web view doesn't follow. */
   @Command
   fun clock(invoke: Invoke) = invoke.resolve(JSObject().put("is24Hour", DateFormat.is24HourFormat(activity)))
+
+  /** The status bar, there or away: more room for a message read sideways. A swipe from the top
+   *  shows it over the page for a moment, which stays as it is. */
+  @Command
+  fun statusBar(invoke: Invoke) {
+    val args = invoke.parseArgs(StatusBarArgs::class.java)
+    activity.runOnUiThread {
+      val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+      bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+      if (args.shown) bars.show(WindowInsetsCompat.Type.statusBars()) else bars.hide(WindowInsetsCompat.Type.statusBars())
+      invoke.resolve()
+    }
+  }
 
   /** An email link, as a browser opens one. */
   private fun emailLink() = Intent(Intent.ACTION_VIEW, "mailto:".toUri()).addCategory(Intent.CATEGORY_BROWSABLE)

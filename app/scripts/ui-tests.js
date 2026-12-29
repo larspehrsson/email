@@ -16407,6 +16407,7 @@ describe('on a phone', () => {
           all.filter((b) => { const r = b.getBoundingClientRect(); return !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) || r.width < 28 || r.height < 40; }).map((b) => b.getAttribute('aria-label')),
         );
         assert.deepEqual(hidden, []);
+        assert.equal(await page.locator('.phone-back').evaluate((e) => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)', 'the band\'s shade is behind Back, once');
         assert.ok(await page.locator('.phone-back .icon-btn').evaluate((b) => b.contains(document.elementFromPoint(20, 24))), 'Back too');
         // Two lines beside the picture: the sender and the date, the recipients and Unsubscribe.
         const [pic, from, date, to, off] = [await at('.cm-head .avatar'), await at('.reader-from-line'), await at('.cm-head-date'), await at('.recips'), await at('.unsub-btn')];
@@ -16419,6 +16420,139 @@ describe('on a phone', () => {
       }
       const today = await page.locator('.cm-head-date .reader-date').textContent();
       assert.match(today, /^(\w{3} )?\d{1,2}:\d{2}( [AP]M)?$/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  /** What's over the open message: on screen or not (each of its parts), once it has moved. */
+  const headShown = async (page) => {
+    await page.waitForTimeout(350);
+    return page.evaluate(() => {
+      const seen = (e) => { const r = e.getBoundingClientRect(); return r.bottom > 0 && getComputedStyle(e).visibility === 'visible' && getComputedStyle(e).opacity !== '0'; };
+      const top = document.elementFromPoint(300, 8);
+      return { band: seen(document.querySelector('.reader-band')), back: seen(document.querySelector('.phone-back')), strip: [...document.querySelectorAll('.who-strip')].some(seen), message: !!top?.closest('.card-frame-wrap, .card-msg, .reader-page') };
+    });
+  };
+  const ALL_AWAY = { band: false, back: false, strip: false, message: true };
+
+  for (const threaded of [true, false])
+    test(`sideways, what's over a message goes as it's scrolled down, and is back once it's scrolled up a little (${threaded ? 'conversations' : 'messages'})`, async () => {
+      const { page, errors, context, close } = await openMail(threaded, 'Your order #7372', '');
+      try {
+        // (From the upper part of the screen: turned, the test's browser scrolls for no finger lower down.)
+        const f = await finger(page, context);
+        const drag = async (from, dy) => { await f.down(300, from); await f.to(0, dy); await f.up(); };
+        const pane = page.locator('.conv-scroll, .reader-scroll');
+        const top = () => pane.evaluate((e) => e.scrollTop);
+        // Upright there's room for both.
+        await page.setViewportSize({ width: 360, height: 560 });
+        await drag(450, -200);
+        assert.ok((await top()) > 30, `scrolled: ${await top()}`);
+        assert.equal((await headShown(page)).band, true, 'upright it stays');
+
+        await page.setViewportSize(SIDEWAYS);
+        await pane.evaluate((e) => (e.scrollTop = 0));
+        const start = await headShown(page);
+        assert.deepEqual([start.band, start.back], [true, true]);
+        const under = () => page.evaluate(() => document.querySelector('.card-msg, .reader-head').getBoundingClientRect().top - document.querySelector('.reader-band').getBoundingClientRect().bottom);
+        const gap = await under();
+        assert.ok(gap >= 0 && gap <= 13, `the message starts under the band (${gap})`);
+
+        // Scrolled by the app, as to a conversation's newest message: all there.
+        await page.waitForTimeout(300);
+        await pane.evaluate((e) => (e.scrollTop = 60));
+        assert.equal((await headShown(page)).band, true, 'scrolled by the app, it stays');
+        await pane.evaluate((e) => (e.scrollTop = 0));
+
+        // With a finger on the message, in its frame. The message goes with the finger, and no further.
+        const before = await page.locator('.card-frame').evaluate((e) => e.getBoundingClientRect().top + e.closest('.conv-scroll, .reader-scroll').scrollTop);
+        await drag(200, -150);
+        assert.deepEqual(await headShown(page), ALL_AWAY);
+        const after = await page.locator('.card-frame').evaluate((e) => e.getBoundingClientRect().top + e.closest('.conv-scroll, .reader-scroll').scrollTop);
+        assert.ok(Math.abs(after - before) < 1, `it didn't move for it: ${before} → ${after}`);
+
+        const at = await top();
+        await drag(140, 40);
+        const back = await headShown(page);
+        assert.ok((await top()) > 0 && (await top()) < at, 'only a little up');
+        assert.deepEqual([back.band, back.back], [true, true]);
+
+        // The sender out of sight behind it: its strip is under it.
+        await pane.evaluate((e) => {
+          const head = document.querySelector('.cm-head, .reader-head .reader-from, .reader-head');
+          e.scrollTop += head.getBoundingClientRect().bottom - document.querySelector('.reader-band').getBoundingClientRect().bottom + 10;
+        });
+        assert.equal((await headShown(page)).strip, true, "the sender's strip stands in for it");
+        const strip = await page.evaluate(() => [...document.querySelectorAll('.who-strip.on')][0].getBoundingClientRect().top - document.querySelector('.reader-band').getBoundingClientRect().bottom);
+        assert.ok(Math.abs(strip) < 1.5, `right under the band (${strip})`);
+
+        // Turned upright while it's away, it's there; and for the next one opened.
+        await drag(200, -150);
+        assert.deepEqual(await headShown(page), ALL_AWAY);
+        await page.setViewportSize(UPRIGHT);
+        assert.equal((await headShown(page)).band, true);
+        await page.setViewportSize(SIDEWAYS);
+        await drag(200, -100);
+        assert.deepEqual(await headShown(page), ALL_AWAY);
+        await page.goBack();
+        await page.waitForTimeout(300);
+        await page.locator('.folder-layer .row:visible').nth(1).tap();
+        const next = await headShown(page);
+        assert.deepEqual([next.band, next.back], [true, true]);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+
+  test('sideways, a conversation opens with its message under the band, not behind it', async () => {
+    const { page, errors, close } = await open({ threaded: true, viewport: SIDEWAYS, platform: 'android' });
+    try {
+      await page.locator('.folder-layer .row', { hasText: 'Hannah Müller' }).first().tap();
+      await page.waitForTimeout(500);
+      const where = await page.evaluate(() => {
+        const box = (q) => [...document.querySelectorAll(q)].at(-1).getBoundingClientRect();
+        return { band: box('.reader-band').bottom, card: box('.card-msg.expanded').top, scrolled: document.querySelector('.conv-scroll').scrollTop };
+      });
+      assert.ok(where.scrolled > 0 && where.card >= where.band && where.card < where.band + 40, JSON.stringify(where));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a button tapped on a phone keeps no shade behind it', async () => {
+    const { page, errors, close } = await openMail(true, 'Your order #7372', '');
+    try {
+      // (As a tap leaves it: hovered.)
+      for (const button of ['.phone-back .icon-btn', '.reader-band .act-btn', '.reader-band .act-btn[aria-label^="Delete"]']) {
+        const look = () => page.locator(button).first().evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color]);
+        const before = await look();
+        await page.locator(button).first().hover();
+        await page.waitForTimeout(250);
+        assert.deepEqual(await look(), before, button);
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Android\'s status bar is away while a message is open and the phone is sideways', async () => {
+    const { page, errors, close } = await openMail(true, 'Your order #7372', '');
+    try {
+      const asked = async () => { await page.waitForTimeout(300); return page.evaluate(() => window.__statusBar ?? []); };
+      assert.deepEqual(await asked(), []);
+      await page.setViewportSize(SIDEWAYS);
+      assert.deepEqual(await asked(), [false]);
+      await page.setViewportSize(UPRIGHT);
+      assert.deepEqual(await asked(), [false, true]);
+      await page.setViewportSize(SIDEWAYS);
+      await page.waitForTimeout(100);
+      await page.goBack();
+      assert.deepEqual(await asked(), [false, true, false, true], 'back in the list, it is there');
       assert.deepEqual(errors, []);
     } finally {
       await close();

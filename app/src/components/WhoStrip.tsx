@@ -1,9 +1,10 @@
-import { createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js';
+import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { recipientLabel, showSenderAddress } from '../lib/addresses';
 import type { Addr } from '../api';
 import { Avatar } from './Avatar';
 import { clock, shortDate } from '../lib/format';
 import { phone } from '../lib/phone';
+import { bandOver } from '../lib/headAway';
 import { addressMenu } from './AddressMenu';
 import { PaperclipIcon } from './Icons';
 import { intlLocale, t } from '../locales';
@@ -65,17 +66,20 @@ export function WhoStrip(props: {
     const head = props.head();
     const scroller = props.scroller?.() ?? el?.closest<HTMLElement>('.conv-scroll, .reader-scroll');
     if (!head || !scroller) return;
-    const io = new IntersectionObserver(
-      ([e]) => {
-        if (!e) return;
-        const top = e.rootBounds?.top ?? scroller.getBoundingClientRect().top;
-        setOn(!e.isIntersecting && e.boundingClientRect.bottom <= top + 1);
-      },
-      // The strip's own height at the top doesn't count as in sight: it would cover the header.
-      { root: scroller, rootMargin: '-34px 0px 0px 0px', threshold: 0 },
-    );
-    io.observe(head);
-    onCleanup(() => io.disconnect());
+    createEffect(() => {
+      const io = new IntersectionObserver(
+        ([e]) => {
+          if (!e) return;
+          const top = e.rootBounds?.top ?? scroller.getBoundingClientRect().top;
+          setOn(!e.isIntersecting && e.boundingClientRect.bottom <= top + 1);
+        },
+        // The strip's own height at the top doesn't count as in sight: it would cover the header.
+        // Nor does what a phone's band lies over.
+        { root: scroller, rootMargin: `-${34 + bandOver()}px 0px 0px 0px`, threshold: 0 },
+      );
+      io.observe(head);
+      onCleanup(() => io.disconnect());
+    });
   });
 
   return (

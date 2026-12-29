@@ -1512,6 +1512,16 @@ async fn check_now(core: State<'_, Arc<Core>>) -> Res<()> {
     Ok(())
 }
 
+/// Android's status bar, away while a message is read with the phone held sideways. (An iPhone's
+/// goes by itself.)
+#[tauri::command]
+#[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+async fn show_status_bar(app: tauri::AppHandle, shown: bool) -> Res<()> {
+    #[cfg(target_os = "android")]
+    phone::show_status_bar(&app, shown)?;
+    Ok(())
+}
+
 #[tauri::command]
 async fn check_folder(core: State<'_, Arc<Core>>, folder_id: i64) -> Res<()> {
     core.check_folder(folder_id).await.map_err(err)
@@ -3027,6 +3037,7 @@ pub fn run() {
             get_sync_status,
             check_now,
             check_folder,
+            show_status_bar,
             set_read,
             set_allow_remote,
             list_threads,

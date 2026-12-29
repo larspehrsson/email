@@ -5,6 +5,7 @@ import { api, errorMessage, events, type MessageSummary, type ThreadSummary } fr
 import { createMessageBody } from '../lib/body';
 import { longDate, shortDate, smartDate } from '../lib/format';
 import { phone } from '../lib/phone';
+import { watchBand } from '../lib/headAway';
 import {
   editedThread,
   FOLLOW_MS,
@@ -609,7 +610,8 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
       const el = scrollEl.querySelector<HTMLElement>(`[data-mid="${id}"]`);
       const first = list()[0];
       if (!el || first?.id === id) scrollEl.scrollTop = 0;
-      else scrollEl.scrollTop = Math.max(0, el.offsetTop - 16);
+      // (Under the band, where that lies over the top of what scrolls: a phone held sideways.)
+      else scrollEl.scrollTop = Math.max(0, el.offsetTop - 16 - (parseFloat(getComputedStyle(scrollEl).scrollPaddingTop) || 0));
       setScrollTarget(null);
     });
   });
@@ -788,7 +790,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   return (
     <div class="conv-view">
       {/* Subject stays put; only the cards below scroll. */}
-      <header class="conv-head reader-band" data-tauri-drag-region={DRAG}>
+      <header class="conv-head reader-band" data-tauri-drag-region={DRAG} ref={watchBand}>
         {/* The subject, and the switch to see the conversation as a chat (#131) on its right. A
             chat's can be the user's own name for it. */}
         <div class="conv-title" data-tauri-drag-region={DRAG}>
