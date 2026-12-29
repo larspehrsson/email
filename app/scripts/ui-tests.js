@@ -9398,6 +9398,86 @@ describe('updates', () => {
   });
 });
 
+describe('a message opened from a file', () => {
+  /** Its window (the core opens it; here, a page of its own). */
+  async function fileWindow(context, main, errors) {
+    const w = await context.newPage();
+    w.setDefaultTimeout(8000);
+    w.on('pageerror', (e) => errors.push(e.message));
+    await w.goto(new URL('?file=-1099511627776', main.url()).href);
+    await w.locator('.file-window .reader').waitFor();
+    return w;
+  }
+
+  test('its window shows it as the reader does, pictures blocked until they are loaded, and prints it', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, init: () => (window.print = () => (window.printed = true)) });
+    try {
+      const w = await fileWindow(context, page, errors);
+      assert.equal((await w.locator('.reader-subject').textContent()).trim(), 'Plan of the new office');
+      await w.waitForFunction(() => document.title === 'Plan of the new office');
+      assert.match(await w.locator('.band-meta').textContent(), /November 2, 2026.*Opened from a file/);
+      assert.equal((await w.locator('.reader-from-name').textContent()).trim(), 'Jane Doe');
+      assert.match(await w.locator('.recips').textContent(), /John Doe/);
+      assert.deepEqual(await w.locator('.att-chip-name').allTextContents(), ['Floor plan.pdf', 'Re: The move.eml']);
+      const pictures = () => w.frameLocator('.card-frame').locator('img[src^="https:"]').count();
+      await w.frameLocator('.card-frame').getByText('Here’s the plan').waitFor();
+      assert.equal(await pictures(), 0, 'blocked');
+      // No rule for its sender: anyone can write a file.
+      assert.equal(await w.locator('.remote-always').count(), 0);
+      await w.getByRole('button', { name: 'Load images' }).click();
+      await w.locator('.remote-banner').waitFor({ state: 'detached' });
+      await w.waitForFunction(() => document.querySelector('.card-frame')?.contentDocument?.querySelector('img[src^="https:"]'));
+      // What can be done with it, and nothing that needs it in a folder.
+      await w.getByRole('button', { name: 'More actions' }).click();
+      assert.deepEqual((await w.locator('.ctx-menu .vm-item').allTextContents()).map((x) => x.trim()), ['Print…', 'Save message as…', 'Show source…']);
+      const popup = context.waitForEvent('page');
+      await w.locator('.ctx-menu .vm-item', { hasText: 'Print…' }).click();
+      const p = await popup;
+      await p.waitForFunction(() => window.printed);
+      assert.equal((await p.locator('.print-subject').textContent()).trim(), 'Plan of the new office');
+      await p.close();
+      await w.getByRole('button', { name: 'More actions' }).click();
+      await w.locator('.ctx-menu .vm-item', { hasText: 'Save message as…' }).click();
+      await w.locator('.toast', { hasText: 'Saved Plan of the new office.eml' }).waitFor();
+      await w.keyboard.press('ControlOrMeta+u');
+      await w.getByText('Subject: Plan of the new office').waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a message attached to a message opens in a window of its own', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const w = await fileWindow(context, page, errors);
+      const popup = context.waitForEvent('page');
+      await w.locator('.att-chip', { hasText: 'Re: The move.eml' }).click();
+      const inner = await popup;
+      inner.on('pageerror', (e) => errors.push(e.message));
+      await inner.locator('.reader-subject', { hasText: 'Re: The move' }).waitFor();
+      assert.match(await inner.locator('.plain').textContent(), /The van comes at nine\./);
+      assert.equal(await inner.locator('.att-chips').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the main window alone says a message was sent: this one shows no toast of it', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const w = await fileWindow(context, page, errors);
+      await w.evaluate(() => new BroadcastChannel('email-windows').postMessage({ event: 'compose-sent', payload: { id: 1, sendAt: Date.now() + 5000 } }));
+      await page.locator('.toast').first().waitFor();
+      assert.equal(await w.locator('.toast').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('printing', () => {
   /** window.print() noted, as there's no dialog here. */
   const noted = () => {

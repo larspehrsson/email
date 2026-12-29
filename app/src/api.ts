@@ -573,6 +573,7 @@ export const events = {
   onSendFailed: (cb: (p: EventMap['send-failed']) => void) => on('send-failed', cb),
   onActionFailed: (cb: (p: EventMap['action-failed']) => void) => on('action-failed', cb),
   onOpenMessage: (cb: (p: EventMap['open-message']) => void) => on('open-message', cb),
+  onFileMenu: (cb: (p: EventMap['file-menu']) => void) => on('file-menu', cb),
   onMenuAction: (cb: (p: EventMap['menu-action']) => void) => on('menu-action', cb),
   onMailto: (cb: () => void) => on('mailto', cb),
   onExportProgress: (cb: (p: EventMap['export-progress']) => void) => on('export-progress', cb),

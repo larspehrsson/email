@@ -4,7 +4,7 @@ import { api, events, type Account, type Folder, type MessageSummary, type SyncS
 import { accountMarks, type AccountMark } from './lib/accountMarks';
 import { loadPref, savePref } from './lib/format';
 import { localSetting, onChanged, onUnlessOff, tellChanged } from './lib/settings';
-import { isComposeWindow } from './lib/windows';
+import { isComposeWindow, isFileWindow } from './lib/windows';
 import { googleStatus, syncGoogle } from './lib/googleContacts';
 import { showToast } from './components/Toast';
 import { t } from './locales';
@@ -673,7 +673,7 @@ function ensureFolderSelected(): void {
   if (f) showFolder(f.id);
 }
 
-/** A compose window: just the accounts (for From), no folders or sync. */
+/** A compose window, or a message's from a file: just the accounts (for From), no folders or sync. */
 export async function loadAccountsOnly(): Promise<void> {
   setAccounts(await api.listAccounts());
 }
@@ -690,7 +690,7 @@ export async function reloadAccounts(tell = true): Promise<Account[]> {
 // Changed in another window: a compose window only needs the accounts (for From). One removed
 // there (in Settings' window) goes here as it does where it's removed.
 onChanged('accounts', () => {
-  if (isComposeWindow) return void loadAccountsOnly().catch(() => {});
+  if (isComposeWindow || isFileWindow) return void loadAccountsOnly().catch(() => {});
   void (async () => {
     const now = new Set((await api.listAccounts()).map((a) => a.id));
     for (const id of Object.keys(foldersByAccount).map(Number)) if (!now.has(id)) forgetAccount(id);

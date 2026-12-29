@@ -947,6 +947,10 @@ export const zhCN = {
     blocked: '邮件中未加载的图片不会打印。',
     failed: '无法打印：邮件已不在此处，或无法下载。',
   },
+  fileWindow: {
+    fromFile: '从文件打开',
+    fromFileTitle: '仅在此处显示，不会添加到你的邮件中。',
+  },
   messageReader: {
     label: '邮件',
     empty: '未选择邮件',

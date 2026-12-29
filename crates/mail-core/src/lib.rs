@@ -6,6 +6,7 @@ pub mod actions;
 pub mod addressbook;
 pub mod ai;
 pub mod directory;
+pub mod file_message;
 pub mod gcontacts;
 pub mod icons;
 pub mod identities;
@@ -520,6 +521,8 @@ pub struct Core {
     accounts_change: Mutex<()>,
     /// A draft was saved: when the next is to be uploaded may have changed (`upload_drafts`).
     drafts_changed: tokio::sync::Notify,
+    /// Messages opened from files, each in its window (`file_message`).
+    files: file_message::FileMessages,
 }
 
 /// A Microsoft account's refresh token lives in the keychain entry a password would use.
@@ -587,6 +590,7 @@ impl Core {
             microsoft_sessions: Mutex::new(HashMap::new()),
             accounts_change: Mutex::new(()),
             drafts_changed: tokio::sync::Notify::new(),
+            files: Default::default(),
         })
     }
 
@@ -1670,6 +1674,9 @@ impl Core {
     /// An attachment's (name, mime, bytes): from the stored message, the attachment cache, or
     /// (for attachments omitted from the body download) fetched from the server and cached.
     pub async fn attachment(&self, message_id: i64, index: usize) -> Result<(String, String, Vec<u8>)> {
+        if let Some(f) = self.files.get(message_id) {
+            return mime::stored_attachment(&f.raw, index).ok_or_else(|| anyhow!("attachment not found"));
+        }
         let raw = self
             .store
             .body(message_id)?
@@ -1743,6 +1750,9 @@ impl Core {
     /// complete, else downloaded (bodies kept without their attachments). For forwarding as an
     /// attachment, and saving it.
     pub async fn whole_message(&self, message_id: i64) -> Result<(Vec<u8>, String)> {
+        if let Some(f) = self.files.get(message_id) {
+            return Ok((f.raw.to_vec(), mime::parse_header_block(&f.raw).subject));
+        }
         let subject = self.store.message_subject(message_id)?.unwrap_or_default();
         let complete = self.store.omitted(message_id)?.is_none_or(|j| j.trim().is_empty() || j.trim() == "[]");
         if complete && let Some(raw) = self.store.body(message_id)? {
@@ -1761,8 +1771,21 @@ impl Core {
 
     /// The file name `whole_message` is saved under (Save message as…): its subject, `.eml`.
     pub fn message_file_name(&self, message_id: i64) -> Result<String> {
+        if let Some(f) = self.files.get(message_id) {
+            return Ok(mime::safe_file_name(&eml_name(&mime::parse_header_block(&f.raw).subject)));
+        }
         self.store.message_account(message_id)?.ok_or_else(|| anyhow!("no such message"))?;
         Ok(mime::safe_file_name(&eml_name(&self.store.message_subject(message_id)?.unwrap_or_default())))
+    }
+
+    /// Open the message in a file's bytes (`.eml`), to be shown in a window of its own: its id,
+    /// until `close_file_message`. It isn't added to the mail.
+    pub fn open_file_message(&self, bytes: &[u8]) -> Result<i64> {
+        self.files.open(bytes)
+    }
+
+    pub fn close_file_message(&self, id: i64) {
+        self.files.close(id);
     }
 
     /// A message's source as text (the whole message as sent; downloaded if it's kept here
@@ -1774,6 +1797,9 @@ impl Core {
 
     /// Number of attachments (stored + omitted) and the message subject, for "save all".
     pub fn attachment_summary(&self, message_id: i64) -> Result<(usize, String)> {
+        if let Some(f) = self.files.get(message_id) {
+            return Ok((mime::stored_attachment_count(&f.raw), mime::parse_header_block(&f.raw).subject));
+        }
         let raw = self.store.body(message_id)?.ok_or_else(|| anyhow!("This message hasn't been downloaded yet."))?;
         let stored = mime::stored_attachment_count(&raw);
         let omitted: Vec<partial::OmittedPart> = self
@@ -3858,6 +3884,9 @@ impl Core {
     /// [`Self::get_message`], only if it's here already: None asks for no download. For reading
     /// ahead what may be opened next.
     pub fn stored_message(&self, id: i64) -> Result<Option<MessageDetail>> {
+        if let Some(f) = self.files.get(id) {
+            return Ok(f.detail(id));
+        }
         match self.store.body(id)? {
             Some(raw) => {
                 let mut detail = mime::render(id, &raw, self.store.message_date(id)?);
@@ -4382,6 +4411,9 @@ impl Core {
 
     /// Remember the user's "Load images" choice for a message.
     pub fn set_allow_remote(&self, id: i64, allow: bool) -> Result<()> {
+        if self.files.set_allow_remote(id, allow) {
+            return Ok(());
+        }
         self.store.set_allow_remote(id, allow)
     }
 
@@ -5295,6 +5327,45 @@ mod window_read_tests {
             last = what;
         }
         drop(_held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod file_message_tests {
+    use super::*;
+
+    /// A message opened from a file is read by its id as any other is, attachments and source too,
+    /// and is in no folder.
+    #[tokio::test]
+    async fn a_message_opened_from_a_file_works_like_any_other() {
+        let dir = std::env::temp_dir().join(format!("mail-core-file-message-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Core::open(&dir, Secrets::memory()).unwrap();
+        let inner = "From: Jane Doe <jane.doe@example.com>\r\nSubject: Inside\r\nDate: Mon, 02 Nov 2026 10:00:00 +0000\r\n\r\nThe one inside.\r\n";
+        let eml = format!(
+            "From: John Doe <john.doe@example.com>\r\nTo: Jane Doe <jane.doe@example.com>\r\nSubject: The plan\r\nDate: Mon, 02 Nov 2026 11:00:00 +0000\r\n\
+             MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>Hi</p><img src=\"https://pictures.example.com/a.png\">\r\n\
+             --b\r\nContent-Type: application/pdf; name=\"plan.pdf\"\r\nContent-Disposition: attachment; filename=\"plan.pdf\"\r\n\r\nPDF\r\n\
+             --b\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=\"Inside.eml\"\r\n\r\n{inner}\r\n--b--\r\n"
+        );
+        let id = core.open_file_message(eml.as_bytes()).unwrap();
+        let d = core.get_message(id).unwrap().unwrap();
+        assert_eq!(d.attachments.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["plan.pdf", "Inside.eml"]);
+        assert!(d.has_remote_content && !d.remote_allowed);
+        core.set_allow_remote(id, true).unwrap();
+        assert!(core.get_message(id).unwrap().unwrap().remote_allowed);
+        assert_eq!(core.attachment_summary(id).unwrap(), (2, "The plan".into()));
+        assert_eq!(core.attachment(id, 0).await.unwrap().2, b"PDF");
+        assert_eq!(core.message_source(id).await.unwrap(), eml);
+        assert_eq!((core.whole_message(id).await.unwrap().0, core.message_file_name(id).unwrap()), (eml.clone().into_bytes(), "The plan.eml".into()));
+        // The one attached to it opens the same way.
+        let attached = core.attachment(id, 1).await.unwrap().2;
+        let other = core.open_file_message(&attached).unwrap();
+        assert_eq!(core.get_message(other).unwrap().unwrap().subject, "Inside");
+        // Closed: gone, and asking for it asks no server.
+        core.close_file_message(id);
+        assert!(core.get_message(id).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

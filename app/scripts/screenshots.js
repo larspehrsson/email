@@ -520,6 +520,18 @@ const SCENES = [
     },
   },
   {
+    // A message opened from a file, in its window.
+    name: 'message-file',
+    async run({ page, context, shot }) {
+      const w = await context.newPage();
+      await w.setViewportSize({ width: 760, height: 460 });
+      await w.goto(new URL('?file=-1099511627776', page.url()).href);
+      await w.waitForSelector('.file-window .card-frame');
+      await w.waitForTimeout(400);
+      await shot(w, await w.title());
+    },
+  },
+  {
     // ⌘F: a word found in the open message, the current match marked.
     name: 'find',
     async run({ page, shot }) {
