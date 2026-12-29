@@ -3915,17 +3915,27 @@ body.resizing iframe {
 /* A group's header in the message list (a period, a sender…), above its first row: a band of
    its own, in the rows' box (21px in, 8px from the right) with its text where theirs is, and
    centred in its 30px slot. Set apart like this it reads as a divider between rows, not as room
-   above the row under it; the row above shows no hairline (the band is the line). */
-.group-head {
+   above the row under it; the row above shows no hairline (the band is the line).
+   It stays at the list's top while its group's rows go by under it, and goes when the next
+   header gets there: it sticks inside a box as tall as the group. The slot has the list's own
+   color, so they're out of sight, their unread dots beside the band too. */
+.group-box {
   position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.group-head {
+  position: sticky;
   top: 0;
-  left: 21px;
-  right: 8px;
   height: 30px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 14px 0 11px;
+  padding: 0 22px 0 32px;
+  background: var(--bg-list);
+  pointer-events: auto;
   isolation: isolate;
   font-size: 11px;
   font-weight: 600;
@@ -3939,7 +3949,7 @@ body.resizing iframe {
   /* the band: 22px, centred in the slot */
   content: '';
   position: absolute;
-  inset: 4px 0;
+  inset: 4px 8px 4px 21px;
   z-index: -1;
   background: var(--bg-band);
 }

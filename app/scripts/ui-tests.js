@@ -4636,7 +4636,7 @@ describe('sorting', () => {
   const listed = (page) =>
     page.locator('.folder-layer .list-canvas').evaluate((c) =>
       [...c.children].map((el) =>
-        el.classList.contains('group-head')
+        el.classList.contains('group-box')
           ? { head: el.querySelector('.group-label')?.textContent ?? '', count: el.querySelector('.group-count')?.textContent ?? null }
           : { from: el.querySelector('.row-from')?.textContent ?? '', unread: el.classList.contains('unread') },
       ),
@@ -4676,7 +4676,7 @@ describe('sorting', () => {
             await page.waitForTimeout(60);
             const rows = await page.locator('.folder-layer .list-canvas').evaluate((c) =>
               [...c.children]
-                .map((el) => ({ y: new DOMMatrix(getComputedStyle(el).transform).f, head: el.querySelector('.group-label')?.textContent, date: el.querySelector('.row-date:not(.send-state)')?.textContent }))
+                .map((el) => ({ y: el.offsetTop + new DOMMatrix(getComputedStyle(el).transform).f, head: el.querySelector('.group-label')?.textContent, date: el.querySelector('.row-date:not(.send-state)')?.textContent }))
                 .sort((a, b) => a.y - b.y || (a.head ? -1 : 1)),
             );
             let head = null;
@@ -4742,8 +4742,8 @@ describe('sorting', () => {
           heads.push(head.toLowerCase());
         } else if (x.from && head != null) assert.equal(x.from.toLowerCase(), head.toLowerCase(), 'each row under its sender');
       }
-      // A boundary: the rows above the header are someone else's.
-      const k = items.findIndex((x) => x.head != null);
+      // A boundary: the rows above the header are someone else's. (The first one's stays at the top.)
+      const k = items.findIndex((x, i) => i > 0 && x.head != null);
       assert.ok(k > 0, 'a header with rows above it');
       assert.notEqual(items[k - 1].from.toLowerCase(), items[k].head.toLowerCase(), 'the sender changes at the header');
       assert.ok(Number(items[k].count) > 0, 'with a count');
@@ -4891,6 +4891,102 @@ describe('collapsible groups', () => {
       await page.locator('.sidebar .folder', { hasText: 'Inbox' }).first().click();
       await head(page, L, first).waitFor();
       assert.equal(await head(page, L, first).locator('.group-fold').getAttribute('aria-expanded'), 'false', 'kept');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  /** The list scrolled to `y`, and what's at its top: the header there, how far down (or up out
+   *  of sight) it is, the next one, and the rows any of which is seen. */
+  const listTop = async (page, y) => {
+    if (y != null) await page.locator('.folder-layer .list-scroll').evaluate((l, y) => (l.scrollTop = y), y);
+    await page.waitForTimeout(150);
+    return page.locator('.folder-layer .list-scroll').evaluate((l) => {
+      const top = l.getBoundingClientRect().top;
+      const heads = [...l.querySelectorAll('.group-head')].map((h) => ({ name: h.querySelector('.group-label').textContent, y: Math.round(h.getBoundingClientRect().top - top) }));
+      const at = heads.filter((h) => h.y > -30 && h.y <= 0).pop();
+      const seen = document.elementFromPoint(l.getBoundingClientRect().left + 60, top + 12);
+      return { ...at, next: heads.find((h) => h.y > 0), drawn: seen?.closest('.group-head')?.querySelector('.group-label').textContent, scrolled: l.scrollTop };
+    });
+  };
+
+  test('a group’s header stays at the list’s top while its messages go by under it, until the next one pushes it out', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.waitForFunction(() => document.querySelectorAll('.folder-layer .group-head:not(.stand-in)').length > 1);
+      const [first, second] = await heads(page, '.folder-layer');
+      const nextAt = await page.locator('.folder-layer .group-box').nth(1).evaluate((e) => e.offsetTop);
+      // Its rows go by under it: it's at the top, over them.
+      let t = await listTop(page, 100);
+      assert.deepEqual([t.name, t.y, t.drawn], [first, 0, first]);
+      // The next one right under it, then pushing it out, then in its place.
+      t = await listTop(page, nextAt - 30);
+      assert.deepEqual([t.name, t.y, t.next], [first, 0, { name: second, y: 30 }]);
+      t = await listTop(page, nextAt - 18);
+      assert.deepEqual([t.name, t.y, t.next], [first, -12, { name: second, y: 18 }]);
+      t = await listTop(page, nextAt + 5);
+      assert.deepEqual([t.name, t.y], [second, 0]);
+      // Far down in a long group (its first row isn't drawn any more), only what's there is fetched.
+      const box = await page.locator('.folder-layer .list-canvas').evaluate((c) => c.offsetHeight);
+      await page.evaluate(() => (globalThis.__listed = []));
+      t = await listTop(page, box - 3000);
+      await page.waitForTimeout(400);
+      assert.equal(t.y, 0);
+      assert.ok(t.name && t.name === t.drawn, 'the header of the group the list is in');
+      assert.ok((await page.evaluate(() => globalThis.__listed)).length <= 2);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('↑ to a message under the header at the list’s top brings it out below it', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('.folder-layer .group-head:not(.stand-in)').first().waitFor();
+      await page.locator('.folder-layer .row').first().click();
+      /** Where the open message is, below the list's top. */
+      const at = () =>
+        page.locator('.folder-layer .row.selected').evaluate((r) => Math.round(r.getBoundingClientRect().top - r.closest('.list-scroll').getBoundingClientRect().top));
+      for (let i = 0; i < 14; i++) await page.keyboard.press('ArrowDown');
+      await page.waitForTimeout(150);
+      assert.ok((await listTop(page)).scrolled > 0, 'scrolled');
+      for (let i = 0; i < 14; i++) {
+        await page.keyboard.press('ArrowUp');
+        await page.waitForTimeout(40);
+        assert.ok((await at()) >= 30, `row ${13 - i} at ${await at()}`);
+      }
+      assert.equal((await listTop(page)).scrolled, 0, 'at the first one, all the way up');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('folding a group by its header at the list’s top leaves it there, the next group right under it', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const L = '.folder-layer';
+      await page.waitForFunction(() => document.querySelectorAll('.folder-layer .group-head:not(.stand-in)').length > 1);
+      const [, second] = await heads(page, L);
+      const nextAt = await page.locator(`${L} .group-box`).nth(1).evaluate((e) => e.offsetTop);
+      // The second, with some of its rows gone by.
+      let t = await listTop(page, nextAt + 200);
+      assert.deepEqual([t.name, t.y], [second, 0]);
+      await head(page, L, second).locator('.group-fold').click();
+      t = await listTop(page);
+      assert.deepEqual([t.name, t.y, t.next?.y], [second, 0, 30]);
+      // Open again, then all of them folded from it, those above it too: it stays. (In a window
+      // their headers don't all fit in, so there's something to scroll.)
+      await page.setViewportSize({ width: 1280, height: 480 });
+      await head(page, L, second).locator('.group-fold').click();
+      t = await listTop(page);
+      assert.deepEqual([t.name, t.y], [second, 0]);
+      await listTop(page, t.scrolled + 150);
+      await head(page, L, second).locator('.group-fold').click({ modifiers: ['Alt'] });
+      t = await listTop(page);
+      assert.deepEqual([t.name, t.y, t.next?.y], [second, 0, 30]);
       assert.deepEqual(errors, []);
     } finally {
       await close();
