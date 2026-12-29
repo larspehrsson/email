@@ -3773,6 +3773,13 @@ export function createMockBackend(): Backend {
       if (!src.startsWith('data:')) throw "Couldn't get the picture: not in the demo";
       return src;
     },
+    async save_message_as({ id }) {
+      // No save dialog in the browser: as if one was given the name in Documents.
+      await sleep(30);
+      const m = byId.get(id);
+      if (!m) throw 'no such message';
+      return `/home/user/Documents/${m.subject.replace(/[/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'message'}.eml`;
+    },
     async save_image_as({ src, name }) {
       // No save dialog in the browser: as if one was given the name in Documents, with the
       // extension its type calls for (as the core gives it).
