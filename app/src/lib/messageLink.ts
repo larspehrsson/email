@@ -33,9 +33,10 @@ export function mcpChanged(on: boolean): void {
  *  middle of a sentence. */
 export const messageLinkText = (id: number): string => `'${t('messageMenu.link', { id: String(id) })}'`;
 
-/** The menu's Copy message ID, while MCP is on (else nothing). */
+/** The menu's Copy message ID, while MCP is on (else nothing; nor for a message opened from a
+ *  file, below zero: only its window knows it). */
 export function messageLinkItems(id: number): MenuItem[] {
-  if (!mcpOn()) return [];
+  if (!mcpOn() || id < 0) return [];
   return [
     {
       label: t('messageMenu.copyId'),

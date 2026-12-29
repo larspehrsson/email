@@ -3,7 +3,7 @@ import { cellLines } from './tables';
 import { accounts, folderById, noteEdited, selectedFolderId } from '../state';
 import { api, errorMessage, events, type Addr, type Attachment, type FileInfo, type ReplyMode, type SendRequest } from '../api';
 import { hideToast, showToast } from '../components/Toast';
-import { broadcast, closeThisWindow, composeDraftId, isComposeWindow, isSettingsWindow, onBroadcast, openComposeWindow } from './windows';
+import { broadcast, closeThisWindow, composeDraftId, isComposeWindow, isFileWindow, isSettingsWindow, onBroadcast, openComposeWindow } from './windows';
 import { fmtSendAt } from './format';
 import { parseMailto } from './mailto';
 import { defaultSignature, loadSignatures, withSignature } from './signatures';
@@ -631,7 +631,7 @@ if (isComposeWindow) {
 export const chatSends = new Map<number, ((message: string | null) => void) | null>();
 
 // The main window only: Settings' window has these events too, and would show each toast again.
-if (!isComposeWindow && !isSettingsWindow) {
+if (!isComposeWindow && !isSettingsWindow && !isFileWindow) {
   // A compose window sent a message (and closed): the undo window plays out here.
   onBroadcast('compose-sent', ({ id, sendAt, later, messageId }) => {
     if (!later) return sendingToast(id, sendAt, reopen);

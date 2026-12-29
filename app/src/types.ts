@@ -944,6 +944,9 @@ export interface EventMap {
   'sync-status': SyncStatus;
   'update-status': UpdateStatus;
   'menu-action': MenuActionPayload;
+  /** File › Print… or Save Message As… in the window of a message opened from a file: that
+   *  window's label, and which. */
+  'file-menu': { window: string; id: 'print' | 'save-message' };
   'message-sent': SendEventPayload;
   'send-failed': SendEventPayload;
   'action-failed': ActionFailedPayload;

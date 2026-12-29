@@ -364,6 +364,7 @@ export const en = {
   sidebar: {
     mailboxes: 'Mailboxes',
     contacts: 'Contacts',
+    settings: 'Settings',
     mail: 'Mail',
     /** Mail's tooltip in another view, after its name. */
     mailUnread: '{n} unread in your Inboxes',
@@ -1127,6 +1128,11 @@ export const en = {
     preparing: 'Preparing…',
     blocked: 'Pictures that aren’t loaded in the message aren’t printed.',
     failed: 'This can’t be printed: the message isn’t here anymore, or couldn’t be downloaded.',
+  },
+  /** The window of a message opened from a file (.eml). */
+  fileWindow: {
+    fromFile: 'Opened from a file',
+    fromFileTitle: 'It’s only shown here: it isn’t added to your mail.',
   },
   /** The reader: one message open, its header, the banners over it and its body. Also the
    *  pieces a conversation's cards share with it. */

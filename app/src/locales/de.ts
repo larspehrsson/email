@@ -331,6 +331,7 @@ export const de = {
   sidebar: {
     mailboxes: 'Postfächer',
     contacts: 'Kontakte',
+    settings: 'Einstellungen',
     mail: 'E-Mail',
     mailUnread: '{n} ungelesen in deinen Posteingängen',
     addressBook: 'Adressbuch',
@@ -967,6 +968,10 @@ export const de = {
     preparing: 'Wird vorbereitet…',
     blocked: 'Bilder, die in der Nachricht nicht geladen sind, werden nicht gedruckt.',
     failed: 'Das kann nicht gedruckt werden: Die Nachricht ist nicht mehr hier oder konnte nicht geladen werden.',
+  },
+  fileWindow: {
+    fromFile: 'Aus einer Datei geöffnet',
+    fromFileTitle: 'Sie wird nur hier angezeigt und nicht zu Ihren E-Mails hinzugefügt.',
   },
   messageReader: {
     label: 'Nachricht',

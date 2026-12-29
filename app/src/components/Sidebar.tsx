@@ -10,13 +10,13 @@ import { ChatList } from './ChatList';
 import { AccountDot } from './FolderSwitcher';
 import { cancelExport, exportLabel, exportNow } from '../lib/exports';
 import { fmtNum, loadPref, savePref } from '../lib/format';
-import { AlertIcon, BellOffIcon, ChatIcon, ChatsIcon, CheckIcon, ChevronIcon, FolderIcon, LockIcon, MailIcon, PeopleIcon, RefreshIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
+import { AlertIcon, BellOffIcon, ChatIcon, ChatsIcon, CheckIcon, ChevronIcon, FolderIcon, LockIcon, MailIcon, PeopleIcon, RefreshIcon, RoleIcon, SettingsIcon, SidebarIcon, TagIcon } from './Icons';
 import { tagInfo } from '../lib/tags';
 import { SavedSearchIcon } from './SaveSearch';
 import { ContactSources } from './ContactSources';
 import { ContactList } from './ContactsView';
 import { contactLinks, sourcesToChoose } from '../lib/contactSources';
-import { openAccountServices } from './Settings';
+import { openAccountServices, openSettings } from './Settings';
 import { PasswordDialog } from './PasswordPrompt';
 import { restartToUpdate, updateAsks, updateStatus, updateWaiting } from '../lib/updates';
 import { showToast } from './Toast';
@@ -1024,6 +1024,7 @@ export function Sidebar(props: { flyout?: boolean }) {
           {title()}
         </span>
         <span class="sidebar-top-btns">
+          <SettingsButton class="icon-btn" />
           <MailButton class="icon-btn" />
           <ChatsButton class="icon-btn" />
           <button
@@ -1101,6 +1102,18 @@ export function MailButton(props: { class: string; size?: number }) {
         </span>
       </Show>
     </button>
+  );
+}
+
+/** Settings, before Mail / Chats / Address book: a window of its own, so it's never the one
+ *  showing. Not on a Mac, whose menu bar has it; elsewhere there's none to look in. */
+export function SettingsButton(props: { class: string; size?: number }) {
+  return (
+    <Show when={platform !== 'macos'}>
+      <button class={props.class} onClick={() => openSettings()} title={`${t('sidebar.settings')} (${hint('settings')})`} aria-label={t('sidebar.settings')}>
+        <SettingsIcon size={props.size} />
+      </button>
+    </Show>
   );
 }
 

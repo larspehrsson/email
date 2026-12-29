@@ -20,7 +20,7 @@ export const windowLabel: string = isTauri
   : (() => {
       const q = new URLSearchParams(location.search);
       const id = q.get('compose');
-      return id ? `compose-${id}` : q.has('settings') ? 'settings' : q.has('print') ? 'print-0' : 'main';
+      return id ? `compose-${id}` : q.has('settings') ? 'settings' : q.has('print') ? 'print-0' : q.has('file') ? `file-${q.get('file')}` : 'main';
     })();
 
 /** The draft this window edits (compose windows only; on a phone, the one being written). */
@@ -33,6 +33,11 @@ export const isSettingsWindow = windowLabel === 'settings';
  *  (`name`: the user's own, for a chat that has one). */
 export type PrintTarget = { ids: number[] } | { threadId: number; folderId: number; name?: string | null };
 export const isPrintWindow = windowLabel.startsWith('print-');
+
+/** A message opened from a file (components/FileWindow.tsx), in a window of its own. */
+export const isFileWindow = windowLabel.startsWith('file-');
+/** Its id, as any message's (the core's `file_message.rs`). */
+export const fileMessageId: number = (window as unknown as { __FILE?: number }).__FILE ?? Number(new URLSearchParams(location.search).get('file'));
 
 /** This print window's target. */
 export function printTarget(): PrintTarget | null {

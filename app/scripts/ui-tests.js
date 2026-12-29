@@ -4640,7 +4640,7 @@ describe('sorting', () => {
   const listed = (page) =>
     page.locator('.folder-layer .list-canvas').evaluate((c) =>
       [...c.children].map((el) =>
-        el.classList.contains('group-head')
+        el.classList.contains('group-box')
           ? { head: el.querySelector('.group-label')?.textContent ?? '', count: el.querySelector('.group-count')?.textContent ?? null }
           : { from: el.querySelector('.row-from')?.textContent ?? '', unread: el.classList.contains('unread') },
       ),
@@ -4680,7 +4680,7 @@ describe('sorting', () => {
             await page.waitForTimeout(60);
             const rows = await page.locator('.folder-layer .list-canvas').evaluate((c) =>
               [...c.children]
-                .map((el) => ({ y: new DOMMatrix(getComputedStyle(el).transform).f, head: el.querySelector('.group-label')?.textContent, date: el.querySelector('.row-date:not(.send-state)')?.textContent }))
+                .map((el) => ({ y: el.offsetTop + new DOMMatrix(getComputedStyle(el).transform).f, head: el.querySelector('.group-label')?.textContent, date: el.querySelector('.row-date:not(.send-state)')?.textContent }))
                 .sort((a, b) => a.y - b.y || (a.head ? -1 : 1)),
             );
             let head = null;
@@ -4746,8 +4746,8 @@ describe('sorting', () => {
           heads.push(head.toLowerCase());
         } else if (x.from && head != null) assert.equal(x.from.toLowerCase(), head.toLowerCase(), 'each row under its sender');
       }
-      // A boundary: the rows above the header are someone else's.
-      const k = items.findIndex((x) => x.head != null);
+      // A boundary: the rows above the header are someone else's. (The first one's stays at the top.)
+      const k = items.findIndex((x, i) => i > 0 && x.head != null);
       assert.ok(k > 0, 'a header with rows above it');
       assert.notEqual(items[k - 1].from.toLowerCase(), items[k].head.toLowerCase(), 'the sender changes at the header');
       assert.ok(Number(items[k].count) > 0, 'with a count');
@@ -4895,6 +4895,102 @@ describe('collapsible groups', () => {
       await page.locator('.sidebar .folder', { hasText: 'Inbox' }).first().click();
       await head(page, L, first).waitFor();
       assert.equal(await head(page, L, first).locator('.group-fold').getAttribute('aria-expanded'), 'false', 'kept');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  /** The list scrolled to `y`, and what's at its top: the header there, how far down (or up out
+   *  of sight) it is, the next one, and the rows any of which is seen. */
+  const listTop = async (page, y) => {
+    if (y != null) await page.locator('.folder-layer .list-scroll').evaluate((l, y) => (l.scrollTop = y), y);
+    await page.waitForTimeout(150);
+    return page.locator('.folder-layer .list-scroll').evaluate((l) => {
+      const top = l.getBoundingClientRect().top;
+      const heads = [...l.querySelectorAll('.group-head')].map((h) => ({ name: h.querySelector('.group-label').textContent, y: Math.round(h.getBoundingClientRect().top - top) }));
+      const at = heads.filter((h) => h.y > -30 && h.y <= 0).pop();
+      const seen = document.elementFromPoint(l.getBoundingClientRect().left + 60, top + 12);
+      return { ...at, next: heads.find((h) => h.y > 0), drawn: seen?.closest('.group-head')?.querySelector('.group-label').textContent, scrolled: l.scrollTop };
+    });
+  };
+
+  test('a group’s header stays at the list’s top while its messages go by under it, until the next one pushes it out', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.waitForFunction(() => document.querySelectorAll('.folder-layer .group-head:not(.stand-in)').length > 1);
+      const [first, second] = await heads(page, '.folder-layer');
+      const nextAt = await page.locator('.folder-layer .group-box').nth(1).evaluate((e) => e.offsetTop);
+      // Its rows go by under it: it's at the top, over them.
+      let t = await listTop(page, 100);
+      assert.deepEqual([t.name, t.y, t.drawn], [first, 0, first]);
+      // The next one right under it, then pushing it out, then in its place.
+      t = await listTop(page, nextAt - 30);
+      assert.deepEqual([t.name, t.y, t.next], [first, 0, { name: second, y: 30 }]);
+      t = await listTop(page, nextAt - 18);
+      assert.deepEqual([t.name, t.y, t.next], [first, -12, { name: second, y: 18 }]);
+      t = await listTop(page, nextAt + 5);
+      assert.deepEqual([t.name, t.y], [second, 0]);
+      // Far down in a long group (its first row isn't drawn any more), only what's there is fetched.
+      const box = await page.locator('.folder-layer .list-canvas').evaluate((c) => c.offsetHeight);
+      await page.evaluate(() => (globalThis.__listed = []));
+      t = await listTop(page, box - 3000);
+      await page.waitForTimeout(400);
+      assert.equal(t.y, 0);
+      assert.ok(t.name && t.name === t.drawn, 'the header of the group the list is in');
+      assert.ok((await page.evaluate(() => globalThis.__listed)).length <= 2);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('↑ to a message under the header at the list’s top brings it out below it', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('.folder-layer .group-head:not(.stand-in)').first().waitFor();
+      await page.locator('.folder-layer .row').first().click();
+      /** Where the open message is, below the list's top. */
+      const at = () =>
+        page.locator('.folder-layer .row.selected').evaluate((r) => Math.round(r.getBoundingClientRect().top - r.closest('.list-scroll').getBoundingClientRect().top));
+      for (let i = 0; i < 14; i++) await page.keyboard.press('ArrowDown');
+      await page.waitForTimeout(150);
+      assert.ok((await listTop(page)).scrolled > 0, 'scrolled');
+      for (let i = 0; i < 14; i++) {
+        await page.keyboard.press('ArrowUp');
+        await page.waitForTimeout(40);
+        assert.ok((await at()) >= 30, `row ${13 - i} at ${await at()}`);
+      }
+      assert.equal((await listTop(page)).scrolled, 0, 'at the first one, all the way up');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('folding a group by its header at the list’s top leaves it there, the next group right under it', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const L = '.folder-layer';
+      await page.waitForFunction(() => document.querySelectorAll('.folder-layer .group-head:not(.stand-in)').length > 1);
+      const [, second] = await heads(page, L);
+      const nextAt = await page.locator(`${L} .group-box`).nth(1).evaluate((e) => e.offsetTop);
+      // The second, with some of its rows gone by.
+      let t = await listTop(page, nextAt + 200);
+      assert.deepEqual([t.name, t.y], [second, 0]);
+      await head(page, L, second).locator('.group-fold').click();
+      t = await listTop(page);
+      assert.deepEqual([t.name, t.y, t.next?.y], [second, 0, 30]);
+      // Open again, then all of them folded from it, those above it too: it stays. (In a window
+      // their headers don't all fit in, so there's something to scroll.)
+      await page.setViewportSize({ width: 1280, height: 480 });
+      await head(page, L, second).locator('.group-fold').click();
+      t = await listTop(page);
+      assert.deepEqual([t.name, t.y], [second, 0]);
+      await listTop(page, t.scrolled + 150);
+      await head(page, L, second).locator('.group-fold').click({ modifiers: ['Alt'] });
+      t = await listTop(page);
+      assert.deepEqual([t.name, t.y, t.next?.y], [second, 0, 30]);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -9439,6 +9535,86 @@ describe('updates', () => {
   });
 });
 
+describe('a message opened from a file', () => {
+  /** Its window (the core opens it; here, a page of its own). */
+  async function fileWindow(context, main, errors) {
+    const w = await context.newPage();
+    w.setDefaultTimeout(8000);
+    w.on('pageerror', (e) => errors.push(e.message));
+    await w.goto(new URL('?file=-1099511627776', main.url()).href);
+    await w.locator('.file-window .reader').waitFor();
+    return w;
+  }
+
+  test('its window shows it as the reader does, pictures blocked until they are loaded, and prints it', async () => {
+    const { page, errors, context, close } = await open({ threaded: false, init: () => (window.print = () => (window.printed = true)) });
+    try {
+      const w = await fileWindow(context, page, errors);
+      assert.equal((await w.locator('.reader-subject').textContent()).trim(), 'Plan of the new office');
+      await w.waitForFunction(() => document.title === 'Plan of the new office');
+      assert.match(await w.locator('.band-meta').textContent(), /November 2, 2026.*Opened from a file/);
+      assert.equal((await w.locator('.reader-from-name').textContent()).trim(), 'Jane Doe');
+      assert.match(await w.locator('.recips').textContent(), /John Doe/);
+      assert.deepEqual(await w.locator('.att-chip-name').allTextContents(), ['Floor plan.pdf', 'Re: The move.eml']);
+      const pictures = () => w.frameLocator('.card-frame').locator('img[src^="https:"]').count();
+      await w.frameLocator('.card-frame').getByText('Here’s the plan').waitFor();
+      assert.equal(await pictures(), 0, 'blocked');
+      // No rule for its sender: anyone can write a file.
+      assert.equal(await w.locator('.remote-always').count(), 0);
+      await w.getByRole('button', { name: 'Load images' }).click();
+      await w.locator('.remote-banner').waitFor({ state: 'detached' });
+      await w.waitForFunction(() => document.querySelector('.card-frame')?.contentDocument?.querySelector('img[src^="https:"]'));
+      // What can be done with it, and nothing that needs it in a folder.
+      await w.getByRole('button', { name: 'More actions' }).click();
+      assert.deepEqual((await w.locator('.ctx-menu .vm-item').allTextContents()).map((x) => x.trim()), ['Print…', 'Save message as…', 'Show source…']);
+      const popup = context.waitForEvent('page');
+      await w.locator('.ctx-menu .vm-item', { hasText: 'Print…' }).click();
+      const p = await popup;
+      await p.waitForFunction(() => window.printed);
+      assert.equal((await p.locator('.print-subject').textContent()).trim(), 'Plan of the new office');
+      await p.close();
+      await w.getByRole('button', { name: 'More actions' }).click();
+      await w.locator('.ctx-menu .vm-item', { hasText: 'Save message as…' }).click();
+      await w.locator('.toast', { hasText: 'Saved Plan of the new office.eml' }).waitFor();
+      await w.keyboard.press('ControlOrMeta+u');
+      await w.getByText('Subject: Plan of the new office').waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a message attached to a message opens in a window of its own', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const w = await fileWindow(context, page, errors);
+      const popup = context.waitForEvent('page');
+      await w.locator('.att-chip', { hasText: 'Re: The move.eml' }).click();
+      const inner = await popup;
+      inner.on('pageerror', (e) => errors.push(e.message));
+      await inner.locator('.reader-subject', { hasText: 'Re: The move' }).waitFor();
+      assert.match(await inner.locator('.plain').textContent(), /The van comes at nine\./);
+      assert.equal(await inner.locator('.att-chips').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the main window alone says a message was sent: this one shows no toast of it', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const w = await fileWindow(context, page, errors);
+      await w.evaluate(() => new BroadcastChannel('email-windows').postMessage({ event: 'compose-sent', payload: { id: 1, sendAt: Date.now() + 5000 } }));
+      await page.locator('.toast').first().waitFor();
+      assert.equal(await w.locator('.toast').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('printing', () => {
   /** window.print() noted, as there's no dialog here. */
   const noted = () => {
@@ -10904,23 +11080,84 @@ describe('favorite folders', () => {
   });
 
   test('folding the sidebar into the rail keeps its top buttons in the same order', async () => {
-    const { page, errors, close } = await open({ threaded: false });
+    // (A Mac's menu bar has Settings.)
+    for (const [platform, first] of [['macos', []], ['windows', ['Settings']]]) {
+      const { page, errors, close } = await open({ threaded: false, platform });
+      try {
+        // The sidebar button, Mail, the address book: left to right there, top to bottom on the rail.
+        const kinds = (labels) => labels.map((l) => (/sidebar/i.test(l) ? 'sidebar' : l));
+        const sidebar = await page.locator('.sidebar-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+        assert.deepEqual(kinds(sidebar), ['sidebar', ...first, 'Mail', 'Address book']);
+        // And the sidebar button where the rail's is, so it stays under the pointer either way.
+        const centre = async (sel) => {
+          const b = await page.locator(sel).boundingBox();
+          return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)];
+        };
+        const before = await centre('.sidebar [aria-label="Collapse sidebar"]');
+        await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
+        await page.waitForTimeout(250); // (the columns slide)
+        const rail = await page.locator('.rail-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+        assert.deepEqual(kinds(rail), kinds(sidebar));
+        assert.deepEqual(await centre('.rail [aria-label="Expand sidebar"]'), before);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
+  test('without a menu bar, Settings has a button in the sidebar’s top and on the rail', async () => {
+    const { page, errors, close } = await open({ threaded: false, platform: 'linux' });
     try {
-      // The sidebar button, Mail, the address book: left to right there, top to bottom on the rail.
-      const kinds = (labels) => labels.map((l) => (/sidebar/i.test(l) ? 'sidebar' : l));
-      const sidebar = await page.locator('.sidebar-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
-      assert.deepEqual(kinds(sidebar), ['sidebar', 'Mail', 'Address book']);
-      // And the sidebar button where the rail's is, so it stays under the pointer either way.
-      const centre = async (sel) => {
-        const b = await page.locator(sel).boundingBox();
-        return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)];
-      };
-      const before = await centre('.sidebar [aria-label="Collapse sidebar"]');
-      await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
-      await page.waitForTimeout(250); // (the columns slide)
-      const rail = await page.locator('.rail-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
-      assert.deepEqual(kinds(rail), kinds(sidebar));
-      assert.deepEqual(await centre('.rail [aria-label="Expand sidebar"]'), before);
+      for (const where of ['.sidebar-top', '.rail-top']) {
+        const button = page.locator(`${where} [aria-label="Settings"]`);
+        assert.equal(await button.getAttribute('title'), 'Settings (Ctrl+,)');
+        // (A window of its own in the app; in the browser, over the page.)
+        await button.click();
+        await page.locator('.settings .st-nav').waitFor();
+        await page.keyboard.press('Escape');
+        await page.locator('.settings').waitFor({ state: 'detached' });
+        // What's shown here stays, and stays the one marked.
+        assert.equal(await page.locator(`${where} [aria-pressed=true]`).getAttribute('aria-label'), 'Mail');
+        if (where === '.sidebar-top') await page.locator('.sidebar-toggle').click();
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the sidebar’s title is there whole or not at all, never under its buttons', async () => {
+    const { page, errors, close } = await open({ threaded: true, platform: 'windows' });
+    try {
+      // (With a chat, there's a button for Chats too.)
+      const chat = page.locator('.chat-switch').first();
+      for (let i = 0; i < 6 && !(await chat.count()); i++) {
+        await page.locator('.folder-layer .row').nth(i).click();
+        await page.waitForTimeout(300);
+      }
+      await chat.click();
+      await page.locator('.sidebar-top-btns [aria-label^="Chats"]').waitFor();
+      /** The title's letters, as drawn, and what they may take. */
+      const title = () =>
+        page.evaluate(() => {
+          const e = document.querySelector('.sidebar-top .sidebar-title');
+          const r = document.createRange();
+          r.selectNodeContents(e);
+          const [box, text] = [e.getBoundingClientRect(), r.getBoundingClientRect()];
+          return { shown: text.top < box.bottom - 1, fits: text.right <= document.querySelector('.sidebar-top-btns').getBoundingClientRect().left + 5 };
+        });
+      const seen = [];
+      for (const width of [320, 236, 180]) {
+        await page.evaluate((w) => localStorage.setItem('ui.sidebarWidth', JSON.stringify(w)), width);
+        await page.reload();
+        await page.locator('.sidebar-top-btns [aria-label^="Chats"]').waitFor();
+        assert.equal(Math.round((await page.locator('.sidebar').boundingBox()).width / 10), Math.round(width / 10));
+        const t = await title();
+        assert.ok(!t.shown || t.fits, `at ${width}px`);
+        seen.push(t.shown);
+      }
+      assert.deepEqual([seen[0], seen[2]], [true, false], 'there with room for it, gone without');
       assert.deepEqual(errors, []);
     } finally {
       await close();

@@ -1982,6 +1982,33 @@ export function createMockBackend(): Backend {
     return !!original && loadsImages(original, false);
   }
 
+  /** Messages opened from files (`?file=<id>`): one with pictures and attachments, and the one
+   *  attached to it. */
+  const FILE_ID = -(2 ** 40);
+  meta.set(FILE_ID, {
+    kind: 'person', seed: 1, accountId: 0, cc: false, threadId: 0,
+    attachments: [
+      { index: 0, name: 'Floor plan.pdf', mime: 'application/pdf', size: 248_000, downloaded: true, openable: true },
+      { index: 1, name: 'Re: The move.eml', mime: 'message/rfc822', size: 9_400, downloaded: true, openable: true },
+    ],
+  });
+  function fileMessage(id: number, allowRemote: boolean): MessageDetail | null {
+    if (id > FILE_ID) return null;
+    const html = '<p>Hi John,</p><p>Here’s the plan of the new office, and what Ben wrote about the move.</p><p><img src="https://pictures.example.com/office.png" width="320" height="180" alt="The office"></p><p>Jane</p>';
+    const inner = id !== FILE_ID;
+    const shown = inner || allowRemote ? { html, had: false } : stripRemote(html);
+    return {
+      id, tags: [], date: Date.UTC(2026, 10, inner ? 1 : 2, 10, 0) / 1000,
+      subject: inner ? 'Re: The move' : 'Plan of the new office',
+      from: inner ? { name: 'Ben Carter', addr: 'ben.carter@example.net' } : { name: 'Jane Doe', addr: 'jane.doe@example.com' },
+      to: [{ name: 'John Doe', addr: 'john.doe@example.com' }], cc: [], bcc: [],
+      html: inner ? null : shown.html, text: inner ? 'The van comes at nine.\n\nBen' : null,
+      attachments: (meta.get(id)?.attachments ?? []).map((a) => ({ ...a })),
+      hasRemoteContent: shown.had, trackers: 0, remoteAllowed: remoteAllowed.has(id),
+      senderDomain: null, senderUnverified: true, senderOwn: false, senderCheck: null, spam: null, fromVouched: false, unsubscribe: null, invite: null,
+    };
+  }
+
   function buildDetail(m: MessageSummary, allowRemote: boolean): MessageDetail {
     const md = meta.get(m.id);
     // The user's own mail (in Sent or Drafts), as in the core: not "unverified", but no rule
@@ -3362,6 +3389,8 @@ export function createMockBackend(): Backend {
       localStorage.setItem('mock.chatNames', JSON.stringify([...chatNames]));
     },
     async get_message({ id, allowRemote, ahead }) {
+      const file = fileMessage(id, allowRemote);
+      if (file) return file;
       // (Read ahead: only what's downloaded, and nobody opened it.)
       if (ahead) {
         const m = byId.get(id);
@@ -3449,6 +3478,7 @@ export function createMockBackend(): Backend {
     },
     async message_source({ id }) {
       await sleep(10);
+      if (id <= FILE_ID) return 'From: Jane Doe <jane.doe@example.com>\r\nTo: John Doe <john.doe@example.com>\r\nSubject: Plan of the new office\r\n\r\nHi John,';
       const m = byId.get(id);
       if (!m) throw 'This message is no longer here.';
       return [
@@ -3759,6 +3789,8 @@ export function createMockBackend(): Backend {
     async open_attachment({ messageId, index }) {
       const a = await fetchAttachment(messageId, index);
       if (!a.openable) throw `${a.name} can't be opened directly — save it instead`;
+      // A message: in a window of its own, as the core opens it.
+      if (/\.eml$/i.test(a.name)) return void window.open(`${location.pathname}?file=${FILE_ID - 1}`, '_blank', 'width=860,height=760');
       await sleep(120);
     },
     async drag_attachment({ messageId, index }) {
@@ -3788,7 +3820,7 @@ export function createMockBackend(): Backend {
     async save_message_as({ id }) {
       // No save dialog in the browser: as if one was given the name in Documents.
       await sleep(30);
-      const m = byId.get(id);
+      const m = fileMessage(id, false) ?? byId.get(id);
       if (!m) throw 'no such message';
       return `/home/user/Documents/${m.subject.replace(/[/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'message'}.eml`;
     },
