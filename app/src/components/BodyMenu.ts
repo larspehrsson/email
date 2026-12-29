@@ -165,9 +165,10 @@ export function watchFrameMenu(frame: HTMLIFrameElement, messageId: number | nul
   if (!doc) return;
   doc.addEventListener('contextmenu', (e) => {
     const r = frame.getBoundingClientRect();
+    const scale = r.width / frame.offsetWidth; // shown smaller, on a phone
     e.preventDefault();
     const list = items(messageId, doc, e.target);
-    if (list.length) openContextMenu(new MouseEvent('contextmenu', { clientX: r.left + e.clientX, clientY: r.top + e.clientY }), list);
+    if (list.length) openContextMenu(new MouseEvent('contextmenu', { clientX: r.left + e.clientX * scale, clientY: r.top + e.clientY * scale }), list);
   });
 }
 

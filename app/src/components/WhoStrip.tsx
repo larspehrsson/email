@@ -2,7 +2,8 @@ import { createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { recipientLabel, showSenderAddress } from '../lib/addresses';
 import type { Addr } from '../api';
 import { Avatar } from './Avatar';
-import { clock } from '../lib/format';
+import { clock, shortDate } from '../lib/format';
+import { phone } from '../lib/phone';
 import { addressMenu } from './AddressMenu';
 import { PaperclipIcon } from './Icons';
 import { intlLocale, t } from '../locales';
@@ -121,7 +122,7 @@ export function WhoStrip(props: {
         </Show>
         <span class="who-when">
           <time class="who-date" dateTime={new Date(props.date! * 1000).toISOString()}>
-            {DATE.format(new Date(props.date! * 1000))}
+            {phone() ? shortDate(props.date!) : DATE.format(new Date(props.date! * 1000))}
           </time>
           {props.actions}
         </span>

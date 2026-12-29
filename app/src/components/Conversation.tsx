@@ -3,7 +3,8 @@ import { showSenderAddress } from '../lib/addresses';
 import { createStore, reconcile } from 'solid-js/store';
 import { api, errorMessage, events, type MessageSummary, type ThreadSummary } from '../api';
 import { createMessageBody } from '../lib/body';
-import { longDate, smartDate } from '../lib/format';
+import { longDate, shortDate, smartDate } from '../lib/format';
+import { phone } from '../lib/phone';
 import {
   editedThread,
   FOLLOW_MS,
@@ -178,7 +179,7 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
         }}
         title={t('conversationView.collapse')}
       >
-        <Avatar name={props.m.fromName} addr={props.m.fromAddr} vouched={props.m.fromVouched} size={36} />
+        <Avatar name={props.m.fromName} addr={props.m.fromAddr} vouched={props.m.fromVouched} size={phone() ? 40 : 36} />
         <div class="cm-head-text">
           <div class="reader-from-line">
             <span class="reader-from-name" onContextMenu={(e) => addressMenu(e, { name: props.m.fromName || null, addr: props.m.fromAddr })}>
@@ -226,7 +227,7 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
               class="reader-date"
               fallback={
                 <time class="reader-date" dateTime={new Date(props.m.date * 1000).toISOString()}>
-                  {longDate(props.m.date)}
+                  {(phone() ? shortDate : longDate)(props.m.date)}
                 </time>
               }
             />

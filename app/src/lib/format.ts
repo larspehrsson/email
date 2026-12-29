@@ -79,6 +79,17 @@ export function rowDate(ts: number): string {
   return ts < today && ts >= today - 6 * 86400 ? dayTimeFmt.format(new Date(ts * 1000)) : smartDate(ts);
 }
 
+const shortFmt = new Intl.DateTimeFormat(intlLocale, clock({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
+const shortYearFmt = new Intl.DateTimeFormat(intlLocale, clock({ month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }));
+/** When a message came, over it on a phone, where there's no room for `longDate`: as in the list
+ *  ("9:41 AM", "Thu 2:05 PM"), and an older one's day has its time as well. */
+export function shortDate(ts: number): string {
+  const today = dayStart(); // tracked
+  if (ts >= today - 6 * 86400) return rowDate(ts);
+  const d = new Date(ts * 1000);
+  return (d.getFullYear() === new Date(today * 1000).getFullYear() ? shortFmt : shortYearFmt).format(d);
+}
+
 /** When a message goes out, in full: "Fri, Oct 16 at 8:00 AM". */
 export function fmtSendAt(at: number): string {
   const d = new Date(at * 1000);

@@ -16343,6 +16343,153 @@ describe('on a phone', () => {
     }
   });
 
+  /** A message opened from the list, in a conversation or by itself, on a small phone. */
+  const UPRIGHT = { width: 360, height: 712 };
+  const SIDEWAYS = { width: 745, height: 300 };
+  const openMail = async (threaded, subject, query = '&picture') => {
+    const opened = await open({ threaded, query, viewport: UPRIGHT, platform: 'android' });
+    const { page } = opened;
+    page.setDefaultTimeout(8000); // so a wait that fails is named
+    await page.locator('.folder-layer .row', { hasText: subject }).first().tap();
+    await page.locator('.phone-reading .reader-subject').first().waitFor();
+    await page.waitForTimeout(500);
+    return opened;
+  };
+  /** How the open message lies in its pane: `cut`: how far the header and the message go past the
+   *  pane's right edge; `sideways`: what there is to scroll. */
+  const lies = (page) =>
+    page.evaluate(() => {
+      const pane = document.querySelector('.conv-scroll, .reader-scroll');
+      const right = pane.getBoundingClientRect().left + pane.clientWidth;
+      const box = document.querySelector('.card-frame-wrap');
+      const frame = document.querySelector('.card-frame').getBoundingClientRect();
+      const end = (q) => Math.round(Math.max(...[...document.querySelectorAll(q)].map((e) => e.getBoundingClientRect().right)) - right);
+      return {
+        cut: Math.max(end('.card-msg, .reader-page'), end('.cm-head-date, .reader-from'), end('.recips')),
+        frame: Math.round(frame.width),
+        room: box.clientWidth,
+        tall: Math.abs(box.getBoundingClientRect().height - frame.height) < 2,
+        sideways: [pane.scrollWidth - pane.clientWidth, box.scrollWidth - box.clientWidth],
+      };
+    });
+
+  for (const threaded of [true, false])
+    test(`a message wider than the screen is shown smaller, all of it, and fills the screen once the phone is turned (${threaded ? 'conversations' : 'messages'})`, async () => {
+      const { page, errors, close } = await openMail(threaded, 'a page of a fixed width');
+      try {
+        for (const size of [UPRIGHT, SIDEWAYS, UPRIGHT]) {
+          await page.setViewportSize(size);
+          await page.waitForTimeout(300);
+          const l = await lies(page);
+          assert.ok(l.cut <= 0, `nothing past the edge (${JSON.stringify(l)})`);
+          assert.ok(Math.abs(l.frame - l.room) <= 1 && l.room > size.width * 0.9, `as wide as the screen has room for (${JSON.stringify(l)})`);
+          assert.ok(l.tall, 'its place is as tall as it is shown');
+          assert.deepEqual(l.sideways, [0, 0]);
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+
+  test('over a message: the whole subject, every button, and a short date beside the sender', async () => {
+    const { page, errors, close } = await openMail(true, 'This week: the quiet return of the bicycle', '&newsletters');
+    try {
+      const at = (q) => page.locator(q).first().evaluate((e) => { const r = e.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; });
+      for (const size of [UPRIGHT, SIDEWAYS]) {
+        await page.setViewportSize(size);
+        await page.waitForTimeout(200);
+        const subject = await page.locator('.reader-subject').first().evaluate((e) => ({ all: e.scrollHeight, shown: e.clientHeight, lines: Math.round((e.clientHeight - 6) / 24) }));
+        assert.ok(subject.shown >= subject.all, `the subject, whole: ${JSON.stringify(subject)}`);
+        assert.equal(subject.lines, size === UPRIGHT ? 2 : 1);
+        // Each button can be tapped: it's what is at its middle.
+        const hidden = await page.locator('.act-bar .act-btn').evaluateAll((all) =>
+          all.filter((b) => { const r = b.getBoundingClientRect(); return !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) || r.width < 28 || r.height < 40; }).map((b) => b.getAttribute('aria-label')),
+        );
+        assert.deepEqual(hidden, []);
+        assert.ok(await page.locator('.phone-back .icon-btn').evaluate((b) => b.contains(document.elementFromPoint(20, 24))), 'Back too');
+        // Two lines beside the picture: the sender and the date, the recipients and Unsubscribe.
+        const [pic, from, date, to, off] = [await at('.cm-head .avatar'), await at('.reader-from-line'), await at('.cm-head-date'), await at('.recips'), await at('.unsub-btn')];
+        const mid = (r) => (r.top + r.bottom) / 2;
+        assert.ok(Math.abs(mid(from) - mid(date)) < 2 && date.left >= from.right, 'the date ends the sender\'s line');
+        assert.ok(off.top >= from.bottom - 2 && off.top < to.top + 6, 'Unsubscribe is on the recipients\' line');
+        assert.ok(Math.abs(from.top - pic.top) <= 2, 'the first line starts where the picture does');
+        const name = await page.locator('.reader-from-name').first().evaluate((e) => e.scrollWidth - e.clientWidth);
+        assert.equal(name, 0, 'the name is whole');
+      }
+      const today = await page.locator('.cm-head-date .reader-date').textContent();
+      assert.match(today, /^(\w{3} )?\d{1,2}:\d{2}( [AP]M)?$/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  /** Two fingers around `x`, `y`, from `a` px apart to `b`. */
+  const pinchAt = async (page, context, x, y, a, b) => {
+    const touch = await context.newCDPSession(page);
+    const send = (type, d) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: d == null ? [] : [{ x: x - d / 2, y, id: 0 }, { x: x + d / 2, y, id: 1 }] });
+    await send('touchStart', a);
+    for (let i = 1; i <= 10; i++) await send('touchMove', a + ((b - a) * i) / 10);
+    await send('touchEnd');
+    await page.waitForTimeout(200);
+  };
+
+  test('two fingers on a message make it larger, not the page: the header stays, and it scrolls sideways', async () => {
+    const { page, errors, context, close } = await openMail(true, 'a page of a fixed width');
+    try {
+      const look = () =>
+        page.evaluate(() => {
+          const place = (q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(' '); };
+          const f = document.querySelector('.card-frame');
+          const r = f.getBoundingClientRect();
+          const h = f.contentDocument.querySelector('h1').getBoundingClientRect();
+          const k = r.width / f.offsetWidth;
+          return { page: window.visualViewport.scale, around: [place('.reader-band'), place('.cm-head'), place('.act-bar')], width: r.width, k, title: { x: r.left + h.left * k, y: r.top + h.top * k } };
+        });
+      const before = await look();
+      // Around the start of its title, which stays between the fingers.
+      const { x, y } = before.title;
+      await pinchAt(page, context, x + 40, y + 5, 60, 180);
+      const larger = await look();
+      assert.equal(larger.page, 1, 'the page is as large as it was');
+      assert.ok(Math.abs(larger.width / before.width - 3) < 0.1, `three times as large: ${before.width} → ${larger.width}`);
+      assert.deepEqual(larger.around, before.around);
+      assert.ok(Math.abs(larger.title.x - (x + 40 - 120)) < 3, `what was between the fingers still is: ${larger.title.x}`);
+      const l = await lies(page);
+      assert.ok(l.sideways[0] === 0 && l.sideways[1] > 300, `it scrolls sideways, the header doesn't: ${JSON.stringify(l)}`);
+      // Together again: never smaller than it was.
+      await pinchAt(page, context, 180, y + 20, 200, 30);
+      const back = await look();
+      assert.deepEqual([back.width, back.page, back.around], [before.width, 1, before.around]);
+      // Turned while it's larger, it fits the screen again.
+      await pinchAt(page, context, x + 40, y + 5, 60, 180);
+      await page.setViewportSize(SIDEWAYS);
+      await page.waitForTimeout(300);
+      assert.deepEqual((await lies(page)).sideways, [0, 0]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('two fingers on a plain message make its text larger, and it wraps at the screen\'s width', async () => {
+    const { page, errors, context, close } = await openMail(true, 'Hannah Müller', '');
+    try {
+      const text = page.locator('.card-msg .plain').last();
+      const look = async () => ({ size: await text.evaluate((e) => parseFloat(getComputedStyle(e).fontSize)), page: await page.evaluate(() => window.visualViewport.scale), wide: await page.locator('.conv-scroll').evaluate((e) => e.scrollWidth - e.clientWidth) });
+      assert.deepEqual(await look(), { size: 14, page: 1, wide: 0 });
+      const box = await text.boundingBox();
+      await pinchAt(page, context, 180, box.y + 60, 80, 160);
+      assert.deepEqual(await look(), { size: 28, page: 1, wide: 0 });
+      await pinchAt(page, context, 180, box.y + 60, 160, 40);
+      assert.deepEqual(await look(), { size: 14, page: 1, wide: 0 });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   /** A finger on `page`: `down`, `to` (in steps, as a finger goes), `up`; `off`: the system took it. */
   const finger = async (page, context) => {
     const touch = await context.newCDPSession(page);
