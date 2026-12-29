@@ -506,10 +506,11 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 
 -- The schema steps the database has had, by name (`MIGRATIONS`; made by `Store::open` before
--- the steps run).
+-- the steps run), and whether a build that doesn't know one can use the database all the same.
 CREATE TABLE IF NOT EXISTS migrations (
     name    TEXT PRIMARY KEY,
-    applied INTEGER NOT NULL
+    applied INTEGER NOT NULL,
+    safe    INTEGER NOT NULL DEFAULT 0
 );
 
 -- Sender pictures by domain (crate::icons): mime + data, or both NULL for "has none"; when.
@@ -630,7 +631,8 @@ const NEXT_MESSAGE_ID: &str = "(SELECT id + 1 FROM message_id_floor)";
 /// directly. A database at `BASE_VERSION` or later is brought up to date by the steps in
 /// `MIGRATIONS` it hasn't had, found by name in its `migrations` table. One older than the base
 /// isn't upgraded: it's deleted, with its bodies, and its accounts sync from scratch. One that
-/// has had a step this build doesn't know (a newer build's, or another branch's) is refused.
+/// has had a step this build doesn't know (a newer build's, or another branch's) is refused,
+/// unless the build that ran the step marked it as safe (`SAFE_STEPS`).
 ///
 /// `PRAGMA user_version` is still kept (the base plus the steps had), so a build from before
 /// the names refuses a database a newer one has changed; and a database from before the names
@@ -913,9 +915,49 @@ const SCHEMA_VERSION: i64 = BASE_VERSION + MIGRATIONS.len() as i64;
 /// changes, so their names aren't unknown.
 const FOLDED_STEPS: &[&str] = &[];
 
+/// Steps of `MIGRATIONS` that a build without them can live with: it opens the database and
+/// leaves what they added alone. (The mark is kept in the database, as such a build doesn't have
+/// this list.) A step belongs here if both hold:
+///
+/// - The older build works as before: only something added, such as a column that may be NULL or
+///   has a default. Not a change of what's there already, or of what it means.
+/// - This build works with what the older one wrote meanwhile. The step isn't run again, so rows
+///   added by the older build have the column's default: that must be right for them, or mean
+///   "not known yet" and be worked out later.
+///
+/// Both must hold for every build that reads the marks, not only the last release: one that
+/// misses earlier marked steps too. If only builds from some step on could live with it, leave it
+/// out. And if this build comes to depend on what a marked step added (so what an older one
+/// writes without it is no longer right), take that step out again: `Store::open` updates the
+/// marks a database has.
+///
+/// When in doubt, leave it out: the older build then says it can't open the mail, and nothing is
+/// harmed. (The steps up to "accounts in the dock's number" needn't be here: every build that
+/// reads the marks has them.)
+const SAFE_STEPS: &[&str] = &[];
+
 /// The steps a database has had, by name (see `MIGRATIONS`).
 const MIGRATIONS_TABLE: &str =
-    "CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied INTEGER NOT NULL);";
+    "CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied INTEGER NOT NULL, safe INTEGER NOT NULL DEFAULT 0);";
+
+/// Mark the steps this build knows as `safe` or not, for builds that don't know them.
+fn mark_safe_steps(db: &Connection, safe: &[&str]) -> Result<()> {
+    // (The table is from before the marks, maybe.)
+    add_column(db, "migrations", "safe", "INTEGER NOT NULL DEFAULT 0")?;
+    let mut mark = db.prepare("UPDATE migrations SET safe=?2 WHERE name=?1 AND safe<>?2")?;
+    for (name, _) in MIGRATIONS {
+        mark.execute(params![name, safe.contains(name)])?;
+    }
+    Ok(())
+}
+
+/// The names of the steps the database has had that are marked as safe.
+fn safe_steps(db: &Connection) -> Result<Vec<String>> {
+    if !db.prepare("SELECT 1 FROM pragma_table_info('migrations') WHERE name='safe'")?.exists([])? {
+        return Ok(Vec::new());
+    }
+    Ok(db.prepare("SELECT name FROM migrations WHERE safe=1")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+}
 
 /// Adds a column to `table` unless it's there already (a step may meet a database that has it:
 /// see `MIGRATIONS`).
@@ -1966,13 +2008,18 @@ impl Store {
         } else {
             Vec::new()
         };
-        if let Some(step) = had
-            .iter()
-            .find(|n| !MIGRATIONS.iter().any(|(m, _)| m == n) && !FOLDED_STEPS.contains(&n.as_str()))
-        {
-            return Err(NewerDatabase { dir: dir.to_path_buf(), version, supported: SCHEMA_VERSION, step: Some(step.clone()) }.into());
+        let unknown: Vec<&String> =
+            had.iter().filter(|n| !MIGRATIONS.iter().any(|(m, _)| m == n) && !FOLDED_STEPS.contains(&n.as_str())).collect();
+        if !unknown.is_empty() {
+            let safe = safe_steps(&db)?;
+            if let Some(&step) = unknown.iter().find(|n| !safe.contains(n)) {
+                return Err(NewerDatabase { dir: dir.to_path_buf(), version, supported: SCHEMA_VERSION, step: Some(step.clone()) }.into());
+            }
+            tracing::info!(steps = ?unknown, "the mail database has changes from a newer build, all safe to leave alone");
         }
-        if version > SCHEMA_VERSION {
+        // (With unknown steps its version is higher for them.)
+        let newest = if unknown.is_empty() { SCHEMA_VERSION } else { version.max(SCHEMA_VERSION) };
+        if version > newest {
             return Err(NewerDatabase { dir: dir.to_path_buf(), version, supported: SCHEMA_VERSION, step: None }.into());
         }
         if version < BASE_VERSION {
@@ -2007,13 +2054,14 @@ impl Store {
             step(&tx)?;
             tx.execute("INSERT INTO migrations (name, applied) VALUES (?1, unixepoch())", [name])?;
             had.push(name.to_string());
-            let version = BASE_VERSION + MIGRATIONS.iter().filter(|(m, _)| had.iter().any(|n| n == m)).count() as i64;
+            let version = version.max(BASE_VERSION + MIGRATIONS.iter().filter(|(m, _)| had.iter().any(|n| n == m)).count() as i64);
             tx.execute_batch(&format!("PRAGMA user_version={version};"))?;
             tx.commit()?;
             tracing::info!(step = name, "mail database upgraded");
         }
+        mark_safe_steps(&db, SAFE_STEPS)?;
         db.execute_batch(SCHEMA)?;
-        db.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
+        db.execute_batch(&format!("PRAGMA user_version={newest};"))?;
         let bodies = open(&dir.join("bodies.db"))?;
         bodies.execute_batch(BODY_SCHEMA)?;
         bodies.execute_batch(ATTACHMENT_SCHEMA)?;
@@ -10961,6 +11009,70 @@ mod tests {
         assert_eq!(newer.step.as_deref(), Some("a step from elsewhere"));
         assert!(err.to_string().contains("a build with changes this one doesn't have"), "{err}");
         assert_eq!(steps_had(&dir).len(), MIGRATIONS.len() + 1, "untouched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_database_whose_unknown_schema_steps_are_all_safe_opens_and_keeps_them() {
+        let dir = std::env::temp_dir().join(format!("mail-core-test-safe-step-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
+        drop(store);
+        let db = || Connection::open(dir.join("mail.db")).unwrap();
+        // A newer build added a column, and marked its step as safe.
+        db().execute_batch(&format!(
+            "ALTER TABLE accounts ADD COLUMN mood TEXT NOT NULL DEFAULT 'fine'; UPDATE accounts SET mood='great';
+             INSERT INTO migrations (name, applied, safe) VALUES ('moods', 0, 1); PRAGMA user_version={};",
+            SCHEMA_VERSION + 1
+        ))
+        .unwrap();
+        let version = || db().query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap();
+        for _ in 0..2 {
+            let store = Store::open(&dir).expect("opens");
+            assert_eq!(store.accounts().unwrap()[0].email, "john.doe@example.com");
+        }
+        let store = Store::open(&dir).unwrap();
+        store.insert_account("jane@example.com", "Jane Doe", Provider::Imap, "imap.example.com", 993).unwrap();
+        drop(store);
+        let moods: Vec<String> =
+            db().prepare("SELECT mood FROM accounts ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(moods, ["great", "fine"], "the newer build's data stays, and what's added here has its default");
+        assert_eq!(steps_had(&dir).len(), MIGRATIONS.len() + 1, "so the newer build doesn't run it again");
+        assert_eq!(version(), SCHEMA_VERSION + 1, "builds from before the names still refuse it");
+
+        // One that isn't safe, beside it: refused, by its name.
+        db().execute("INSERT INTO migrations (name, applied) VALUES ('a rebuilt table', 0)", []).unwrap();
+        let err = Store::open(&dir).err().expect("refused");
+        assert_eq!(err.downcast_ref::<NewerDatabase>().expect("a NewerDatabase").step.as_deref(), Some("a rebuilt table"));
+        assert_eq!(version(), SCHEMA_VERSION + 1, "untouched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn safe_schema_steps_are_marked_in_the_database() {
+        for name in SAFE_STEPS {
+            assert!(MIGRATIONS.iter().any(|(m, _)| m == name), "\"{name}\" is a step");
+        }
+        let dir = std::env::temp_dir().join(format!("mail-core-test-mark-steps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        drop(Store::open(&dir).unwrap());
+        let db = Connection::open(dir.join("mail.db")).unwrap();
+        // A database from before the marks, with a step this build doesn't know.
+        db.execute_batch("ALTER TABLE migrations DROP COLUMN safe;").unwrap();
+        assert!(safe_steps(&db).unwrap().is_empty());
+        let (a, b) = (MIGRATIONS[0].0, MIGRATIONS[1].0);
+        mark_safe_steps(&db, &[a, b]).unwrap();
+        db.execute("INSERT INTO migrations (name, applied, safe) VALUES ('moods', 0, 1)", []).unwrap();
+        // One turned out not to be safe: its mark goes. A step of another build's keeps its own.
+        mark_safe_steps(&db, &[a]).unwrap();
+        let mut safe = safe_steps(&db).unwrap();
+        safe.sort();
+        let mut want = [a.to_string(), "moods".into()];
+        want.sort();
+        assert_eq!(safe, want);
+        drop(db);
+        drop(Store::open(&dir).expect("opens"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

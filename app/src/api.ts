@@ -366,6 +366,9 @@ export const api = {
     call('message_in_folder', { id, folderId }),
   openAttachment: (messageId: number, index: number): Promise<void> =>
     call('open_attachment', { messageId, index }),
+  /** The mouse is dragging it out: the system's own drag of its file starts, for a folder or
+   *  another program. False: the button was let go before the file was here. */
+  dragAttachment: (messageId: number, index: number): Promise<boolean> => call('drag_attachment', { messageId, index }),
   /** Which attachments (their `index`) have one of `words` (lowercase, no accents) in their text. */
   attachmentMatches: (messageId: number, words: string[]): Promise<number[]> => call('attachment_matches', { messageId, words }),
   /** Returns the absolute path written in Downloads. */
@@ -379,6 +382,9 @@ export const api = {
   setStartAtLogin: (on: boolean): Promise<void> => call('set_start_at_login', { on }),
   saveAttachmentAs: (messageId: number, index: number): Promise<string | null> =>
     call('save_attachment_as', { messageId, index }),
+  /** A message whole, as an .eml file (`kind`: what that is), where the user chooses (the system's
+   *  save dialog): its path, or null if canceled. */
+  saveMessageAs: (id: number, kind: string): Promise<string | null> => call('save_message_as', { id, kind }),
   /** A picture in a message, where the user chooses (the system's save dialog): its path, or null
    *  if cancelled. `src` is the address it's shown from, `name` a name to start from. */
   saveImageAs: (src: string, name: string): Promise<string | null> => call('save_image_as', { src, name }),

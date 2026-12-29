@@ -69,7 +69,7 @@ Email's data folder:
 | Opened attachments | The system's cache folder, in a folder only you can open | Copies to open in other apps; cleared each time Email starts |
 | Saved attachments and exports | Downloads, or where you choose | What you saved |
 | Settings | The web view's own storage in the data folder; two small files in the app's settings folder (Linux: `~/.config/dev.mailclient.desktop`; elsewhere the data folder) | Your choices in Settings and View options; window sizes and AI apps' permissions |
-| Settings you send yourself (Settings › General) | `settings/` in the data folder, and in the message you send | Your accounts and their servers, signatures, tags, and whose pictures always load; no passwords. Files more than a week old are deleted the next time you make one |
+| Settings you send yourself (Settings › General) | `settings/` in the data folder, and in the message you send | Your accounts, their servers and whether their contacts were connected, signatures, tags, and whose pictures always load; no passwords. Files more than a week old are deleted the next time you make one |
 | Starting at login | Only if you turn it on (Settings › General): a login item (macOS, listed in System Settings › General › Login Items), the registry's Run key (Windows), or `~/.config/autostart` (Linux; a Flatpak asks the desktop to) | Where Email's program is, to start it when you log in; removed when you turn it off |
 | The web view's cache and cookies | With the web view's files, as above | Pictures you loaded, and cookies their servers set (a tracker's, typically): removed at every start and every hour |
 

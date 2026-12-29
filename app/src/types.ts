@@ -916,6 +916,7 @@ export interface OpenMessagePayload {
 /** Native macOS menu bar commands. */
 export type MenuActionId =
   | 'search'
+  | 'save-message'
   | 'print'
   | 'toggle-threaded'
   | 'toggle-scope'
@@ -970,8 +971,17 @@ export interface SettingsPreview {
   app: string;
   /** Each account: `new` here, else overwritten. Servers only for a new one not at Gmail or
    *  Microsoft; `notes`, for one here: its mail downloaded again, or its sign-in asked again;
-   *  `opensThrough`, a shared mailbox's account (in the list before it). */
-  accounts: { email: string; new: boolean; signIn: string; servers: string | null; notes: string[]; opensThrough: string | null }[];
+   *  `opensThrough`, a shared mailbox's account (in the list before it); `contacts`, connected
+   *  on the other computer and not here. */
+  accounts: {
+    email: string;
+    new: boolean;
+    signIn: string;
+    servers: string | null;
+    notes: string[];
+    opensThrough: string | null;
+    contacts: 'google' | 'outlook' | null;
+  }[];
   ownGoogleClient: boolean;
 }
 
@@ -1071,9 +1081,11 @@ export interface CommandMap {
   set_read: { args: { id: number; read: boolean }; ret: void };
   open_attachment: { args: { messageId: number; index: number }; ret: void };
   attachment_matches: { args: { messageId: number; words: string[] }; ret: number[] };
+  drag_attachment: { args: { messageId: number; index: number }; ret: boolean };
   save_attachment: { args: { messageId: number; index: number }; ret: string };
   save_all_attachments: { args: { messageId: number }; ret: string[] };
   save_attachment_as: { args: { messageId: number; index: number }; ret: string | null };
+  save_message_as: { args: { id: number; kind: string }; ret: string | null };
   save_image_as: { args: { src: string; name: string }; ret: string | null };
   image_data: { args: { src: string }; ret: string };
   start_at_login: { args: undefined; ret: boolean };

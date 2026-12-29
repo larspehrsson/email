@@ -61,7 +61,8 @@ These rules apply to every change, by people and by agents.
 
 - Scripts are ES modules named `.js`, never `.mjs`.
 - A database change edits `SCHEMA` and appends a step to `MIGRATIONS` in
-  `crates/mail-core/src/store.rs`. Don't change `BASE_VERSION`.
+  `crates/mail-core/src/store.rs`. Don't change `BASE_VERSION`. If older builds can live with the
+  change (see `SAFE_STEPS` there), name the step in `SAFE_STEPS` too.
 - A new dependency, or a newer version of one, must have been released at least two weeks ago.
 - Error messages name every likely cause, and say whose permission or setting is missing when that's knowable.
 - Add and remove operations take turns, so removing something can't leave behind a part still

@@ -12,6 +12,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::gcontacts::LinkKind;
 use crate::model::{Account, AccountNotifications, AuthKind, Provider};
 use crate::store::Store;
 
@@ -74,6 +75,11 @@ pub struct AccountSettings {
     /// before this was in it (`by_graph`), or not a Microsoft account's own mailbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mail_by_graph: Option<bool>,
+    /// Its contacts were connected: google | outlook (`contacts_name`). Only that they were: the
+    /// connection has a sign-in of its own, which isn't carried. None: they weren't, or a file
+    /// from before this was in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contacts: Option<String>,
     /// The name its mail is sent under.
     pub sender_name: String,
     #[serde(default)]
@@ -166,6 +172,8 @@ pub struct PreviewAccount {
     pub notes: Vec<String>,
     /// A shared mailbox: the account it opens through.
     pub opens_through: Option<String>,
+    /// Its contacts were connected where the file was made and aren't here: to connect again.
+    pub contacts: Option<LinkKind>,
 }
 
 /// What an import did.
@@ -195,6 +203,18 @@ fn parse_auth(s: &str) -> Result<AuthKind> {
     })
 }
 
+fn contacts_name(k: LinkKind) -> &'static str {
+    match k {
+        LinkKind::Google => "google",
+        LinkKind::Outlook => "outlook",
+    }
+}
+
+/// None for a kind this version doesn't know: it has no way to connect them.
+fn parse_contacts(s: &str) -> Option<LinkKind> {
+    [LinkKind::Google, LinkKind::Outlook].into_iter().find(|k| contacts_name(*k) == s)
+}
+
 fn sign_in_label(provider: &str, auth: &str) -> String {
     match (provider, auth) {
         (_, "microsoft") => "Microsoft sign-in".into(),
@@ -210,6 +230,7 @@ pub fn export(store: &Store, ui: Map<String, Value>, own_google_client: bool, no
     let sig_name: HashMap<i64, String> = sigs.signatures.iter().map(|s| (s.id, s.name.clone())).collect();
     let name_of = |id: Option<i64>| id.and_then(|id| sig_name.get(&id).cloned());
     let identities = store.identities()?;
+    let links = store.google_links()?;
     let mut accounts = Vec::new();
     // Each shared mailbox after the account it opens through, which it names.
     let all = store.accounts()?;
@@ -236,6 +257,7 @@ pub fn export(store: &Store, ui: Map<String, Value>, own_google_client: bool, no
             servers,
             opens_through,
             mail_by_graph: (a.auth == AuthKind::Microsoft && a.shared_of.is_none()).then_some(a.mail_graph),
+            contacts: links.iter().find(|l| l.account_id == a.id).map(|l| contacts_name(l.kind).into()),
             sender_name: a.display_name.clone(),
             nickname: a.nickname.clone(),
             mark_letter: a.mark_letter.clone(),
@@ -328,6 +350,7 @@ fn servers_shown(s: &Servers) -> String {
 /// What importing `file` here would do.
 pub fn preview(store: &Store, file: &SettingsFile) -> Result<Preview> {
     let accounts = store.accounts()?;
+    let links = store.google_links()?;
     Ok(Preview {
         made: file.made,
         app: file.app.clone(),
@@ -357,6 +380,11 @@ pub fn preview(store: &Store, file: &SettingsFile) -> Result<Preview> {
                     servers: if here.is_none() { a.servers.as_ref().map(servers_shown) } else { None },
                     notes,
                     opens_through: a.opens_through.clone(),
+                    contacts: a
+                        .contacts
+                        .as_deref()
+                        .and_then(parse_contacts)
+                        .filter(|_| !here.is_some_and(|h| links.iter().any(|l| l.account_id == h.id))),
                 }
             })
             .collect(),
@@ -775,6 +803,38 @@ mod tests {
         apply(&used, &file, &all(&file), false).unwrap();
         assert!(!graph(&used)["john@outlook.example"], "no Graph with a password");
         for d in [dir, dir2, dir3, dir4] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn contacts_connected_there_are_to_connect_again_unless_they_are_here() {
+        let (from, dir) = johns();
+        let id = |s: &Store, email: &str| s.accounts().unwrap().into_iter().find(|a| a.email == email).unwrap().id;
+        from.set_google_link(id(&from, "john.doe@example.com"), "john.doe@example.com").unwrap();
+        from.set_google_link(id(&from, "john@example.net"), "john@example.net").unwrap();
+        let mut file = round_trip(&export(&from, Map::new(), false, 1).unwrap());
+        let noted = |s: &Store, f: &SettingsFile| preview(s, f).unwrap().accounts.into_iter().map(|a| a.contacts).collect::<Vec<_>>();
+        let (to, dir2) = store();
+        let both = [Some(LinkKind::Google), Some(LinkKind::Outlook), None, None];
+        assert_eq!(noted(&to, &file), both, "new accounts");
+        // Importing connects nothing: that takes a sign-in of its own.
+        apply(&to, &file, &all(&file), true).unwrap();
+        assert!(to.google_links().unwrap().is_empty());
+        assert_eq!(noted(&to, &file), both, "here, not connected");
+        // Connected here: nothing to do, and an import leaves it connected.
+        to.set_google_link(id(&to, "john@example.net"), "john@example.net").unwrap();
+        assert_eq!(noted(&to, &file), [Some(LinkKind::Google), None, None, None]);
+        apply(&to, &file, &all(&file), true).unwrap();
+        assert_eq!(to.google_links().unwrap().len(), 1);
+
+        // A kind from a later version is no reason to refuse the file; one from before says nothing.
+        file.accounts[0].contacts = Some("other".into());
+        file.accounts[1].contacts = None;
+        let (fresh, dir3) = store();
+        assert_eq!(noted(&fresh, &round_trip(&file)), [None, None, None, None]);
+        assert!(!serde_json::to_string(&file.accounts[1]).unwrap().contains("contacts"));
+        for d in [dir, dir2, dir3] {
             let _ = std::fs::remove_dir_all(d);
         }
     }

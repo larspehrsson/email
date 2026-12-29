@@ -13,7 +13,7 @@ import { graphMissing, offerGraph } from './GraphOffer';
 import { ArchiveIcon, ClockIcon, DeleteForeverIcon, ForwardIcon, InboxIcon, JunkIcon, MoreIcon, MoveIcon, ReadIcon, ReplyAllIcon, ReplyIcon, RoleIcon, StarFilledIcon, StarIcon, TagIcon, TrashIcon, UnreadIcon } from './Icons';
 import { forwardAsAttachments, startReply } from '../lib/compose';
 import { openContextMenu, type MenuItem } from './ContextMenu';
-import { printMessage } from './BodyMenu';
+import { printMessage, saveMessage } from './BodyMenu';
 import { backCloses, phone } from '../lib/phone';
 import { t } from '../locales';
 
@@ -915,7 +915,8 @@ function CardMenu(props: {
             </button>
           )}
         </For>
-        {/* This message alone (Ctrl/⌘+P prints the conversation). Not on a phone: it opens a window. */}
+        {/* This message alone (Ctrl/⌘+P prints the conversation), and a copy of it as a file. Not on
+            a phone: they open a window, and the system's save dialog. */}
         <Show when={!phone()}>
           <button
             role="menuitem"
@@ -926,6 +927,16 @@ function CardMenu(props: {
             }}
           >
             <span class="vm-label">{t('messageMenu.print')}</span>
+          </button>
+          <button
+            role="menuitem"
+            class="vm-item"
+            onClick={() => {
+              props.onClose(true);
+              void saveMessage(props.target.ids[0]);
+            }}
+          >
+            <span class="vm-label">{t('messageMenu.saveMessage')}</span>
           </button>
         </Show>
       </div>

@@ -17,6 +17,8 @@ mod clock;
 mod default_mail;
 #[cfg(target_os = "macos")]
 mod dock;
+#[cfg(desktop)]
+mod drag_out;
 mod log_files;
 #[cfg(target_os = "macos")]
 mod login_item;
@@ -915,6 +917,27 @@ async fn open_attachment(
     opened.map_err(|e| format!("Couldn't open {name}: {e}"))
 }
 
+/// An attachment dragged out of its message with the mouse, to a folder or another program (or a
+/// message being written): as a file of its own, which what it's dropped on copies. False when the
+/// button was let go before there was a file to drag (it had to be downloaded).
+#[cfg(desktop)]
+#[tauri::command]
+async fn drag_attachment(app: tauri::AppHandle, window: tauri::WebviewWindow, core: State<'_, Arc<Core>>, message_id: i64, index: usize) -> Res<bool> {
+    let (name, _mime, data) = core.attachment(message_id, index).await.map_err(err)?;
+    // (Apart from the one opened, which may have been changed there.)
+    let dir = make_opened_attachments_dir(&app)?.join(format!("{message_id}-{index}-dragged"));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(mail_core::mime::safe_file_name(&name));
+    std::fs::write(&path, &data).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    mark_downloaded(&path);
+    drag_out::start(&window, path).await.map_err(|e| format!("Couldn't drag {name}: {e}"))
+}
+#[cfg(mobile)]
+#[tauri::command]
+async fn drag_attachment() -> Res<bool> {
+    Ok(false)
+}
+
 /// A server draft's attachments as files of their own (in the app's data folder, which isn't
 /// cleaned up like the cache), for the draft opened from it here: they're still there to send
 /// once the server's copy has gone to Trash. Returns their paths, in order.
@@ -986,6 +1009,36 @@ async fn save_attachment_as(
     });
     let Some(chosen) = rx.await.map_err(|e| e.to_string())? else { return Ok(None) };
     let path = chosen.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, &data).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    mark_downloaded(&path);
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// A message saved whole where the user chooses (Save message as…), as an `.eml` with all its
+/// headers and attachments: what other mail programs open. `kind` says what that is, in the
+/// dialog. None when it's canceled.
+#[tauri::command]
+async fn save_message_as(app: tauri::AppHandle, core: State<'_, Arc<Core>>, id: i64, kind: String) -> Res<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let name = core.message_file_name(id).map_err(err)?;
+    // Got while the dialog is up: one kept here without its attachments is downloaded first.
+    let core = core.inner().clone();
+    let whole = tauri::async_runtime::spawn(async move { core.whole_message(id).await });
+    // (With the type, a name typed without `.eml` gets it.)
+    let mut dialog = app.dialog().file().set_file_name(&name).add_filter(kind, &["eml"]);
+    if let Ok(dir) = downloads_dir(&app) {
+        dialog = dialog.set_directory(dir);
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    dialog.save_file(move |p| {
+        let _ = tx.send(p);
+    });
+    let Some(chosen) = rx.await.map_err(|e| e.to_string())? else {
+        whole.abort();
+        return Ok(None);
+    };
+    let path = chosen.into_path().map_err(|e| e.to_string())?;
+    let (data, _) = whole.await.map_err(|e| e.to_string())?.map_err(|e| format!("Couldn't download the message to save it: {e:#}"))?;
     std::fs::write(&path, &data).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
     mark_downloaded(&path);
     Ok(Some(path.to_string_lossy().into_owned()))
@@ -2051,6 +2104,7 @@ fn macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "address-book", "Address Book", true, Some("CmdOrCtrl+Shift+B"))?,
             &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "save-message", "Save Message As…", true, None::<&str>)?,
             &MenuItem::with_id(app, "print", "Print…", true, Some("CmdOrCtrl+P"))?,
             &PredefinedMenuItem::separator(app)?,
             // ⌘W: closes a compose window (asking about its draft), hides the main one.
@@ -2484,8 +2538,20 @@ fn copy_picked(url: &str, dir: &std::path::Path) -> Res<std::path::PathBuf> {
     Ok(to)
 }
 
+/// A copy of a dragged attachment among the drafts' files (`draft_attachment_files`): its path.
+fn keep_dragged(app: &tauri::AppHandle, path: &str) -> Res<String> {
+    let path = std::path::Path::new(path);
+    let name = path.file_name().ok_or("no file name")?.to_string_lossy();
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("draft-files").join(format!("dragged-{stamp}"));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(write_unique(&dir, &name, &data)?.to_string_lossy().into_owned())
+}
+
 /// Name and size of files chosen to attach (picker or drop). Folders and missing files are left
-/// out.
+/// out. An attachment dragged here from its message gets a file that stays: the one dragged is
+/// cleaned up when the app next starts, maybe before this message is sent.
 #[tauri::command]
 async fn file_info(app: tauri::AppHandle, paths: Vec<String>) -> Res<Vec<FileInfo>> {
     // A phone lends a chosen file only for a while, Android by an address of its own, iOS as a
@@ -2510,10 +2576,17 @@ async fn file_info(app: tauri::AppHandle, paths: Vec<String>) -> Res<Vec<FileInf
         }
         own
     };
-    #[cfg(desktop)]
-    let _ = &app;
+    // (As they're on disk: the system may give an address with its letters written another way.)
+    let dragged = opened_attachments_dir(&app).ok().and_then(|d| d.canonicalize().ok());
     Ok(paths
         .into_iter()
+        .map(|path| match &dragged {
+            Some(dir) if std::path::Path::new(&path).canonicalize().is_ok_and(|p| p.starts_with(dir)) => keep_dragged(&app, &path).unwrap_or_else(|e| {
+                tracing::warn!("keeping a dragged attachment: {e}");
+                path
+            }),
+            _ => path,
+        })
         .filter_map(|path| {
             let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
             let name = std::path::Path::new(&path).file_name()?.to_string_lossy().into_owned();
@@ -2894,10 +2967,12 @@ pub fn run() {
             result_folders,
             message_in_folder,
             open_attachment,
+            drag_attachment,
             attachment_matches,
             save_attachment,
             save_all_attachments,
             save_attachment_as,
+            save_message_as,
             save_image_as,
             image_data,
             draft_attachment_files,
