@@ -492,7 +492,10 @@ async fn round(shared: &Shared, later: &mut Later) -> Result<Duration> {
     for w in &waiting {
         let at = match (w.state, w.server) {
             (1, 2) => continue,
-            (1, 0) => w.upload_at.unwrap_or(now),
+            // (Not before its row in Drafts is here, which follows at once: the server's copy finds
+            // it by the Message-ID the upload gives it, and would stay beside it. Without one
+            // for a minute, the app was closed in between: it goes all the same.)
+            (1, 0) => w.upload_at.unwrap_or(now) + if w.local { 0 } else { 60_000 },
             _ => now,
         };
         if at > now {

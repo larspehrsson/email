@@ -82,7 +82,7 @@ import { LinkPeek } from './components/LinkPeek';
 import { startGoogleSync } from './lib/googleContacts';
 import { MultiPane } from './components/MultiPane';
 import { openSource, SourceHost } from './components/SourceView';
-import { printConversation, printMessage } from './components/BodyMenu';
+import { printConversation, printMessage, saveMessage } from './components/BodyMenu';
 import { DRAG, platform } from './lib/platform';
 import { t } from './locales';
 
@@ -273,6 +273,9 @@ export function App() {
           break;
         case 'show-source':
           openSource(readerMessageId() ?? selectedMessageId() ?? selectedThread()?.latestMessageId);
+          break;
+        case 'save-message':
+          void saveMessage(readerMessageId() ?? selectedMessageId() ?? selectedThread()?.latestMessageId);
           break;
         case 'print':
           printOpen();

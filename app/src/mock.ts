@@ -3688,9 +3688,9 @@ export function createMockBackend(): Backend {
           made: Date.UTC(2026, 9, 12, 15),
           app: '0.1.0',
           accounts: [
-            { email: 'john.doe@example.com', new: !here('john.doe@example.com'), signIn: 'Google sign-in', servers: null, notes: [], opensThrough: null },
-            { email: 'john.doe@example.net', new: !here('john.doe@example.net'), signIn: 'Microsoft sign-in', servers: null, notes: [], opensThrough: null },
-            { email: 'team@example.net', new: !here('team@example.net'), signIn: 'Microsoft sign-in', servers: null, notes: [], opensThrough: 'john.doe@example.net' },
+            { email: 'john.doe@example.com', new: !here('john.doe@example.com'), signIn: 'Google sign-in', servers: null, notes: [], opensThrough: null, contacts: null },
+            { email: 'john.doe@example.net', new: !here('john.doe@example.net'), signIn: 'Microsoft sign-in', servers: null, notes: [], opensThrough: null, contacts: 'outlook' },
+            { email: 'team@example.net', new: !here('team@example.net'), signIn: 'Microsoft sign-in', servers: null, notes: [], opensThrough: 'john.doe@example.net', contacts: null },
           ],
           ownGoogleClient: false,
         },
@@ -3760,6 +3760,15 @@ export function createMockBackend(): Backend {
       if (!a.openable) throw `${a.name} can't be opened directly — save it instead`;
       await sleep(120);
     },
+    async drag_attachment({ messageId, index }) {
+      // No drag of the system's in the browser: which ones, for the UI tests; `__letGo`, as if the
+      // button was up before the file was here.
+      const a = await fetchAttachment(messageId, index);
+      const w = window as unknown as { __dragged?: string[]; __letGo?: boolean };
+      if (w.__letGo) return false;
+      (w.__dragged ??= []).push(a.name);
+      return true;
+    },
     async save_attachment({ messageId, index }) {
       const a = await fetchAttachment(messageId, index);
       await sleep(80);
@@ -3774,6 +3783,13 @@ export function createMockBackend(): Backend {
       await sleep(10);
       if (!src.startsWith('data:')) throw "Couldn't get the picture: not in the demo";
       return src;
+    },
+    async save_message_as({ id }) {
+      // No save dialog in the browser: as if one was given the name in Documents.
+      await sleep(30);
+      const m = byId.get(id);
+      if (!m) throw 'no such message';
+      return `/home/user/Documents/${m.subject.replace(/[/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'message'}.eml`;
     },
     async save_image_as({ src, name }) {
       // No save dialog in the browser: as if one was given the name in Documents, with the

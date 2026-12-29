@@ -42,6 +42,10 @@ gtk = "0.18.2"
 webkit2gtk = { version = "2.0.2", features = ["v2_20"] }
 gdkwayland-sys = "0.18.2"
 
+[target.'cfg(target_os = "windows")'.dependencies]
+# A file dragged out of the window (drag_out.rs), by the Shell; already in the build, through Tauri.
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10.1"
 # The quarantine flag on attachments written to disk (mark_downloaded).
@@ -49,9 +53,10 @@ libc = "0.2.191"
 # Notifications through UNUserNotificationCenter (notify.rs): the API macOS shows and lists.
 block2 = "0.6.2"
 objc2 = "0.6.5"
-# The system's scroll events, for when fingers lift from a trackpad (scroll_lift.rs).
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["block2", "NSEvent"] }
-objc2-foundation = { version = "0.3.2", features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSBundle", "NSError", "NSObject", "NSString"] }
+objc2-foundation = { version = "0.3.2", features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSBundle", "NSArray", "NSError", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "NSURL"] }
+# A file dragged out of the window (drag_out.rs), and the system's scroll events, for when
+# fingers lift from a trackpad (scroll_lift.rs, with block2); already in the build, through Tauri.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
 # Starting at login as a login item (login_item.rs), not a launch agent written to ~/Library.
 smappservice-rs = "0.1.3"
 objc2-user-notifications = { version = "0.3.2", features = ["block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }

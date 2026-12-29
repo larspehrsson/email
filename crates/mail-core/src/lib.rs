@@ -1741,7 +1741,7 @@ impl Core {
 
     /// The whole message as sent (RFC 822 bytes) and its subject: the stored copy when it's
     /// complete, else downloaded (bodies kept without their attachments). For forwarding as an
-    /// attachment.
+    /// attachment, and saving it.
     pub async fn whole_message(&self, message_id: i64) -> Result<(Vec<u8>, String)> {
         let subject = self.store.message_subject(message_id)?.unwrap_or_default();
         let complete = self.store.omitted(message_id)?.is_none_or(|j| j.trim().is_empty() || j.trim() == "[]");
@@ -1757,6 +1757,12 @@ impl Core {
         }
         let raw = rx.await.map_err(|_| anyhow!("download was canceled"))??;
         Ok((raw, subject))
+    }
+
+    /// The file name `whole_message` is saved under (Save message as…): its subject, `.eml`.
+    pub fn message_file_name(&self, message_id: i64) -> Result<String> {
+        self.store.message_account(message_id)?.ok_or_else(|| anyhow!("no such message"))?;
+        Ok(mime::safe_file_name(&eml_name(&self.store.message_subject(message_id)?.unwrap_or_default())))
     }
 
     /// A message's source as text (the whole message as sent; downloaded if it's kept here
@@ -2438,6 +2444,10 @@ impl Core {
                 self.store.insert_local_copy(account.id, folder.id, &raw, id)?
             };
             message_id = Some(copy);
+            // (Its upload waits for this row.)
+            if let Some(s) = self.running.lock().unwrap().get(&account.id).filter(|_| later) {
+                s.wake_sender();
+            }
             if let Some(before) = before.filter(|_| later) {
                 self.replaced(before, copy, folder.id)?;
             }
@@ -4409,7 +4419,7 @@ impl Core {
     }
 }
 
-/// A file name for a message forwarded as an attachment: its subject, made safe.
+/// A file name for a message forwarded as an attachment, or saved: its subject, made safe.
 fn eml_name(subject: &str) -> String {
     let clean: String = subject
         .chars()
@@ -5294,6 +5304,15 @@ mod local_draft_tests {
     use super::*;
     use crate::store::ListedFolder;
 
+    /// A message saved as a file is named by its subject, whatever that has in it.
+    #[test]
+    fn a_messages_file_is_named_by_its_subject() {
+        assert_eq!(eml_name("Lunch on Friday?"), "Lunch on Friday.eml");
+        assert_eq!(eml_name("Re: Q3 / Q4:  \"numbers\"\r\n v1.2"), "Re Q3 Q4 numbers v1.2.eml");
+        assert_eq!(eml_name(" "), "message.eml");
+        assert_eq!(eml_name(&"å".repeat(200)), format!("{}.eml", "å".repeat(80)));
+    }
+
     /// A draft not uploaded yet is only here: Delete on its copy in Drafts discards it, rather than
     /// failing for want of a server copy ("isn't on the server yet").
     #[test]
@@ -5941,6 +5960,10 @@ mod transfer_tests {
         let id = core.store.message_ids_for_uids(inbox, &[7]).unwrap()[0];
         let raw = b"From: <shop@example.org>\r\nMessage-ID: <r1@example.org>\r\nSubject: Receipt\r\n\r\nThanks!\r\n";
         core.store.store_body(id, raw, None, false, None).unwrap();
+        // Saved as a file (Save message as…): as it came, byte for byte.
+        assert_eq!(core.whole_message(id).await.unwrap().0, raw);
+        assert_eq!(core.message_file_name(id).unwrap(), "Receipt.eml");
+        assert!(core.message_file_name(id + 100).is_err(), "not here anymore");
 
         let done = core.move_to_account(&[id], inbox, old).await.unwrap();
         assert!(done.undoable, "within the usual time");

@@ -42,6 +42,8 @@ export const en = {
       overwrite: 'Overwrite',
       servers: 'Servers: {servers}',
       opensThrough: 'Shared mailbox, opens through {account}',
+      googleContacts: 'Its Google contacts were connected: connect them again in Settings › Accounts › Services.',
+      outlookContacts: 'Its Outlook contacts were connected: connect them again in Settings › Accounts › Services.',
       signIn: 'A new account asks for its sign-in in the sidebar: passwords aren\'t in the settings.',
       settings: 'Settings',
       settingsBox: 'Signatures, tags, picture rules, privacy choices and window options',
@@ -1100,6 +1102,10 @@ export const en = {
     imageNotCopied: "Couldn't copy the picture.",
     print: 'Print…',
     printConversation: 'Print conversation…',
+    saveMessage: 'Save message as…',
+    savedMessage: 'Saved {name}',
+    /** What the file is, in the system's save dialog. */
+    emlFile: 'Email message',
     showSource: 'Show source…',
     /** Shown while MCP is on (Settings › AI apps). */
     copyId: 'Copy message ID',
@@ -1360,8 +1366,11 @@ export const en = {
     /** A chip's tooltip, line by line. */
     tipOpen: 'Click to open · ▾ to save',
     tipSave: "Click to save: this file type can't be opened directly",
+    tipDrag: 'Drag it to a folder, or another app, to copy it there',
     tipRemote: 'Will be downloaded from the server',
     tipMatch: 'Has a word you searched for',
+    /** Let go of before it was downloaded. */
+    dragAgain: '{name} is downloaded now: drag it again.',
     /** A chip, for screen readers: {size} like "1.2 MB". */
     openNamed: 'Open {name}, {size}',
     saveNamed: 'Save {name}, {size}',

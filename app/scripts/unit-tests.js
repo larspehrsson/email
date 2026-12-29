@@ -13,6 +13,7 @@ import { monthGrid, parseTime, stepTime } from '../src/lib/clock.ts';
 import { inviteMoment, invitePast, inviteWhen } from '../src/lib/inviteTime.ts';
 import { declaredSize, rescueHttpImages } from '../src/lib/images.ts';
 import { cellLines } from '../src/lib/tables.ts';
+import { isOwnDrag } from '../src/lib/ownDrag.ts';
 import { autoLinks, fencedParts, inCodeBlock } from '../src/lib/textParts.ts';
 import { folderLayout } from '../src/lib/folderLayout.ts';
 import { analyzePlain } from '../src/lib/quotes.ts';
@@ -1182,4 +1183,14 @@ test('a name taken apart and put together (as the core does it)', () => {
   assert.deepEqual(splitName(''), ['', '']);
   assert.equal(joinName(' Jane ', 'van der Doe'), 'Jane van der Doe');
   assert.equal(joinName('小明', '王'), '王小明');
+});
+
+test('an attachment dragged out of a message is told from other files dragged over the window', () => {
+  assert.ok(isOwnDrag(['/Users/john/Library/Caches/dev.mailclient.desktop/attachments/12-0-dragged/Report 2026.pdf']));
+  assert.ok(isOwnDrag(['C:\\Users\\john\\AppData\\Local\\dev.mailclient.desktop\\attachments\\7-2-dragged\\a.png']));
+  // One opened from a message and dragged from its folder, or any other file.
+  assert.ok(!isOwnDrag(['/home/john/.cache/dev.mailclient.desktop/attachments/12-0/report.pdf']));
+  assert.ok(!isOwnDrag(['/home/john/attachments/12-0-dragged']));
+  assert.ok(!isOwnDrag(['/home/john/report.pdf']));
+  assert.ok(!isOwnDrag([]));
 });

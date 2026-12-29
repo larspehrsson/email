@@ -3109,6 +3109,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "webkit2gtk",
+ "windows",
  "zbus 6.2.1",
 ]
 

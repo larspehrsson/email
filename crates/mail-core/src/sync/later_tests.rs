@@ -374,6 +374,13 @@ async fn a_claim_is_left_alone_until_it_is_old() {
 
 /// Queue a message here for `at` (Unix ms), as `Core::send_message` does: its queue entry.
 fn write_here(f: &Fixture, at: i64) -> i64 {
+    let (id, raw) = queue_here(f, at);
+    f.shared.store.insert_scheduled_copy(f.shared.account.id, drafts(f), &raw, id).unwrap();
+    id
+}
+
+/// The first half of that, before its row in Drafts is there: its queue entry, and the message.
+fn queue_here(f: &Fixture, at: i64) -> (i64, Vec<u8>) {
     let store = &f.shared.store;
     let (raw, recipients) = crate::compose::from_waiting(RAW, ID, None);
     let id = store
@@ -386,11 +393,28 @@ fn write_here(f: &Fixture, at: i64) -> i64 {
             replied: None,
             forwarded: None,
             draft: Some("{}".into()),
-            scheduled: Some(0),
+            scheduled: Some(now_ms()),
         })
         .unwrap();
-    store.insert_scheduled_copy(f.shared.account.id, drafts(f), &raw, id).unwrap();
-    id
+    (id, raw)
+}
+
+/// It goes to the server once its row in Drafts is there, not between the two: the server's copy
+/// would find no row to take over, and both would stay.
+#[tokio::test]
+async fn a_message_waits_for_its_row_in_drafts_before_it_goes_to_the_server() {
+    let f = computer("row-first", 0, false);
+    let (store, account) = (&f.shared.store, f.shared.account.id);
+    // (A server that can't keep it: seen to at once, without a connection.)
+    store.set_keywords_supported(account, false).unwrap();
+    let mut later = Later { mine: HashSet::new(), tries: HashMap::new(), apart: 0 };
+    let (id, raw) = queue_here(&f, now_ms() + 86_400_000);
+    let server = || store.waiting_sends(account).unwrap().first().map(|w| w.server);
+    round(&f.shared, &mut later).await.unwrap();
+    assert_eq!(server(), Some(0), "not yet");
+    store.insert_scheduled_copy(account, drafts(&f), &raw, id).unwrap();
+    round(&f.shared, &mut later).await.unwrap();
+    assert_eq!(server(), None, "seen to");
 }
 
 /// Written here: put on the server once, whatever happens to the answers; and once it may have

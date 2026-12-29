@@ -15,7 +15,7 @@ import { messageLinkItems } from '../lib/messageLink';
 // The right-click menu over a message's body (the app's own, as elsewhere, instead of the
 // webview's Reload / Inspect, whose Save Image does nothing here): Copy what's selected, Copy
 // link address over a link, Save image as…, Copy image and Copy image address over a picture,
-// Copy message ID while MCP is on, and Show source. An HTML body is a frame of its own, whose events don't reach the page: its menu is
+// Save message as…, Copy message ID while MCP is on, and Show source. An HTML body is a frame of its own, whose events don't reach the page: its menu is
 // opened from inside it, at the same spot in the window.
 
 function copy(text: string, doc: Document) {
@@ -79,9 +79,20 @@ export function printConversation(thread: ThreadSummary): void {
   void openPrint({ threadId: thread.id, folderId: thread.folderId, name: chatName(thread.id) }).catch((e) => showToast({ kind: 'error', text: errorMessage(e) }));
 }
 
+/** Save message `id` whole, as an .eml file, where the user chooses. */
+export async function saveMessage(id: number | null | undefined): Promise<void> {
+  if (id == null) return;
+  try {
+    const path = await api.saveMessageAs(id, t('messageMenu.emlFile'));
+    if (path) showToast({ kind: 'ok', text: t('messageMenu.savedMessage', { name: path.split(/[\\/]/).pop() ?? path }), path });
+  } catch (e) {
+    showToast({ kind: 'error', text: errorMessage(e) });
+  }
+}
+
 /** What's on any message's menu (its row in the list too): Print…, and the conversation it's
- *  shown in (`thread`), neither on a phone (they open a window), Copy message ID, while MCP is on,
- *  and Show source. `keys` (a list row's): Ctrl/⌘+P beside what it prints, the conversation where
+ *  shown in (`thread`), neither on a phone (they open a window), Save message as… (nor that: a
+ *  phone has no dialog to choose where), Copy message ID, while MCP is on, and Show source. `keys` (a list row's): Ctrl/⌘+P beside what it prints, the conversation where
  *  there's one. */
 export function messageItems(id: number, thread: ThreadSummary | null = readerThread(), keys = false): MenuItem[] {
   const conversation = thread && thread.messageCount > 1 ? thread : null;
@@ -89,6 +100,7 @@ export function messageItems(id: number, thread: ThreadSummary | null = readerTh
   return [
     ...(phone() ? [] : [{ label: t('messageMenu.print'), key: conversation ? undefined : key, run: () => printMessage(id) }]),
     ...(conversation && !phone() ? [{ label: t('messageMenu.printConversation'), key, run: () => printConversation(conversation) }] : []),
+    ...(phone() ? [] : [{ label: t('messageMenu.saveMessage'), run: () => void saveMessage(id) }]),
     ...messageLinkItems(id),
     { label: t('messageMenu.showSource'), run: () => openSource(id) },
   ];
