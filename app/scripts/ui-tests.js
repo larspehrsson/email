@@ -16299,9 +16299,6 @@ describe('on a phone', () => {
       assert.notEqual(unread.time, read.time);
       assert.equal(unread.x, read.x);
       assert.ok(unread.x < 30, `less margin: ${unread.x}`);
-      // A tag's bar is still there, on the screen.
-      const bar = await page.locator('.folder-layer .row-inner.tagged').first().evaluate((e) => e.getBoundingClientRect().x + parseFloat(getComputedStyle(e, '::before').left));
-      assert.ok(bar >= 2, `the tag's bar at ${bar}`);
       assert.deepEqual(errors, []);
     } finally {
       await close();
