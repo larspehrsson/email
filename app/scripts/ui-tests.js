@@ -10863,23 +10863,84 @@ describe('favorite folders', () => {
   });
 
   test('folding the sidebar into the rail keeps its top buttons in the same order', async () => {
-    const { page, errors, close } = await open({ threaded: false });
+    // (A Mac's menu bar has Settings.)
+    for (const [platform, first] of [['macos', []], ['windows', ['Settings']]]) {
+      const { page, errors, close } = await open({ threaded: false, platform });
+      try {
+        // The sidebar button, Mail, the address book: left to right there, top to bottom on the rail.
+        const kinds = (labels) => labels.map((l) => (/sidebar/i.test(l) ? 'sidebar' : l));
+        const sidebar = await page.locator('.sidebar-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+        assert.deepEqual(kinds(sidebar), ['sidebar', ...first, 'Mail', 'Address book']);
+        // And the sidebar button where the rail's is, so it stays under the pointer either way.
+        const centre = async (sel) => {
+          const b = await page.locator(sel).boundingBox();
+          return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)];
+        };
+        const before = await centre('.sidebar [aria-label="Collapse sidebar"]');
+        await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
+        await page.waitForTimeout(250); // (the columns slide)
+        const rail = await page.locator('.rail-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+        assert.deepEqual(kinds(rail), kinds(sidebar));
+        assert.deepEqual(await centre('.rail [aria-label="Expand sidebar"]'), before);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
+  test('without a menu bar, Settings has a button in the sidebar’s top and on the rail', async () => {
+    const { page, errors, close } = await open({ threaded: false, platform: 'linux' });
     try {
-      // The sidebar button, Mail, the address book: left to right there, top to bottom on the rail.
-      const kinds = (labels) => labels.map((l) => (/sidebar/i.test(l) ? 'sidebar' : l));
-      const sidebar = await page.locator('.sidebar-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
-      assert.deepEqual(kinds(sidebar), ['sidebar', 'Mail', 'Address book']);
-      // And the sidebar button where the rail's is, so it stays under the pointer either way.
-      const centre = async (sel) => {
-        const b = await page.locator(sel).boundingBox();
-        return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)];
-      };
-      const before = await centre('.sidebar [aria-label="Collapse sidebar"]');
-      await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
-      await page.waitForTimeout(250); // (the columns slide)
-      const rail = await page.locator('.rail-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
-      assert.deepEqual(kinds(rail), kinds(sidebar));
-      assert.deepEqual(await centre('.rail [aria-label="Expand sidebar"]'), before);
+      for (const where of ['.sidebar-top', '.rail-top']) {
+        const button = page.locator(`${where} [aria-label="Settings"]`);
+        assert.equal(await button.getAttribute('title'), 'Settings (Ctrl+,)');
+        // (A window of its own in the app; in the browser, over the page.)
+        await button.click();
+        await page.locator('.settings .st-nav').waitFor();
+        await page.keyboard.press('Escape');
+        await page.locator('.settings').waitFor({ state: 'detached' });
+        // What's shown here stays, and stays the one marked.
+        assert.equal(await page.locator(`${where} [aria-pressed=true]`).getAttribute('aria-label'), 'Mail');
+        if (where === '.sidebar-top') await page.locator('.sidebar-toggle').click();
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the sidebar’s title is there whole or not at all, never under its buttons', async () => {
+    const { page, errors, close } = await open({ threaded: true, platform: 'windows' });
+    try {
+      // (With a chat, there's a button for Chats too.)
+      const chat = page.locator('.chat-switch').first();
+      for (let i = 0; i < 6 && !(await chat.count()); i++) {
+        await page.locator('.folder-layer .row').nth(i).click();
+        await page.waitForTimeout(300);
+      }
+      await chat.click();
+      await page.locator('.sidebar-top-btns [aria-label^="Chats"]').waitFor();
+      /** The title's letters, as drawn, and what they may take. */
+      const title = () =>
+        page.evaluate(() => {
+          const e = document.querySelector('.sidebar-top .sidebar-title');
+          const r = document.createRange();
+          r.selectNodeContents(e);
+          const [box, text] = [e.getBoundingClientRect(), r.getBoundingClientRect()];
+          return { shown: text.top < box.bottom - 1, fits: text.right <= document.querySelector('.sidebar-top-btns').getBoundingClientRect().left + 5 };
+        });
+      const seen = [];
+      for (const width of [320, 236, 180]) {
+        await page.evaluate((w) => localStorage.setItem('ui.sidebarWidth', JSON.stringify(w)), width);
+        await page.reload();
+        await page.locator('.sidebar-top-btns [aria-label^="Chats"]').waitFor();
+        assert.equal(Math.round((await page.locator('.sidebar').boundingBox()).width / 10), Math.round(width / 10));
+        const t = await title();
+        assert.ok(!t.shown || t.fits, `at ${width}px`);
+        seen.push(t.shown);
+      }
+      assert.deepEqual([seen[0], seen[2]], [true, false], 'there with room for it, gone without');
       assert.deepEqual(errors, []);
     } finally {
       await close();

@@ -317,6 +317,7 @@ export const da = {
   sidebar: {
     mailboxes: 'Postkasser',
     contacts: 'Kontakter',
+    settings: 'Indstillinger',
     mail: 'Mail',
     mailUnread: '{n} ulæste i dine indbakker',
     addressBook: 'Adressebog',

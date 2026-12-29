@@ -343,6 +343,18 @@ body.resizing iframe {
 .sidebar-top .sidebar-title {
   flex: 1;
   min-width: 0;
+  /* All of it or none: where the buttons leave too little room, it wraps to a line that isn't
+     shown (the button that's on says which this is). */
+  display: flex;
+  flex-wrap: wrap;
+  height: 16px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.sidebar-top .sidebar-title::before {
+  content: '';
+  height: 16px;
 }
 .sidebar-title {
   font-size: 11px;
@@ -4832,6 +4844,8 @@ body.resizing .app {
   display: flex;
   align-items: center;
   gap: 2px;
+  /* closer to the title: the first one's own edge is space enough */
+  margin-left: -4px;
 }
 /* Chats' count over its icon, as the rail's (#131) */
 .sidebar-top-btns .icon-btn {

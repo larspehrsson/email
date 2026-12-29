@@ -347,6 +347,7 @@ export const en = {
   sidebar: {
     mailboxes: 'Mailboxes',
     contacts: 'Contacts',
+    settings: 'Settings',
     mail: 'Mail',
     /** Mail's tooltip in another view, after its name. */
     mailUnread: '{n} unread in your Inboxes',
