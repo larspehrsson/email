@@ -28,7 +28,7 @@ mod system {
     use objc2::runtime::ProtocolObject;
     use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send};
     use objc2_app_kit::{
-        NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSEventType, NSWindow, NSWorkspace,
+        NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow, NSWorkspace,
     };
     use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSURL};
 
@@ -61,10 +61,36 @@ mod system {
     const ICON: f64 = 48.0;
 
     pub fn start(window: &WebviewWindow, file: &Path) -> Result<bool, String> {
-        let window = window.ns_window().map_err(|e| e.to_string())?;
+        let ns_window = window.ns_window().map_err(|e| e.to_string())?;
         // SAFETY: the window's own NSWindow, which is there as long as the window; used here only,
         // on the main thread.
-        begin(unsafe { &*window.cast::<NSWindow>() }, file, NSEvent::pressedMouseButtons() & 1 != 0)
+        let begun = begin(unsafe { &*ns_window.cast::<NSWindow>() }, file, NSEvent::pressedMouseButtons() & 1 != 0)?;
+        if begun {
+            // SAFETY: the page's own WKWebView, an NSView; used here only, on the main thread.
+            window.with_webview(|page| released(unsafe { &*page.inner().cast::<NSView>() })).map_err(|e| e.to_string())?;
+        }
+        Ok(begun)
+    }
+
+    /// Tell `page` that the button is up: the drag takes that event, and a page that thinks it's
+    /// still down gets no `pointerdown` from the next press (every second drag would do nothing).
+    /// Outside of everything, so it's no click on anything in it.
+    pub fn released(page: &NSView) {
+        let number = page.window().map_or(0, |w| w.windowNumber());
+        let up = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            NSEventType::LeftMouseUp,
+            NSPoint::new(-1.0, -1.0),
+            NSEventModifierFlags::empty(),
+            NSProcessInfo::processInfo().systemUptime(),
+            number,
+            None,
+            0,
+            1,
+            0.0,
+        );
+        if let Some(up) = up {
+            page.mouseUp(&up);
+        }
     }
 
     pub fn begin(window: &NSWindow, file: &Path, pressed: bool) -> Result<bool, String> {
