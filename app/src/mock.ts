@@ -3758,6 +3758,15 @@ export function createMockBackend(): Backend {
       if (!a.openable) throw `${a.name} can't be opened directly — save it instead`;
       await sleep(120);
     },
+    async drag_attachment({ messageId, index }) {
+      // No drag of the system's in the browser: which ones, for the UI tests; `__letGo`, as if the
+      // button was up before the file was here.
+      const a = await fetchAttachment(messageId, index);
+      const w = window as unknown as { __dragged?: string[]; __letGo?: boolean };
+      if (w.__letGo) return false;
+      (w.__dragged ??= []).push(a.name);
+      return true;
+    },
     async save_attachment({ messageId, index }) {
       const a = await fetchAttachment(messageId, index);
       await sleep(80);

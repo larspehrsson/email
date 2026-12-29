@@ -363,6 +363,9 @@ export const api = {
     call('message_in_folder', { id, folderId }),
   openAttachment: (messageId: number, index: number): Promise<void> =>
     call('open_attachment', { messageId, index }),
+  /** The mouse is dragging it out: the system's own drag of its file starts, for a folder or
+   *  another program. False: the button was let go before the file was here. */
+  dragAttachment: (messageId: number, index: number): Promise<boolean> => call('drag_attachment', { messageId, index }),
   /** Which attachments (their `index`) have one of `words` (lowercase, no accents) in their text. */
   attachmentMatches: (messageId: number, words: string[]): Promise<number[]> => call('attachment_matches', { messageId, words }),
   /** Returns the absolute path written in Downloads. */

@@ -5,6 +5,7 @@ import { readText } from '@tauri-apps/plugin-clipboard-manager';
 import { emit as tauriEmit, listen as tauriListen } from '@tauri-apps/api/event';
 import { api, isTauri, type FileInfo } from '../api';
 import { t } from '../locales';
+import { isOwnDrag } from './ownDrag';
 import { platform } from './platform';
 
 // Windows: the main window, and one compose window per draft ("compose-<draft id>"). In the
@@ -228,12 +229,15 @@ export function onFileDrop(over: (on: boolean) => void, drop: (files: FileInfo[]
 }
 
 /** Files dropped on element `el` (this window's own drops, over it): `over` shows the drop
- *  target. Returns what stops listening, for a part of the window that comes and goes. */
-export function onFileDropOn(el: HTMLElement, over: (on: boolean) => void, drop: (files: FileInfo[]) => void): () => void {
+ *  target. An attachment dragged out of a message in it only counts over `write`, where one
+ *  writes: let go on the way out, or by a click that slipped, it isn't added to anything.
+ *  Returns what stops listening, for a part of the window that comes and goes. */
+export function onFileDropOn(el: HTMLElement, write: string, over: (on: boolean) => void, drop: (files: FileInfo[]) => void): () => void {
   if (isTauri) {
     // The window's drop events, at a point: those over the element.
+    let own = false;
     const inside = (p: { x: number; y: number }) => {
-      const r = el.getBoundingClientRect();
+      const r = (own ? (el.querySelector(write) ?? el) : el).getBoundingClientRect();
       const x = p.x / devicePixelRatio;
       const y = p.y / devicePixelRatio;
       return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
@@ -243,6 +247,8 @@ export function onFileDropOn(el: HTMLElement, over: (on: boolean) => void, drop:
     void getCurrentWebview()
       .onDragDropEvent((e) => {
         const p = e.payload;
+        // (Moving over it, the paths aren't said again.)
+        if (p.type === 'enter' || p.type === 'drop') own = isOwnDrag(p.paths);
         if (p.type === 'leave') over(false);
         else if (p.type === 'enter' || p.type === 'over') over(inside(p.position));
         else if (p.type === 'drop') {
