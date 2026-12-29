@@ -333,6 +333,7 @@ export const da = {
   sidebar: {
     mailboxes: 'Postkasser',
     contacts: 'Kontakter',
+    settings: 'Indstillinger',
     mail: 'Mail',
     mailUnread: '{n} ulæste i dine indbakker',
     addressBook: 'Adressebog',
@@ -965,6 +966,10 @@ export const da = {
     preparing: 'Forbereder…',
     blocked: 'Billeder, der ikke er indlæst i beskeden, udskrives ikke.',
     failed: 'Det kan ikke udskrives: Beskeden er her ikke længere, eller den kunne ikke hentes.',
+  },
+  fileWindow: {
+    fromFile: 'Åbnet fra en fil',
+    fromFileTitle: 'Den vises kun her: Den føjes ikke til din mail.',
   },
   messageReader: {
     label: 'Besked',

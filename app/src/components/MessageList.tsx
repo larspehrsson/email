@@ -1,5 +1,5 @@
 import { type JSX, batch, on, createEffect, createMemo, createSelector, createSignal, For, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
-import { createVirtualizer } from '@tanstack/solid-virtual';
+import { createVirtualizer, defaultRangeExtractor, type Range } from '@tanstack/solid-virtual';
 import { api, events, type Account, type Addr, type Folder, type ListSort, type MessageSummary, type SearchField, type ThreadSummary } from '../api';
 import { createPagedList } from '../lib/messageList';
 import { readAhead } from '../lib/body';
@@ -122,7 +122,8 @@ type Item = MessageSummary | ThreadSummary;
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
 export const ROW_HEIGHT = 72;
-/** A group's header (a period, a sender…), drawn above its first row. */
+/** A group's header (a period, a sender…), drawn above its first row; it stays at the list's top
+ *  while the group's rows go by under it. */
 const GROUP_HEAD = 30;
 
 /** The first day of the week here (0 Sunday, 1 Monday), for "Last week" and the like. */
@@ -539,6 +540,10 @@ export function MessageList(props: {
   const isCollapsed = (g: Group | undefined) => !!g && !g.standIn && collapsed().has(g.label);
   function toggleGroup(g: Group, all = false) {
     if (g.standIn) return;
+    // The header clicked stays where it is: in its place, or at the list's top with its group's
+    // rows gone by (or pushed out by the next header, as much as it was).
+    const y = headTop(g) - scrollEl.scrollTop;
+    const shown = Math.max(y, Math.min(0, y + groupHeight(g) - GROUP_HEAD));
     const next = new Set(collapsed());
     const close = !next.has(g.label);
     for (const x of all ? groups() : [g]) {
@@ -546,6 +551,8 @@ export function MessageList(props: {
       else next.delete(x.label);
     }
     setCollapsed(next);
+    const top = headTop(g) - shown;
+    if (top !== scrollEl.scrollTop) scrollEl.scrollTop = top;
   }
   // View options › Collapse / Expand all groups: the list on screen (not the folder's, hidden
   // behind search results).
@@ -594,12 +601,26 @@ export function MessageList(props: {
     for (let g = collapsedAt(j); g; g = collapsedAt(j)) j = dir > 0 ? g.start + g.count : g.start - 1;
     return Math.max(0, Math.min(count() - 1, j)) === j ? j : i;
   }
-  const scrollToRow = (i: number, opts: { align: 'auto' | 'center' }) => virt.scrollToIndex(modelToView(i), opts);
+  function scrollToRow(i: number, opts: { align: 'auto' | 'center' }) {
+    // Up to it: to below its group's header, which is over it (its own, or the one staying at the top).
+    const top = rowTop(i) - GROUP_HEAD - LIST_PAD;
+    if (opts.align === 'auto' && top < scrollEl.scrollTop) virt.scrollToOffset(top);
+    else virt.scrollToIndex(modelToView(i), opts);
+  }
+  /** Is any of row `i` out of sight, or under the header at the list's top? */
+  const rowHidden = (i: number) => {
+    const top = rowTop(i);
+    return top - GROUP_HEAD < scrollEl.scrollTop || top + ROW_HEIGHT > scrollEl.scrollTop + scrollEl.clientHeight;
+  };
   /** Top of row `i`'s own content (below its group's header, if it starts one). */
   const rowTop = (i: number) => {
     const before = groups().reduce((n, g) => (isCollapsed(g) && g.start + g.count <= i ? n + 1 : n), 0);
     return LIST_PAD + (modelToView(i) - before) * ROW_HEIGHT + GROUP_HEAD * startsThrough(groups(), i);
   };
+  /** Top of a group's header, in its place above the first row. */
+  const headTop = (g: Group) => rowTop(g.start) - GROUP_HEAD;
+  /** A group's header and rows: how far its header stays at the list's top. (The stand-in's: them all.) */
+  const groupHeight = (g: Group) => GROUP_HEAD + (isCollapsed(g) ? 0 : (g.standIn ? count() : g.count) * ROW_HEIGHT);
   /** The row at height `y` in the list. */
   function rowAt(y: number): number {
     let lo = 0;
@@ -783,6 +804,20 @@ export function MessageList(props: {
     return a ? { name: a.displayName, email: a.email } : undefined;
   };
 
+  /** The slots to draw: those on screen (and some around them), and the one the first of them has
+   *  its group's header in, which can be far above. (Another function when the groups change, so
+   *  the virtual list asks again.) */
+  const slotsToDraw = createMemo(() => {
+    const all = groups();
+    collapsed(); // (a folded group is one slot)
+    return (range: Range) => {
+      const slots = defaultRangeExtractor(range);
+      if (!slots.length) return slots;
+      const g = all[startsThrough(all, viewToModel(slots[0]!)) - 1];
+      const head = g ? modelToView(g.start) : slots[0]!;
+      return head < slots[0]! ? [head, ...slots] : slots;
+    };
+  });
   const virt = createVirtualizer({
     get count() {
       return viewCount();
@@ -798,6 +833,14 @@ export function MessageList(props: {
     scrollPaddingStart: LIST_PAD,
     scrollPaddingEnd: LIST_PAD,
     overscan: 10,
+    get rangeExtractor() {
+      return slotsToDraw();
+    },
+  });
+  /** The slot drawn only for its header (`slotsToDraw`), if there's one: its row is far above. */
+  const headOnly = createMemo(() => {
+    const [a, b] = virt.getVirtualItems();
+    return a && b && b.index > a.index + 1 ? a.index : -1;
   });
 
   {
@@ -815,6 +858,7 @@ export function MessageList(props: {
     const items = virt.getVirtualItems();
     const rows: number[] = [];
     for (const it of items) {
+      if (it.index === headOnly()) continue;
       const i = viewToModel(it.index);
       if (!isCollapsed(startsGroup(groups(), i))) rows.push(i);
     }
@@ -1034,10 +1078,7 @@ export function MessageList(props: {
   /** Select row `idx`, expected to hold `id` (from the core): scrolls only if it's off screen. */
   async function goTo(idx: number, id: number) {
     const reveal = (i: number) => {
-      const top = rowTop(i);
-      if (top < scrollEl.scrollTop || top + ROW_HEIGHT > scrollEl.scrollTop + scrollEl.clientHeight) {
-        scrollToRow(i, { align: 'center' });
-      }
+      if (rowHidden(i)) scrollToRow(i, { align: 'center' });
     };
     setSelIndex(idx);
     if (idx < count()) reveal(idx);
@@ -1261,10 +1302,7 @@ export function MessageList(props: {
         // Scroll only if the row isn't on screen, then centred. (Before the first page lands the
         // list may not be that long yet, so this is repeated once the row is here.)
         const reveal = (i: number) => {
-          const top = rowTop(i);
-          if (top < scrollEl.scrollTop || top + ROW_HEIGHT > scrollEl.scrollTop + scrollEl.clientHeight) {
-            scrollToRow(i, { align: 'center' });
-          }
+          if (rowHidden(i)) scrollToRow(i, { align: 'center' });
         };
         setSelIndex(idx);
         if (idx < count()) reveal(idx);
@@ -1927,12 +1965,12 @@ export function MessageList(props: {
                 <>
                 <Show when={head()}>
                   {(g) => (
+                    <div class="group-box" style={{ top: `${item.start}px`, height: `${groupHeight(g())}px` }}>
                     <div
                       class="group-head"
                       classList={{ folded: folded(), 'stand-in': !!g().standIn }}
                       role="button"
                       title={g().standIn ? undefined : t('messageList.selectGroup', { count: g().count, name: g().label })}
-                      style={{ transform: `translateY(${item.start}px)` }}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => void pickGroup(g())}
                     >
@@ -1969,9 +2007,10 @@ export function MessageList(props: {
                       </button>
                       </Show>
                     </div>
+                    </div>
                   )}
                 </Show>
-                <Show when={!folded()}>
+                <Show when={!folded() && item.index !== headOnly()}>
                 <div
                   id={`${rowPrefix}-${mi()}`}
                   role="option"

@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js';
-import { ChatsButton, MailButton } from './Sidebar';
+import { ChatsButton, MailButton, SettingsButton } from './Sidebar';
 import { accountLogo } from '../lib/accountLogos';
 import { folderMenu, savedSearchMenu } from './ContextMenu';
 import { hint } from '../lib/shortcuts';
@@ -212,6 +212,7 @@ export function Rail() {
         <button class="rail-btn" title={t('rail.expandKeys', { keys: hint('rail') })} aria-label={t('rail.expand')} onClick={() => toggleSidebar()}>
           <SidebarIcon size={17} />
         </button>
+        <SettingsButton class="rail-btn" size={17} />
         <MailButton class="rail-btn" size={17} />
         <ChatsButton class="rail-btn" size={17} />
         <button

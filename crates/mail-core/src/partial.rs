@@ -123,9 +123,11 @@ fn walk(bs: &BodyStructure, path: &[u32], omitted: &mut Vec<OmittedPart>) -> Opt
             }
         }
         BodyStructure::Basic { common, other, .. } => {
-            // (One with another label, as application/octet-stream, is told by its name: what the
-            // HTML shows isn't known yet. If it isn't shown after all, it's listed as an attachment.)
-            let inline_image = (common.ty.ty.eq_ignore_ascii_case("image") || part_name(common).is_some_and(|n| is_picture_name(&n)))
+            // (One with another label, as application/octet-stream, is told by its name, or by
+            // having none, as a file someone attached has one: what the HTML shows isn't known
+            // yet. If it isn't shown after all, it's listed as an attachment.)
+            let any_file = common.ty.ty.eq_ignore_ascii_case("application") && common.ty.subtype.eq_ignore_ascii_case("octet-stream");
+            let inline_image = (common.ty.ty.eq_ignore_ascii_case("image") || part_name(common).map_or(any_file, |n| is_picture_name(&n)))
                 && other.id.is_some()
                 && !is_attachment(common)
                 && other.octets <= MAX_INLINE_IMAGE;
@@ -480,18 +482,23 @@ Content-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQKJcfsj6IKMSAwIG9iago8PC9UeXB
         let part = |name: &str, id: &str, disposition: &str| {
             format!(r#"("APPLICATION" "OCTET-STREAM" ("NAME" "{name}") "<{id}@x>" NIL "BASE64" 400 NIL ("{disposition}" ("FILENAME" "{name}")) NIL NIL)"#)
         };
+        // And without a name or a disposition: with a Content-ID, without one, and labeled a PDF.
+        let nameless = |kind: &str, id: &str| format!(r#"("APPLICATION" "{kind}" NIL {id} NIL "BASE64" 400 NIL NIL NIL NIL)"#);
         let line = format!(
-            "* 1 FETCH (UID 1 BODYSTRUCTURE ((\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" 30 1 NIL NIL NIL NIL){}{}{} \"RELATED\" NIL NIL NIL NIL))\r\n",
+            "* 1 FETCH (UID 1 BODYSTRUCTURE ((\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" 30 1 NIL NIL NIL NIL){}{}{}{}{}{} \"RELATED\" NIL NIL NIL NIL))\r\n",
             part("logo.PNG", "logo", "INLINE"),
             part("data.zip", "data", "INLINE"),
             part("photo.png", "photo", "ATTACHMENT"),
+            nameless("OCTET-STREAM", r#""<plan@x>""#),
+            nameless("OCTET-STREAM", "NIL"),
+            nameless("PDF", r#""<terms@x>""#),
         );
         let (_, response) = imap_proto::Response::parse(line.as_bytes()).unwrap();
         let imap_proto::Response::Fetch(_, attrs) = response else { panic!("{response:?}") };
         let bs = attrs.iter().find_map(|a| if let imap_proto::AttributeValue::BodyStructure(b) = a { Some(b) } else { None }).unwrap();
         let plan = plan(bs).unwrap();
-        assert_eq!(plan.leaves(), [vec![1], vec![2]], "the logo is fetched with the text");
-        assert_eq!(plan.omitted.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["data.zip", "photo.png"]);
+        assert_eq!(plan.leaves(), [vec![1], vec![2], vec![5]], "the logo, and the one without a name, are fetched with the text");
+        assert_eq!(plan.omitted.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["data.zip", "photo.png", "attachment", "attachment"]);
 
         // A whole message made attachment-free here: kept when the HTML shows it, else left out.
         let message = |id: &str| {

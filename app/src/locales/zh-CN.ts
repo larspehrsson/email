@@ -330,6 +330,7 @@ export const zhCN = {
   sidebar: {
     mailboxes: '邮箱',
     contacts: '联系人',
+    settings: '设置',
     mail: '邮件',
     mailUnread: '收件箱中有 {n} 封未读邮件',
     addressBook: '通讯录',
@@ -962,6 +963,10 @@ export const zhCN = {
     preparing: '正在准备…',
     blocked: '邮件中未加载的图片不会打印。',
     failed: '无法打印：邮件已不在此处，或无法下载。',
+  },
+  fileWindow: {
+    fromFile: '从文件打开',
+    fromFileTitle: '仅在此处显示，不会添加到你的邮件中。',
   },
   messageReader: {
     label: '邮件',
