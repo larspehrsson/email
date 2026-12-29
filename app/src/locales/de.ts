@@ -951,6 +951,10 @@ export const de = {
     blocked: 'Bilder, die in der Nachricht nicht geladen sind, werden nicht gedruckt.',
     failed: 'Das kann nicht gedruckt werden: Die Nachricht ist nicht mehr hier oder konnte nicht geladen werden.',
   },
+  fileWindow: {
+    fromFile: 'Aus einer Datei geöffnet',
+    fromFileTitle: 'Sie wird nur hier angezeigt und nicht zu Ihren E-Mails hinzugefügt.',
+  },
   messageReader: {
     label: 'Nachricht',
     empty: 'Keine Nachricht ausgewählt',

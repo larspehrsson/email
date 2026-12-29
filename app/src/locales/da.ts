@@ -951,6 +951,10 @@ export const da = {
     blocked: 'Billeder, der ikke er indlæst i beskeden, udskrives ikke.',
     failed: 'Det kan ikke udskrives: Beskeden er her ikke længere, eller den kunne ikke hentes.',
   },
+  fileWindow: {
+    fromFile: 'Åbnet fra en fil',
+    fromFileTitle: 'Den vises kun her: Den føjes ikke til din mail.',
+  },
   messageReader: {
     label: 'Besked',
     empty: 'Ingen besked valgt',

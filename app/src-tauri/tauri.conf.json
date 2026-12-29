@@ -47,6 +47,21 @@
         }
       }
     },
+    "fileAssociations": [
+      {
+        "ext": [
+          "eml"
+        ],
+        "contentTypes": [
+          "com.apple.mail.email"
+        ],
+        "mimeType": "message/rfc822",
+        "name": "Email message",
+        "description": "Email message",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ],
     "shortDescription": "A fast, local-first email app",
     "longDescription": "All your accounts in one window (Gmail, Outlook and Microsoft 365, any IMAP server), your mail kept on your computer: conversations, search as you type, tags, snooze, undo send and a keyboard shortcut for everything.",
     "homepage": "https://github.com/rickhall/email",

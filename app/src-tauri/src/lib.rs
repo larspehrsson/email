@@ -870,6 +870,14 @@ async fn open_attachment(
     if !mail_core::mime::is_openable(&name) {
         return Err("This file type can't be opened directly. Save it, and open it yourself only if you trust it.".into());
     }
+    // A message (one forwarded as an attachment): here, in a window of its own. One that can't be
+    // read goes to the system's own program for it, like any other file.
+    #[cfg(desktop)]
+    if is_message_file(&name)
+        && let Ok(id) = core.open_file_message(&data)
+    {
+        return open_file_window(&app, id, &name);
+    }
     let dir = make_opened_attachments_dir(&app)?.join(format!("{message_id}-{index}"));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(mail_core::mime::safe_file_name(&name));
@@ -2104,14 +2112,19 @@ struct MailtoLinks(std::sync::Mutex<Vec<String>>);
 fn mailto_links(app: &tauri::App) {
     use tauri_plugin_deep_link::DeepLinkExt;
     app.manage(MailtoLinks::default());
+    #[cfg(desktop)]
+    app.manage(FilesToOpen::default());
     app.manage(AiRuns::default());
     app.manage(DraftsToSave::default());
     let handle = app.handle().clone();
     app.deep_link().on_open_url(move |event| {
         let urls: Vec<String> = event.urls().iter().map(|u| u.to_string()).collect();
+        // (macOS hands over the files opened with Email the same way.)
+        open_message_files(&handle, message_files(urls.iter().cloned(), std::path::Path::new("")));
         deliver_mailto(&handle, urls);
     });
     if let Ok(Some(urls)) = app.deep_link().get_current() {
+        open_message_files(app.handle(), message_files(urls.iter().map(|u| u.to_string()), std::path::Path::new("")));
         deliver_mailto(app.handle(), urls.iter().map(|u| u.to_string()).collect());
     }
 }
@@ -2129,6 +2142,121 @@ fn deliver_mailto(app: &tauri::AppHandle, urls: Vec<String>) {
         let _ = w.set_focus();
     }
     let _ = app.emit("mailto", ());
+}
+
+// ------------------------------------------------------------- messages in files (.eml)
+
+/// `.eml` files to open, until there's a core to read them (the app may be starting with one).
+#[cfg(desktop)]
+#[derive(Default)]
+struct FilesToOpen(std::sync::Mutex<Vec<std::path::PathBuf>>);
+
+/// The `.eml` files among what the app was asked to open: paths (from `cwd`), or `file:` addresses.
+fn message_files(given: impl Iterator<Item = String>, cwd: &std::path::Path) -> Vec<std::path::PathBuf> {
+    given
+        .filter_map(|a| match a.get(..5) {
+            Some(s) if s.eq_ignore_ascii_case("file:") => tauri::Url::parse(&a).ok()?.to_file_path().ok(),
+            _ => Some(cwd.join(a)),
+        })
+        .filter(|p| is_message_file(&p.to_string_lossy()))
+        .collect()
+}
+
+fn is_message_file(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("eml"))
+}
+
+/// A phone has one window: none for a file.
+#[cfg(mobile)]
+fn open_message_files(_app: &tauri::AppHandle, _files: Vec<std::path::PathBuf>) {}
+
+/// Open these files, each in a window of its own (`file_message`): now, or once the core is there.
+#[cfg(desktop)]
+fn open_message_files(app: &tauri::AppHandle, files: Vec<std::path::PathBuf>) {
+    app.state::<FilesToOpen>().0.lock().unwrap().extend(files);
+    let Some(core) = app.try_state::<Arc<Core>>().map(|c| c.inner().clone()) else { return };
+    let files = std::mem::take(&mut *app.state::<FilesToOpen>().0.lock().unwrap());
+    if files.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for file in files {
+            let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            tracing::info!("opening a message file");
+            let opened = match read_message_file(&file).and_then(|data| core.open_file_message(&data).map_err(err)) {
+                Ok(id) => open_file_window(&app, id, &name),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = opened {
+                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                tracing::warn!("opening a message file: {e}");
+                app.dialog().message(e).title(format!("Couldn't open {name}")).kind(MessageDialogKind::Error).show(|_| {});
+            }
+        }
+    });
+}
+
+#[cfg(desktop)]
+fn read_message_file(file: &std::path::Path) -> Res<Vec<u8>> {
+    let size = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
+    if size > mail_core::file_message::MAX_BYTES {
+        return Err(format!("It's too large for an email message ({} MB).", size / (1024 * 1024)));
+    }
+    std::fs::read(file).map_err(|e| e.to_string())
+}
+
+/// The window of a message opened from a file (`components/FileWindow.tsx`), or that window
+/// forward when it's open already. The message is let go with it.
+#[cfg(desktop)]
+fn open_file_window(app: &tauri::AppHandle, id: i64, name: &str) -> Res<()> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let label = format!("file-{}", id.unsigned_abs());
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.unminimize();
+        let _ = w.show();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    let opener = app.clone();
+    let nav_opener = app.clone();
+    let (new_label, nav_label) = (label.clone(), label.clone());
+    let size = (860.0, 760.0);
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
+        .title(name)
+        .background_color(compose_background(app))
+        .initialization_script(format!("window.__EMAIL_WINDOW = 'file'; window.__FILE = {id};"))
+        .inner_size(size.0, size.1)
+        .min_inner_size(480.0, 360.0);
+    if let Some((x, y)) = window_state::over_main(app, size) {
+        // Several at once: each a little further, not all on one spot.
+        let step = f64::from(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 8) * 26.0;
+        builder = builder.position(x + step, y + step);
+    }
+    let window = builder
+        // Links in the message open in the browser, as in the main window.
+        .on_new_window(move |url, _features| {
+            open_link(&opener, &new_label, url.as_str());
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .on_navigation(move |url| {
+            if is_app_url(url) {
+                return true;
+            }
+            open_link(&nav_opener, &nav_label, url.as_str());
+            false
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+    reload_when_page_ends(&window);
+    let app = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event
+            && let Some(core) = app.try_state::<Arc<Core>>()
+        {
+            core.close_file_message(id);
+        }
+    });
+    Ok(())
 }
 
 /// Whether Email opens `mailto:` links on this system (Settings › General).
@@ -2506,6 +2634,12 @@ pub fn run() {
             let _ = w.print();
             return;
         }
+        // And in the window of a message opened from a file, that message (Save too).
+        let file = app.webview_windows().into_values().find(|w| w.label().starts_with("file-") && w.is_focused().unwrap_or(false));
+        if let (Some(w), "print" | "save-message") = (file, id.as_str()) {
+            let _ = app.emit("file-menu", serde_json::json!({ "window": w.label(), "id": id }));
+            return;
+        }
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.show();
             let _ = w.set_focus();
@@ -2519,7 +2653,12 @@ pub fn run() {
     let builder = builder
         // One instance per machine: a second launch focuses the existing window instead of
         // starting another sync engine on the same database and accounts.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            // Started with a message's file: only that opens.
+            let files = message_files(args.into_iter().skip(1), std::path::Path::new(&cwd));
+            if !files.is_empty() {
+                return open_message_files(app, files);
+            }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
@@ -2587,6 +2726,9 @@ pub fn run() {
                 Err(e) => tracing::warn!("draft files: {e:#}"),
             }
             app.manage(core.clone());
+            // (On macOS a file isn't an argument: `mailto_links`.)
+            let cwd = std::env::current_dir().unwrap_or_default();
+            open_message_files(app.handle(), message_files(std::env::args().skip(1), &cwd));
             // AI apps (MCP): listening, though they can do nothing until allowed in Settings.
             let mcp_state = Arc::new(mcp::McpState::load(app.handle()));
             app.manage(mcp_state.clone());
@@ -2808,4 +2950,17 @@ pub fn run() {
 /// `Email --mcp`: relay an MCP client to the running app (see `mcp`). The exit code.
 pub fn mcp_bridge() -> i32 {
     mcp::bridge()
+}
+
+#[cfg(test)]
+mod message_file_tests {
+    use super::*;
+
+    #[test]
+    fn message_files_among_what_the_app_is_started_with() {
+        let cwd = std::env::temp_dir();
+        let url = tauri::Url::from_file_path(cwd.join("Årets plan.EML")).unwrap().to_string();
+        let given = ["--at-login", "mailto:jane@example.com", "notes.txt", "a message.eml", &url, "file:///", "eml"].map(String::from);
+        assert_eq!(message_files(given.into_iter(), &cwd), [cwd.join("a message.eml"), cwd.join("Årets plan.EML")]);
+    }
 }

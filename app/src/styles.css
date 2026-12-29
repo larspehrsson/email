@@ -1022,6 +1022,12 @@ body.resizing iframe {
   min-width: 0;
 }
 
+/* A message opened from a file: the reader, in a window of its own. */
+.file-window {
+  height: 100vh;
+  background: var(--bg-reader);
+}
+
 .reader-empty {
   flex: 1;
   display: flex;
