@@ -5083,6 +5083,110 @@ describe('group headers', () => {
   });
 });
 
+describe('the left side of the list', () => {
+  for (const pictures of [false, true]) {
+    test(`the ${pictures ? 'sender’s picture' : 'text'} starts under the counts above the list, an unread message’s dot just before it, inside the row`, async () => {
+      const { page, errors, close } = await open({ threaded: false, init: `localStorage.setItem('ui.senderPictures', '${pictures}')` });
+      try {
+        const at = await page.locator('.folder-layer .row.unread').first().evaluate((row) => {
+          const box = (e) => e.getBoundingClientRect();
+          const inner = box(row.querySelector('.row-inner'));
+          const dot = box(row.querySelector('.unread-dot'));
+          const line = box(row.querySelector('.row-avatar') ?? row.querySelector('.row-line1'));
+          const list = box(row.closest('.list-scroll'));
+          return {
+            counts: box(document.querySelector('.folder-layer .list-sub')).left - list.left,
+            content: line.left - list.left,
+            before: line.left - dot.right,
+            size: [dot.width, dot.height],
+            offCenter: Math.abs(dot.top + dot.height / 2 - (line.top + line.height / 2)),
+            margins: [inner.left - list.left, list.left + row.clientWidth - inner.right],
+            inside: dot.left > inner.left,
+          };
+        });
+        assert.equal(at.content, at.counts);
+        assert.equal(at.before, 5);
+        assert.deepEqual(at.size, [7, 7]);
+        assert.ok(at.offCenter <= 0.5, `the dot centered on it (${at.offCenter})`);
+        assert.deepEqual(at.margins, [8, 8]);
+        assert.ok(at.inside);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+  }
+
+  test('the unread dot is white on a selected row, where its own color wouldn’t show', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const row = page.locator('.folder-layer .row.unread').first();
+      const id = await row.getAttribute('data-id');
+      const dot = () => page.locator(`.folder-layer .row.unread[data-id="${id}"] .unread-dot`).evaluate((e) => getComputedStyle(e).backgroundColor);
+      const own = await dot();
+      assert.notEqual(own, 'rgb(255, 255, 255)');
+      // (Picked, not opened: it stays unread.)
+      await page.locator('.folder-layer .row:not(.unread)').first().click();
+      await row.click({ modifiers: ['ControlOrMeta'] });
+      await page.locator(`.folder-layer .row.selected[data-id="${id}"]`).waitFor();
+      assert.equal(await dot(), 'rgb(255, 255, 255)');
+      // The list without the keys: the selection is gray, and the dot has its own color.
+      await page.locator('.search-field input').focus();
+      await page.waitForTimeout(150);
+      assert.equal(await dot(), own);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a group’s header goes from edge to edge, its arrow at the far left', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const at = await page.locator('.folder-layer .group-head:not(.stand-in)').first().evaluate((h) => {
+        const list = h.closest('.list-scroll');
+        const box = h.getBoundingClientRect();
+        const band = getComputedStyle(h, '::before');
+        const left = list.getBoundingClientRect().left;
+        return {
+          band: [box.left - left + parseFloat(band.left), box.width - parseFloat(band.left) - parseFloat(band.right) - list.clientWidth],
+          arrow: h.querySelector('.group-fold').getBoundingClientRect().left - left,
+        };
+      });
+      assert.deepEqual(at.band, [0, 0]);
+      assert.ok(at.arrow >= 0 && at.arrow < 8, `the arrow ${at.arrow} px in`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a row’s tags are its dots by the time alone, one that would vanish into a dark list lightened', async () => {
+    const { page, errors, close } = await open({ threaded: false, init: `localStorage.setItem('ui.theme', '"dark"')` });
+    try {
+      const row = page.locator('.folder-layer .row:has(.tag-dot)').first();
+      const dot = row.locator('.tag-dot').first();
+      const color = () => dot.evaluate((e) => getComputedStyle(e).backgroundColor);
+      assert.equal(await row.locator('.row-inner').evaluate((e) => getComputedStyle(e, '::before').content), 'none', 'no bar beside it');
+      assert.deepEqual(await dot.evaluate((e) => [e.offsetWidth, e.offsetHeight]), [10, 10]);
+      assert.equal(await color(), 'rgb(255, 153, 0)', "the tag's own color");
+      // Work in black, one of the colors offered.
+      await row.click();
+      await page.locator('.reader .act-btn[aria-label="Tag"]').first().click();
+      await page.locator('.tag-menu .vm-item', { hasText: 'Manage tags…' }).click();
+      const work = page.locator('.manage-tags .tag-row', { has: page.locator('.tag-kw', { hasText: '$label2' }) });
+      await work.locator('.tag-swatch.big').click();
+      await work.locator('.tag-palette .tag-swatch').last().click();
+      await page.waitForFunction((e) => getComputedStyle(e).backgroundColor !== 'rgb(255, 153, 0)', await dot.elementHandle());
+      const [r, g, b] = (await color()).match(/\d+/g).map(Number);
+      assert.ok(Math.min(r, g, b) > 50, `seen on the dark list: ${r}, ${g}, ${b}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('size and filters', () => {
   const sizeOf = (t) => {
     const [n, u] = t.trim().split(' ');

@@ -20,7 +20,7 @@ export function TagDots(props: { tags: readonly string[] }) {
   return (
     <Show when={sorted().length > 0}>
       <span class="tag-dots" title={title()} aria-label={t('tags.dotsLabel', { names: title() })}>
-        <For each={sorted().slice(0, 4)}>{(k) => <span class="tag-dot" style={{ background: tagInfo(k).color }} />}</For>
+        <For each={sorted().slice(0, 4)}>{(k) => <span class="tag-dot" style={dotColors(k)} />}</For>
         <Show when={sorted().length > 4}>
           <span class="tag-more">+{sorted().length - 4}</span>
         </Show>
@@ -29,13 +29,11 @@ export function TagDots(props: { tags: readonly string[] }) {
   );
 }
 
-/** CSS vars for a tagged row's bar (first tag): the tag's own colour, as its dots and chips
- *  show it; only one that would all but vanish into the background (black in the dark theme)
- *  is lightened. */
-export function tintStyle(tags: readonly string[]): Record<string, string> | undefined {
-  if (tags.length === 0) return undefined;
-  const bar = tagTint(tagInfo(sortTags(tags)[0]!).color, 1.4);
-  return { '--bar-l': bar.light, '--bar-d': bar.dark };
+/** CSS vars for a tag's dot: the tag's own colour, as its chip shows it; only one that would all
+ *  but vanish into the background (black in the dark theme) is lightened. */
+function dotColors(tag: string): Record<string, string> {
+  const dot = tagTint(tagInfo(tag).color, 1.4);
+  return { '--dot-l': dot.light, '--dot-d': dot.dark };
 }
 
 /** Reader chips: dot + name, × removes, click shows the tag's mail in every account. One line, "+N" when crowded. */
