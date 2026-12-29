@@ -848,8 +848,7 @@ body.resizing iframe {
   left: 0;
   right: 0;
   height: var(--row-h);
-  /* left: a gutter for the unread dot and tag bar, outside the selection highlight */
-  padding: 0 8px 0 21px;
+  padding: 0 8px;
   contain: strict;
 }
 
@@ -860,7 +859,8 @@ body.resizing iframe {
   background: var(--row-bg, transparent);
   color: var(--rs-text, var(--text));
   /* Content is 56px (20px line + 2px gap + two 17px lines); centre it in the row. */
-  padding: calc((var(--row-h) - 56px) / 2) 14px 0 11px;
+  /* left: the text at 24px, under the list's name and counts, with room for the unread dot. */
+  padding: calc((var(--row-h) - 56px) / 2) 14px 0 16px;
   /* square where the row beside it is selected too (MessageList, inline: `rowRadius`) */
   border-radius: var(--row-radius, 8px);
   /* the moving end of several picked (`rowHead`) */
@@ -870,7 +870,7 @@ body.resizing iframe {
 .row-inner::after {
   content: '';
   position: absolute;
-  left: 11px;
+  left: 16px;
   right: 14px;
   bottom: 0;
   height: 1px;
@@ -895,14 +895,15 @@ body.resizing iframe {
 
 .unread-dot {
   position: absolute;
-  /* in the row's gutter (x 4–12), left of the tag bar; both sit outside the highlight */
-  left: -17px;
+  /* inside the row's highlight, 5px before the text */
+  left: 4px;
   /* Vertically centred on the 20px first line. */
-  top: calc((var(--row-h) - 56px) / 2 + 6px);
-  width: 8px;
-  height: 8px;
+  top: calc((var(--row-h) - 56px) / 2 + 6.5px);
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--unread);
+  /* on the selection's colour, its text's: the dot's own wouldn't show */
+  background: var(--rs-text, var(--unread));
   transform: scale(0);
   transition: transform 160ms var(--ease);
 }
@@ -2708,6 +2709,8 @@ body.resizing iframe {
 .card-msg .unread-dot {
   left: 7px;
   top: 50%;
+  width: 8px;
+  height: 8px;
   margin-top: -4px;
 }
 .card-msg.unread .unread-dot {
@@ -3919,12 +3922,12 @@ body.resizing iframe {
 }
 
 /* A group's header in the message list (a period, a sender…), above its first row: a band of
-   its own, in the rows' box (21px in, 8px from the right) with its text where theirs is, and
-   centred in its 30px slot. Set apart like this it reads as a divider between rows, not as room
-   above the row under it; the row above shows no hairline (the band is the line).
+   its own from edge to edge, its arrow at the far left, centred in its 30px slot. Set apart like
+   this it reads as a divider between rows, not as room above the row under it; the row above
+   shows no hairline (the band is the line).
    It stays at the list's top while its group's rows go by under it, and goes when the next
    header gets there: it sticks inside a box as tall as the group. The slot has the list's own
-   color, so they're out of sight, their unread dots beside the band too. */
+   color, so they're out of sight above and below the band too. */
 .group-box {
   position: absolute;
   left: 0;
@@ -3939,7 +3942,7 @@ body.resizing iframe {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 22px 0 32px;
+  padding: 0 22px 0 11px;
   background: var(--bg-list);
   pointer-events: auto;
   isolation: isolate;
@@ -3955,7 +3958,7 @@ body.resizing iframe {
   /* the band: 22px, centred in the slot */
   content: '';
   position: absolute;
-  inset: 4px 8px 4px 21px;
+  inset: 4px 0;
   z-index: -1;
   background: var(--bg-band);
 }
@@ -5319,28 +5322,24 @@ html.macos .app.rail-mode .ct-list > .ct-head {
   align-items: center;
   gap: 3px;
 }
+/* The tag's own colour, changed only where it would all but vanish (Tags.tsx dotColors). */
+.tag-dots .tag-dot {
+  background: var(--dot-l);
+}
+:where(:root[data-scheme='dark']) .tag-dots .tag-dot {
+  background: var(--dot-d);
+}
+/* in the list, where they alone say which tags a row has */
+.row .tag-dot {
+  width: 10px;
+  height: 10px;
+}
 .tag-more {
   flex: none;
   font-size: 10.5px;
   font-weight: 600;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
-}
-/* Tagged rows: a bar in the first tag's colour in the row's gutter (x 15–18), between the
-   unread dot and the highlight, so selection never covers it; no text is recoloured. Colour is
-   the tag's own (as its dots), lightened only where it would vanish (Tags.tsx tintStyle). */
-.row-inner.tagged::before {
-  content: '';
-  position: absolute;
-  left: -6px;
-  width: 3px;
-  top: calc((var(--row-h) - 56px) / 2);
-  bottom: calc((var(--row-h) - 56px) / 2);
-  border-radius: 2px;
-  background: var(--bar-l);
-}
-:where(:root[data-scheme='dark']) .row-inner.tagged::before {
-  background: var(--bar-d);
 }
 
 /* reader chips: one line in the band's info row */
@@ -8299,18 +8298,18 @@ body.dragging-message * {
   color: inherit;
 }
 
-/* sender pictures in the list: a circle left of the text */
+/* sender pictures in the list: a circle left of the text, where the text is without them */
 .row-inner.with-avatar {
-  padding-left: 59px;
+  padding-left: 63px;
 }
-/* top-aligned with the text (the sender's line), the unread dot centred on it */
+/* top-aligned with the text (the sender's line), the unread dot before it, centred on it */
 .row-avatar {
   position: absolute;
-  left: 12px;
+  left: 16px;
   top: calc((var(--row-h) - 56px) / 2 + 1px);
 }
 .row-inner.with-avatar .unread-dot {
-  top: calc((var(--row-h) - 56px) / 2 + 1px + 14px);
+  top: calc((var(--row-h) - 56px) / 2 + 1px + 14.5px);
 }
 .avatar.pic {
   overflow: hidden;

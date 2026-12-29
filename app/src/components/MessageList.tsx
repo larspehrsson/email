@@ -87,7 +87,7 @@ function SnoozeMark(props: { until?: number | null }) {
 import { toggleThreadedByKey, ViewMenuButton } from './ViewMenu';
 import { SaveSearchButton } from './SaveSearch';
 import { foldRequest } from '../lib/groupFolding';
-import { TagDots, tintStyle } from './Tags';
+import { TagDots } from './Tags';
 import { AccountDot, climbToParent, FolderCrumbs, folderPathLabel } from './FolderSwitcher';
 import { registerListNav, runAction, runShortcut } from '../lib/actions';
 import { startMessageDrag } from '../lib/messageDrag';
@@ -228,13 +228,7 @@ function RowContent(props: {
 }) {
   const to = () => (oursFolder(props.m.folderId) && props.m.to?.length ? props.m.to : null);
   return (
-    // A tag describes the message: shown as a bar in the first tag's colour beside the text
-    // (unread dot stays at the edge); all tags appear as dots on the first line.
-    <div
-      class="row-inner"
-      classList={{ tagged: (props.m.tags?.length ?? 0) > 0, 'with-avatar': senderPictures() }}
-      style={tintStyle(props.m.tags ?? [])}
-    >
+    <div class="row-inner" classList={{ 'with-avatar': senderPictures() }}>
       <span class="unread-dot" />
       <Show when={senderPictures()}>
         <Avatar
@@ -324,11 +318,7 @@ function ThreadRowContent(props: { t: ThreadSummary; me: { name: string; email: 
   // All of it ours (a conversation in Sent nobody answered yet): who it went to.
   const to = () => (people() === t('messageList.me') && props.t.to?.length ? props.t.to : null);
   return (
-    <div
-      class="row-inner"
-      classList={{ tagged: (props.t.tags?.length ?? 0) > 0, 'with-avatar': senderPictures() }}
-      style={tintStyle(props.t.tags ?? [])}
-    >
+    <div class="row-inner" classList={{ 'with-avatar': senderPictures() }}>
       <span class="unread-dot" />
       <Show when={senderPictures()}>
         <Avatar
