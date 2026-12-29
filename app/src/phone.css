@@ -165,6 +165,9 @@ html.phone .group-head {
   right: 0;
   padding: 0 22px 0 23px;
 }
+html.phone .group-head::before {
+  inset: 4px 0;
+}
 
 /* the list pulled down (PullRefresh.tsx): a disc comes out from the list's top edge, over the rows */
 .pull {
