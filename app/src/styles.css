@@ -4414,6 +4414,8 @@ body.resizing iframe {
    row. */
 .att-split {
   display: inline-flex;
+  user-select: none;
+  -webkit-user-select: none;
   flex: 1 1 180px;
   min-width: 0;
   max-width: -webkit-fit-content;

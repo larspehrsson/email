@@ -112,6 +112,7 @@ mod system {
     use std::rc::Rc;
 
     use gtk::prelude::*;
+    use gtk::glib::translate::{ToGlibPtr, ToGlibPtrMut};
     use gtk::{gdk, gio, glib};
 
     use super::{Path, WebviewWindow};
@@ -139,11 +140,36 @@ mod system {
         let ended = Rc::new(Cell::new(None));
         let own = ended.clone();
         ended.set(Some(window.connect_drag_end(move |w, _| {
+            released(w.upcast_ref(), &pointer);
             for h in [handlers.take(), own.take()].into_iter().flatten() {
                 w.disconnect(h);
             }
         })));
         Ok(true)
+    }
+
+    /// Tell the page in `widget` that the button is up: the drag took that event, and a page that
+    /// thinks it's still down gets no `pointerdown` from the next press (every second drag did
+    /// nothing). Outside of everything, so it's no click.
+    fn released(widget: &gtk::Widget, pointer: &gdk::Device) {
+        if let Some(page) = widget.downcast_ref::<webkit2gtk::WebView>() {
+            let Some(at) = page.window() else { return };
+            let mut event = gdk::Event::new(gdk::EventType::ButtonRelease);
+            event.set_device(Some(pointer));
+            // SAFETY: an event of this type is a GdkEventButton, which owns its window.
+            unsafe {
+                let e: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
+                let e = e.cast::<gdk::ffi::GdkEventButton>();
+                (*e).window = at.to_glib_full();
+                (*e).x = -1.0;
+                (*e).y = -1.0;
+                (*e).button = 1;
+                (*e).state = gdk::ffi::GDK_BUTTON1_MASK;
+            }
+            page.event(&event);
+        } else if let Some(inside) = widget.downcast_ref::<gtk::Container>() {
+            inside.children().iter().for_each(|w| released(w, pointer));
+        }
     }
 }
 

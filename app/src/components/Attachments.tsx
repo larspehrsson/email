@@ -208,6 +208,7 @@ function Chip(props: { messageId: number; a: Attachment; match?: boolean }) {
       aria-label={t(props.a.openable ? 'attachmentChips.openNamed' : 'attachmentChips.saveNamed', { name: props.a.name, size: fmtSize(props.a.size) })}
       title={tip()}
       onPointerDown={pressed}
+      onDragStart={(e) => e.preventDefault()}
       onClick={() => {
         if (dragged) dragged = false;
         else void runAttachment(props.messageId, props.a, 'open');
