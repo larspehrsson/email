@@ -151,11 +151,6 @@ html.phone .flyout .folder {
   min-height: 40px;
 }
 
-/* the list: no dot for unread mail (its bold text and colored time say so) */
-html.phone .row .unread-dot {
-  display: none;
-}
-
 /* the list pulled down (PullRefresh.tsx): a disc comes out from the list's top edge, over the rows */
 .pull {
   position: relative;

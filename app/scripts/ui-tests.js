@@ -16279,7 +16279,7 @@ describe('on a phone', () => {
     });
   }
 
-  test('in the list, a group\'s band starts at the screen\'s edge, and unread mail is bold, without a dot in the margin', async () => {
+  test('in the list, a group\'s band starts at the screen\'s edge, and unread mail is bold, a dot just before it', async () => {
     const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'android' });
     try {
       await listOnTop(page);
@@ -16290,10 +16290,11 @@ describe('on a phone', () => {
       const look = (which) =>
         row(which).evaluate((r) => {
           const from = r.querySelector('.row-from');
-          return { weight: getComputedStyle(from).fontWeight, time: getComputedStyle(r.querySelector('.row-date')).color, x: from.getBoundingClientRect().x, dot: r.querySelector('.unread-dot').getClientRects().length };
+          return { weight: getComputedStyle(from).fontWeight, time: getComputedStyle(r.querySelector('.row-date')).color, x: from.getBoundingClientRect().x, dot: r.querySelector('.unread-dot').getBoundingClientRect() };
         });
       const [unread, read] = [await look('.unread:not(.selected)'), await look(':not(.unread):not(.selected)')];
-      assert.equal(unread.dot, 0);
+      assert.deepEqual([unread.dot.width, unread.x - unread.dot.right, unread.dot.x > 0], [7, 5, true]);
+      assert.equal(read.dot.width, 0);
       assert.equal(unread.weight, '700');
       assert.notEqual(read.weight, '700');
       assert.notEqual(unread.time, read.time);
