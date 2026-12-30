@@ -189,6 +189,10 @@ html.phone .flyout .sidebar-top-btns {
 :where(html.phone) .act-btn.danger:hover:where(:not(:active)) {
   color: var(--text-2);
 }
+:where(html.phone) .chat-emoji-btn:hover:where(:not(:active, .on)) {
+  background: none;
+  color: var(--text-3);
+}
 
 /* room for a finger */
 html.phone .icon-btn {
@@ -606,6 +610,15 @@ html.phone .chat-box:has(.chat-pic-btn) textarea {
 html.phone .chat-files {
   padding-left: 54px;
   padding-right: 12px;
+}
+/* A bubble's three buttons fit in what the widest one leaves of the screen: past it, the last was
+   out of reach, and the chat scrolled sideways. */
+html.phone .chat-acts .card-acts {
+  gap: 0;
+}
+html.phone .chat-acts .act-btn {
+  width: min(40px, 7.5vw);
+  min-width: 0;
 }
 
 /* upright: the arrow and the buttons on one line, the subject, and under it how many messages,

@@ -16542,6 +16542,14 @@ describe('on a phone', () => {
       assert.equal(await page.locator('.cmp-att').count(), 0, 'not attached');
       await page.locator('.chat-pasted .addr-x').last().tap();
       // One that isn't a picture is said; the same one can be chosen again.
+      // (As a tap leaves it: hovered.)
+      const shade = () => page.locator('.chat-pic-btn').evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color]);
+      await box.hover();
+      await page.waitForTimeout(250);
+      const plain = await shade();
+      await page.locator('.chat-pic-btn').hover();
+      await page.waitForTimeout(250);
+      assert.deepEqual(await shade(), plain, 'no shade stays behind it');
       await choose([{ name: 'x.heic', mimeType: 'image/heic', buffer: Buffer.from('no') }]);
       await page.locator('.toast', { hasText: 'Choose a PNG, JPEG, GIF or WebP file' }).waitFor();
       await box.fill('Here it is');
@@ -16552,6 +16560,32 @@ describe('on a phone', () => {
       assert.equal((draft.html.match(/<img src="data:image\/png;base64,/g) ?? []).length, 1);
       assert.match(draft.html, /^<p>Here it is<\/p><p><img /);
       assert.equal((draft.attachments ?? []).length, 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a bubble\'s buttons are all on the screen, and a chat does not scroll sideways', async () => {
+    const { page, errors, close } = await openMail(true, 'Hannah Müller', '');
+    try {
+      await page.locator('.chat-switch').tap();
+      await page.locator('.chat-row .card-acts').first().waitFor({ state: 'attached' });
+      for (const width of [360, 412]) {
+        await page.setViewportSize({ width, height: 712 });
+        await page.waitForTimeout(400);
+        const at = await page.evaluate(() => {
+          const s = document.querySelector('.chat-scroll');
+          return { sideways: s.scrollWidth - s.clientWidth, rows: [...document.querySelectorAll('.chat-row')].map((r) => [r.classList.contains('mine'), ...[...r.querySelectorAll('.card-acts .act-btn')].map((b) => { const x = b.getBoundingClientRect(); return [Math.round(x.left), Math.round(x.right), Math.round(x.height)]; })]) };
+        });
+        assert.equal(at.sideways, 0, `${width}: ${JSON.stringify(at)}`);
+        assert.ok(at.rows.some(([mine]) => mine) && at.rows.some(([mine]) => !mine), 'one of each');
+        for (const [, ...buttons] of at.rows) assert.ok(buttons.length === 3 && buttons.every(([l, r, h]) => l >= 0 && r <= width && r - l >= 26 && h >= 32), `${width}: ${JSON.stringify(at.rows)}`);
+      }
+      // Tapped, a bubble shows them; the last one opens its menu.
+      await page.locator('.chat-row:not(.mine) .chat-bubble').last().tap({ position: { x: 20, y: 12 } });
+      await page.locator('.chat-row:not(.mine) .card-acts').last().getByRole('button', { name: 'More' }).tap();
+      await page.getByRole('menuitem').first().waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await close();
