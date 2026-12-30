@@ -13466,7 +13466,7 @@ describe('swiping a row sideways', () => {
       await trackpadTab(page);
       assert.equal(await page.evaluate(() => localStorage.getItem('ui.swipeLeft')), null, 'delete and read to begin with');
       // (A menu closes when anything scrolls: have its box in view first, and still.)
-      for (const [way, what] of [['Swipe left \\(right to left\\)', 'Nothing'], ['Swipe right \\(left to right\\)', 'Delete']]) {
+      for (const [way, what] of [['Swipe left', 'Nothing'], ['Swipe right', 'Delete']]) {
         const box = field(page, way).locator('.sel');
         await box.evaluate((el) => el.scrollIntoView({ block: 'center' }));
         await page.waitForTimeout(150);
@@ -13508,7 +13508,7 @@ describe('swiping a row sideways', () => {
       await trackpadTab(page);
       await page.getByLabel('Swipe a message in the list to act on it').uncheck();
       assert.equal(await page.evaluate(() => localStorage.getItem('ui.swipeOn')), 'false');
-      assert.equal(await field(page, 'Swipe left \\(right to left\\)').locator('.sel').isDisabled(), true, 'what is left of it is greyed');
+      assert.equal(await field(page, 'Swipe left').locator('.sel').isDisabled(), true, 'what is left of it is greyed');
       await page.keyboard.press('Escape');
       const { row, id } = await aRow(page);
       await swipe(page, row, 400);
