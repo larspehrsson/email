@@ -8,12 +8,13 @@ import { chatEnter, chatSends, GMAIL_LIMIT, QUOTE_STYLE, letGoChatDraft, reopen,
 import { MOD } from '../lib/shortcuts';
 import { onFileDropOn, pickFiles } from '../lib/windows';
 import { pastedPictures, scalePicture } from '../lib/pictures';
+import { phone } from '../lib/phone';
 import { dayLabel, fmtSize } from '../lib/format';
 import { accountMark, accounts, accountTitle, folderById } from '../state';
 import { accountLogo } from '../lib/accountLogos';
 import { t } from '../locales';
 import { showToast } from './Toast';
-import { ArrowUpIcon, CloseIcon, PaperclipIcon, SmileIcon } from './Icons';
+import { ArrowUpIcon, CloseIcon, ImageIcon, PaperclipIcon, SmileIcon } from './Icons';
 import { EmojiPicker } from './EmojiPicker';
 import { createEmojiSuggest } from './EmojiSuggest';
 import { namedEmoji, rememberEmoji } from '../lib/emoji';
@@ -582,21 +583,26 @@ export function ChatView(props: {
   };
   const filesBytes = () => files().reduce((n, f) => n + f.size, 0);
   const tooLarge = () => filesBytes() > GMAIL_LIMIT;
-  // Pictures pasted into the box (a screenshot, a picture copied from a page): in the reply under
-  // its text, as the compose window puts a pasted one in the message (not attached).
+  // Pictures pasted into the box (a screenshot, a picture copied from a page), or on a phone chosen
+  // with its button: in the reply under its text, as the compose window puts a pasted one in the
+  // message (not attached).
   const [pics, setPics] = createSignal<{ src: string; width: number; height: number }[]>([]);
+  const addPictures = (found: File[], unreadable: string) => {
+    for (const f of found) {
+      scalePicture(f, { max: 1600, budget: 900_000, showMax: 480 }).then(
+        (p) => setPics((cur) => [...cur, p]),
+        () => showToast({ kind: 'error', text: unreadable }),
+      );
+    }
+  };
   const onPaste = (e: ClipboardEvent) => {
     const found = pastedPictures(e.clipboardData);
     // (An edit is text only, #149.)
     if (!found.length || editing()) return;
     e.preventDefault();
-    for (const f of found) {
-      scalePicture(f, { max: 1600, budget: 900_000, showMax: 480 }).then(
-        (p) => setPics((cur) => [...cur, p]),
-        () => showToast({ kind: 'error', text: t('pictures.unreadable') }),
-      );
-    }
+    addPictures(found, t('pictures.unreadable'));
   };
+  let pictureInput!: HTMLInputElement;
   // Held from the first thing written to the box until it's empty again (sent, or cleared); a
   // draft put back brings back the one it held.
   const writing = () => !!draft().trim() || files().length > 0 || pics().length > 0;
@@ -1370,6 +1376,32 @@ export function ChatView(props: {
           />
           <suggest.List />
           <span class="chat-tools">
+            {/* (On a computer they're pasted. An edit is text only.) */}
+            <Show when={phone() && !editing()}>
+              <button
+                type="button"
+                class="chat-emoji-btn chat-attach-btn chat-pic-btn"
+                title={t('chat.insertPicture')}
+                aria-label={t('chat.insertPicture')}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pictureInput.click()}
+              >
+                <ImageIcon size={17} />
+              </button>
+              <input
+                ref={pictureInput}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={(e) => {
+                  const chosen = [...(e.currentTarget.files ?? [])];
+                  // (Emptied, so the same one can be chosen again.)
+                  e.currentTarget.value = '';
+                  addPictures(chosen, t('addressBook.photoUnreadable'));
+                }}
+              />
+            </Show>
             <button
               type="button"
               class="chat-emoji-btn chat-attach-btn"

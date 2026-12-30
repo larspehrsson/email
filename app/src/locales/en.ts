@@ -1357,6 +1357,8 @@ export const en = {
     subjectIs: 'Subject: {subject}',
     /** A picture in a chat, shown over the window (for screen readers). */
     picture: 'Picture',
+    /** The button in a chat's box, on a phone: it goes in the message, not attached. */
+    insertPicture: 'Insert a picture',
     /** Before the newest message in a chat's row: who wrote it. */
     lastFrom: '{name}:',
     noChats: 'No chats here. Turn on Chat in a conversation to find it here too: it stays where it is.',

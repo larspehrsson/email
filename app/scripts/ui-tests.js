@@ -16511,6 +16511,53 @@ describe('on a phone', () => {
     }
   });
 
+  test('a chat has a button for a picture: it goes in the message, not attached to it', async () => {
+    const { page, errors, close } = await openMail(true, 'Hannah Müller', '');
+    try {
+      await page.locator('.chat-switch').tap();
+      const box = page.locator('.chat-box textarea');
+      await box.waitFor();
+      await page.waitForTimeout(500);
+      // Beside the paperclip, all of it on the screen, and the text clear of the buttons.
+      const at = await page.evaluate(() => {
+        const r = (q) => { const b = document.querySelector(q).getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top }; };
+        const text = document.querySelector('.chat-box textarea');
+        return { pic: r('.chat-pic-btn'), clip: r('.chat-attach-btn:not(.chat-pic-btn)'), send: r('.chat-send'), textEnds: r('.chat-box textarea').right - parseFloat(getComputedStyle(text).paddingRight) };
+      });
+      assert.ok(at.pic.right <= at.clip.left + 1 && at.pic.top === at.clip.top && at.send.right <= 360 && at.textEnds <= at.pic.left, JSON.stringify(at));
+      const png = (w, h) => page.evaluate(([w, h]) => {
+        const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+        c.getContext('2d').fillRect(0, 0, w, h);
+        return c.toDataURL('image/png').split(',')[1];
+      }, [w, h]);
+      const files = [];
+      for (const [w, h] of [[40, 30], [20, 20]]) files.push({ name: `${w}.png`, mimeType: 'image/png', buffer: Buffer.from(await png(w, h), 'base64') });
+      const choose = async (what) => {
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Insert a picture' }).tap()]);
+        assert.ok(chooser.isMultiple());
+        await chooser.setFiles(what);
+      };
+      await choose(files);
+      await page.waitForFunction(() => document.querySelectorAll('.chat-pasted img').length === 2);
+      assert.equal(await page.locator('.cmp-att').count(), 0, 'not attached');
+      await page.locator('.chat-pasted .addr-x').last().tap();
+      // One that isn't a picture is said; the same one can be chosen again.
+      await choose([{ name: 'x.heic', mimeType: 'image/heic', buffer: Buffer.from('no') }]);
+      await page.locator('.toast', { hasText: 'Choose a PNG, JPEG, GIF or WebP file' }).waitFor();
+      await box.fill('Here it is');
+      await page.locator('.chat-send').tap();
+      await page.locator('.chat-pasted').waitFor({ state: 'detached' });
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > 0);
+      const draft = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing'))).pop().draft);
+      assert.equal((draft.html.match(/<img src="data:image\/png;base64,/g) ?? []).length, 1);
+      assert.match(draft.html, /^<p>Here it is<\/p><p><img /);
+      assert.equal((draft.attachments ?? []).length, 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('upright, a conversation says how many messages it has under its subject', async () => {
     const { page, errors, close } = await openMail(true, 'Hannah Müller', '');
     try {

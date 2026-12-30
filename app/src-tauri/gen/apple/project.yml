@@ -48,6 +48,8 @@ targets:
         # What's saved from a message shows in Files, under the app's name.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # Where a picture is chosen, the camera is offered too: without this, taking one ends the app.
+        NSCameraUsageDescription: To take a picture for a message, a contact or an account.
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:

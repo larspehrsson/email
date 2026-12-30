@@ -595,6 +595,19 @@ html.phone .act-btn {
 html.phone .reader-band.single .conv-count {
   visibility: hidden;
 }
+/* A chat's box has the button for a picture too: room for it from the margins. */
+html.phone .chat-box {
+  padding-left: 16px;
+  padding-right: 12px;
+}
+html.phone .chat-box:has(.chat-pic-btn) textarea {
+  padding-right: 100px;
+}
+html.phone .chat-files {
+  padding-left: 54px;
+  padding-right: 12px;
+}
+
 /* upright: the arrow and the buttons on one line, the subject, and under it how many messages,
    the tags and so on, when there's any of that to say */
 @media (max-width: 639px) {
