@@ -119,6 +119,9 @@ html.phone .contacts-card-layer {
       animation-timeline: --message-page;
       animation-range: var(--head-from, 0px) calc(var(--head-from, 0px) + var(--gone-by));
     }
+    html.phone .pane-reader.head-stays :is(.reader-band, .phone-back) {
+      animation: none;
+    }
     /* a finger on it scrolls the page it's part of (not on a button; and not while it's over the
        message's text, which a tap would go to) */
     html.phone .pane-reader:not(.head-over) :is(.reader-band, .phone-back) {

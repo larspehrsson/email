@@ -16547,7 +16547,7 @@ describe('on a phone', () => {
         const top = () => pane.evaluate((e) => e.scrollTop);
         // Upright there's room for both.
         await page.setViewportSize({ width: 360, height: 480 });
-        await drag(420, -200);
+        await drag(200, -150);
         assert.ok((await top()) > 30, `scrolled: ${await top()}`);
         assert.equal((await headShown(page)).band, true, 'upright it stays');
         await pane.evaluate((e) => (e.scrollTop = 0));
@@ -16558,16 +16558,17 @@ describe('on a phone', () => {
         /** From the band to the message's own header under it, and where the band and the arrow are. */
         const page1 = () => page.evaluate(() => {
           const y = (q) => document.querySelector(q).getBoundingClientRect();
-          return { gap: y('.card-msg, .reader-head').top - y('.reader-band').bottom, band: y('.reader-band').top, back: y('.phone-back').top };
+          return { gap: y('.card-msg, .reader-head').top - y('.reader-band').bottom, band: y('.reader-band').top, back: y('.phone-back').top, at: document.querySelector('.conv-scroll, .reader-scroll').scrollTop };
         });
         const { gap } = await page1();
         assert.ok(gap >= 0 && gap <= 13, `the message starts under the band (${gap})`);
 
         // With a finger on the message, in its frame: a little, and they have moved together.
         await drag(200, -45);
-        const [some, at] = [await page1(), await top()];
+        const some = await page1();
+        const { at } = some;
         assert.ok(at > 15 && at < 60, `a little: ${at}`);
-        for (const [what, off] of [['the message', some.gap - gap], ['the band', some.band + at], ['Back', some.back + at]]) assert.ok(Math.abs(off) < 1.5, `${what} moved with the page: ${JSON.stringify([some, at])}`);
+        for (const [what, off] of [['the message', some.gap - gap], ['the band', some.band + at], ['Back', some.back + at]]) assert.ok(Math.abs(off) < 1.5, `${what} moved with the page: ${JSON.stringify(some)}`);
 
         await drag(200, -150);
         assert.deepEqual(await headShown(page), ALL_AWAY);

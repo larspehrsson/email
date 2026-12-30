@@ -23,25 +23,32 @@ const FINGER = ['touchmove', 'wheel'];
 // ------------------------------------------------------------- over the open message
 
 let readingPane: HTMLElement | undefined;
-let scroller: HTMLElement | undefined;
 let last = 0;
-/** A finger has scrolled the message since it was opened. */
-let touched = false;
 let band = 0;
-/** Where the message's scrolling starts to take the band with it: its top; or, for one opened
- *  further down (a conversation, at its newest message), there, or it would open with nothing to
- *  go back by. */
+/** A finger has scrolled the message since it was opened. Until then the band stays, wherever the
+ *  app scrolls to (`head-stays`): a conversation opens at its newest message, and would have
+ *  nothing to go back by. */
+let touched = false;
+/** Where the message's scrolling takes the band with it from: its top, or, opened further down,
+ *  there, until it has gone. */
 let from = 0;
 function leavesFrom(y: number): void {
-  if (y === from) return;
   from = y;
   readingPane?.style.setProperty('--head-from', `${y}px`);
   readingPane?.classList.toggle('head-over', y > 0);
 }
+function opened(): void {
+  touched = false;
+  readingPane?.classList.add('head-stays');
+}
 
-/** A finger moving on a message's own document, whose touches the page doesn't get. */
+/** A finger moving on the message; or on its own document, whose touches the page doesn't get. */
 export function fingerMoved(): void {
+  if (touched) return;
   touched = true;
+  last = readingPane?.querySelector('.conv-scroll, .reader-scroll')?.scrollTop ?? 0;
+  leavesFrom(Math.max(0, last));
+  readingPane?.classList.remove('head-stays');
 }
 
 /** The pane messages are read in. */
@@ -52,22 +59,19 @@ export function watchReading(el: HTMLElement): void {
   const scrolled = (e: Event): void => {
     const pane = e.target as HTMLElement;
     if (!pane.matches('.conv-scroll, .reader-scroll')) return;
-    const before = last;
     const top = Math.max(0, pane.scrollTop);
-    scroller = pane;
+    if (!touched) return void el.classList.toggle('head-over', top > 0);
+    const before = last;
     last = top;
-    if (!touched) leavesFrom(top);
     // Gone, or at the top: from now on it's the message's top that has it.
-    else if (top === 0 || top >= from + band) leavesFrom(0);
+    if (from > 0 && (top === 0 || top >= from + band)) leavesFrom(0);
     // Scrolled up from where it opened, the band over it: it goes from where that ends.
     else if (top > before && before < from) leavesFrom(before);
   };
   el.addEventListener('scroll', scrolled, { capture: true, passive: true });
   // Opened again from the list, where it was left.
   createEffect(() => {
-    if (!reading()) return;
-    touched = false;
-    leavesFrom(scroller?.isConnected ? scroller.scrollTop : 0);
+    if (reading()) opened();
   });
 }
 
@@ -75,9 +79,7 @@ export function watchReading(el: HTMLElement): void {
  *  for each message opened. */
 export function watchBand(el: HTMLElement): void {
   if (!phone()) return;
-  touched = false;
-  last = 0;
-  leavesFrom(0);
+  opened();
   const ro = new ResizeObserver(() => {
     band = el.offsetHeight;
     document.documentElement.style.setProperty('--band-h', `${band}px`);
