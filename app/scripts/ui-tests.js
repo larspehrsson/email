@@ -1294,6 +1294,43 @@ describe('reader', () => {
         }
       });
 
+  for (const threaded of [false, true])
+    test(`a message wider than the reader follows the window: wider, it fills it; narrower, it scrolls sideways (${threaded ? 'conversations' : 'messages'})`, async () => {
+      const { page, errors, close } = await open({ threaded, query: '&picture' });
+      try {
+        const { height } = page.viewportSize();
+        await page.setViewportSize({ width: 1000, height });
+        await page.locator('.folder-layer .row', { hasText: 'a page of a fixed width' }).first().click();
+        await page.frameLocator('.card-frame').first().locator('h1', { hasText: 'Welcome home' }).waitFor();
+        await page.waitForTimeout(300);
+        const pane = () =>
+          page.evaluate(() => {
+            const s = document.querySelector('.conv-scroll, .reader-scroll');
+            const box = s.querySelector('.card-msg, .reader-page');
+            const cs = getComputedStyle(s);
+            return {
+              room: s.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+              width: box.getBoundingClientRect().width,
+              sideways: s.scrollWidth > s.clientWidth + 1,
+            };
+          });
+        const narrow = await pane();
+        assert.ok(narrow.room < 700 && narrow.width >= 700 && narrow.sideways, `wider than the pane: ${JSON.stringify(narrow)}`);
+        await page.setViewportSize({ width: 1700, height });
+        await page.waitForTimeout(300);
+        const wide = await pane();
+        assert.ok(wide.room > 760, `room for all of it: ${wide.room}`);
+        assert.ok(Math.abs(wide.width - wide.room) < 1 && !wide.sideways, `as wide as the pane: ${JSON.stringify(wide)}`);
+        await page.setViewportSize({ width: 1000, height });
+        await page.waitForTimeout(300);
+        const again = await pane();
+        assert.ok(again.room < 700 && again.width >= 700 && again.width < 710 && again.sideways, `as before: ${JSON.stringify(again)}`);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+
   test('in a conversation, a picture at its actual size widens its card; the pane scrolls sideways', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&picture' });
     try {
