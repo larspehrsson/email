@@ -86,7 +86,7 @@ import { openSource, SourceHost } from './components/SourceView';
 import { printConversation, printMessage, saveMessage } from './components/BodyMenu';
 import { DRAG, platform } from './lib/platform';
 import { backCloses, hideReader, phone, reading, showReader } from './lib/phone';
-import { headAway, listHeadAway, watchLists, watchReading } from './lib/headAway';
+import { listFootAway, watchLists, watchReading } from './lib/headAway';
 import { PhoneBackBar, PhoneCompose, PhoneTabs } from './components/PhoneBar';
 import { t } from './locales';
 
@@ -410,7 +410,7 @@ export function App() {
       <Match when={true}>
         <div
           class="app"
-          classList={{ 'rail-mode': sidebarMode() === 'rail', 'with-sender': senderPane() && !contacts() && !phone(), 'view-contacts': contacts(), 'view-mail': mainView() === 'mail', 'list-aside': listAside(), 'phone-reading': reading(), 'head-away': headAway(), 'list-away': listHeadAway() }}
+          classList={{ 'rail-mode': sidebarMode() === 'rail', 'with-sender': senderPane() && !contacts() && !phone(), 'view-contacts': contacts(), 'view-mail': mainView() === 'mail', 'list-aside': listAside(), 'phone-reading': reading(), 'list-foot-away': listFootAway() }}
           style={{ '--sidebar-w': `${sidebarMode() === 'rail' ? RAIL_W : sidebarW()}px`, '--list-w': `${listAside() ? 0 : listW()}px` }}
         >
           <div class="pane pane-sidebar">

@@ -70,7 +70,7 @@ import {
 } from '../state';
 import { platform } from '../lib/platform';
 import { phone } from '../lib/phone';
-import { listHeadAway, showListHead, sideways } from '../lib/headAway';
+import { showListFoot, sideways } from '../lib/headAway';
 import type { SwipeDoes } from '../lib/swipe';
 import { ChevronIcon, ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, ShieldAlertIcon, StarFilledIcon, TrashIcon } from './Icons';
 import { confirmDialog, useRowMenu, type ActionTarget } from './Actions';
@@ -520,7 +520,7 @@ export function MessageList(props: {
     // The header clicked stays where it is: in its place, or at the list's top with its group's
     // rows gone by (or pushed out by the next header, as much as it was).
     const y = headTop(g) - scrollEl.scrollTop;
-    const shown = Math.max(y, Math.min(listHeadAway() ? -under().top : 0, y + groupHeight(g) - GROUP_HEAD));
+    const shown = Math.max(y, Math.min(-under().top, y + groupHeight(g) - GROUP_HEAD));
     const next = new Set(collapsed());
     const close = !next.has(g.label);
     for (const x of all ? groups() : [g]) {
@@ -829,7 +829,7 @@ export function MessageList(props: {
     return a && b && b.index > a.index + 1 ? a.index : -1;
   });
 
-  showListHead();
+  showListFoot();
   {
     refreshGroups();
     // Periods move on at midnight.

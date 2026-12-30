@@ -16489,12 +16489,12 @@ describe('on a phone', () => {
   const ALL_AWAY = { band: false, back: false, strip: false, message: true };
 
   for (const threaded of [true, false])
-    test(`sideways, what's over a message goes as it's scrolled down, and is back once it's scrolled up a little (${threaded ? 'conversations' : 'messages'})`, async () => {
+    test(`sideways, what's over a message is one page with it: it scrolls away with it, and is back at its top (${threaded ? 'conversations' : 'messages'})`, async () => {
       const { page, errors, context, close } = await openMail(threaded, 'Your order #7372', '');
       try {
         // (From the upper part of the screen: turned, the test's browser scrolls for no finger lower down.)
         const f = await finger(page, context);
-        const drag = async (from, dy) => { await f.down(300, from); await f.to(0, dy); await f.up(); };
+        const drag = async (from, dy, x = 300) => { await f.down(x, from); await f.to(0, dy); await f.up(); };
         const pane = page.locator('.conv-scroll, .reader-scroll');
         const top = () => pane.evaluate((e) => e.scrollTop);
         // Upright there's room for both.
@@ -16502,56 +16502,55 @@ describe('on a phone', () => {
         await drag(450, -200);
         assert.ok((await top()) > 30, `scrolled: ${await top()}`);
         assert.equal((await headShown(page)).band, true, 'upright it stays');
+        await pane.evaluate((e) => (e.scrollTop = 0));
 
         await page.setViewportSize(SIDEWAYS);
-        await pane.evaluate((e) => (e.scrollTop = 0));
         const start = await headShown(page);
         assert.deepEqual([start.band, start.back], [true, true]);
-        const under = () => page.evaluate(() => document.querySelector('.card-msg, .reader-head').getBoundingClientRect().top - document.querySelector('.reader-band').getBoundingClientRect().bottom);
-        const gap = await under();
+        /** From the band to the message's own header under it, and where the band and the arrow are. */
+        const page1 = () => page.evaluate(() => {
+          const y = (q) => document.querySelector(q).getBoundingClientRect();
+          return { gap: y('.card-msg, .reader-head').top - y('.reader-band').bottom, band: y('.reader-band').top, back: y('.phone-back').top };
+        });
+        const { gap } = await page1();
         assert.ok(gap >= 0 && gap <= 13, `the message starts under the band (${gap})`);
 
-        // Scrolled by the app, as to a conversation's newest message: all there.
-        await page.waitForTimeout(300);
-        await pane.evaluate((e) => (e.scrollTop = 60));
-        assert.equal((await headShown(page)).band, true, 'scrolled by the app, it stays');
-        await pane.evaluate((e) => (e.scrollTop = 0));
+        // With a finger on the message, in its frame: a little, and they have moved together.
+        await drag(200, -45);
+        const [some, at] = [await page1(), await top()];
+        assert.ok(at > 15 && at < 60, `a little: ${at}`);
+        for (const [what, off] of [['the message', some.gap - gap], ['the band', some.band + at], ['Back', some.back + at]]) assert.ok(Math.abs(off) < 1.5, `${what} moved with the page: ${JSON.stringify([some, at])}`);
 
-        // With a finger on the message, in its frame. The message goes with the finger, and no further.
-        const before = await page.locator('.card-frame').evaluate((e) => e.getBoundingClientRect().top + e.closest('.conv-scroll, .reader-scroll').scrollTop);
         await drag(200, -150);
         assert.deepEqual(await headShown(page), ALL_AWAY);
-        const after = await page.locator('.card-frame').evaluate((e) => e.getBoundingClientRect().top + e.closest('.conv-scroll, .reader-scroll').scrollTop);
-        assert.ok(Math.abs(after - before) < 1, `it didn't move for it: ${before} → ${after}`);
-
-        const at = await top();
-        await drag(140, 40);
+        const far = await top();
+        await drag(100, 40);
+        assert.ok((await top()) < far && (await top()) > 90, `up a little: ${far} → ${await top()}`);
+        assert.deepEqual(await headShown(page), ALL_AWAY, 'it stays away until the top');
+        for (let i = 0; i < 20 && (await top()) > 0; i++) await drag(100, 100);
         const back = await headShown(page);
-        assert.ok((await top()) > 0 && (await top()) < at, 'only a little up');
-        assert.deepEqual([back.band, back.back], [true, true]);
+        assert.deepEqual([back.band, back.back, (await page1()).band, await top()], [true, true, 0, 0]);
 
-        // The sender out of sight behind it: its strip is under it.
-        await pane.evaluate((e) => {
-          const head = document.querySelector('.cm-head, .reader-head .reader-from, .reader-head');
-          e.scrollTop += head.getBoundingClientRect().bottom - document.querySelector('.reader-band').getBoundingClientRect().bottom + 10;
-        });
-        assert.equal((await headShown(page)).strip, true, "the sender's strip stands in for it");
-        const strip = await page.evaluate(() => [...document.querySelectorAll('.who-strip.on')][0].getBoundingClientRect().top - document.querySelector('.reader-band').getBoundingClientRect().bottom);
-        assert.ok(Math.abs(strip) < 1.5, `right under the band (${strip})`);
+        // A finger on the subject scrolls it all too; the buttons and Back are still for tapping.
+        await page.waitForTimeout(200);
+        const subject = await page.locator('.reader-subject').evaluate((e) => { const r = e.getBoundingClientRect(); return [r.left + 60, (r.top + r.bottom) / 2]; });
+        await drag(subject[1], -60, subject[0]);
+        assert.ok((await top()) > 20, `scrolled by its subject: ${await top()}`);
+        for (let i = 0; i < 5 && (await top()) > 0; i++) await drag(100, 100);
+        for (const button of ['.reader-band .act-btn', '.phone-back .icon-btn']) await page.locator(button).first().tap({ trial: true });
 
-        // Turned upright while it's away, it's there; and for the next one opened.
+        // Upright it's there, wherever that's scrolled to; and so it is for the next one opened.
         await drag(200, -150);
+        await drag(200, -100);
         assert.deepEqual(await headShown(page), ALL_AWAY);
         await page.setViewportSize(UPRIGHT);
         assert.equal((await headShown(page)).band, true);
         await page.setViewportSize(SIDEWAYS);
-        await drag(200, -100);
-        assert.deepEqual(await headShown(page), ALL_AWAY);
         await page.goBack();
         await page.waitForTimeout(300);
         await page.locator('.folder-layer .row:visible').nth(1).tap();
         const next = await headShown(page);
-        assert.deepEqual([next.band, next.back], [true, true]);
+        assert.deepEqual([next.band, next.back, (await page1()).band], [true, true, 0]);
         assert.deepEqual(errors, []);
       } finally {
         await close();
@@ -16559,7 +16558,7 @@ describe('on a phone', () => {
     });
 
   test('sideways, a conversation opens with its message under the band, not behind it', async () => {
-    const { page, errors, close } = await open({ threaded: true, viewport: SIDEWAYS, platform: 'android' });
+    const { page, errors, context, close } = await open({ threaded: true, viewport: SIDEWAYS, platform: 'android' });
     try {
       await page.locator('.folder-layer .row', { hasText: 'Hannah Müller' }).first().tap();
       await page.waitForTimeout(500);
@@ -16568,13 +16567,29 @@ describe('on a phone', () => {
         return { band: box('.reader-band').bottom, card: box('.card-msg.expanded').top, scrolled: document.querySelector('.conv-scroll').scrollTop };
       });
       assert.ok(where.scrolled > 0 && where.card >= where.band && where.card < where.band + 40, JSON.stringify(where));
+      // It scrolls away from there as from the top, and is at the top from then on.
+      const f = await finger(page, context);
+      const drag = async (from, dy) => { await f.down(300, from); await f.to(0, dy); await f.up(); await page.waitForTimeout(350); };
+      const now = () => page.evaluate(() => ({ band: document.querySelector('.reader-band').getBoundingClientRect().top, seen: getComputedStyle(document.querySelector('.reader-band')).visibility === 'visible', top: document.querySelector('.conv-scroll').scrollTop }));
+      await drag(100, 40);
+      const up = await now();
+      assert.ok(up.top < where.scrolled && up.band === 0, `scrolled up it's there: ${JSON.stringify(up)}`);
+      await drag(200, -45);
+      const some = await now();
+      assert.ok(some.top > up.top && Math.abs(some.band + (some.top - up.top)) < 1.5, `as far as the message: ${JSON.stringify([up, some])}`);
+      for (let i = 0; i < 3 && (await now()).seen; i++) await drag(200, -100);
+      assert.equal((await now()).seen, false);
+      await drag(100, 40);
+      assert.equal((await now()).seen, false, 'not for scrolling up a little');
+      for (let i = 0; i < 30 && (await now()).top > 0; i++) await drag(100, 100);
+      assert.deepEqual(await now(), { band: 0, seen: true, top: 0 });
       assert.deepEqual(errors, []);
     } finally {
       await close();
     }
   });
 
-  test('sideways, the search and the folder are on one line, and what is around the list goes as that is scrolled down', async () => {
+  test('sideways, the search and the folder are on one line, which scrolls with the list; what is along the bottom goes', async () => {
     const { page, errors, context, close } = await open({ threaded: true, query: '&many', viewport: SIDEWAYS, platform: 'android' });
     try {
       await page.locator('.folder-layer .row').first().waitFor();
@@ -16584,6 +16599,7 @@ describe('on a phone', () => {
       const around = async () => ({ search: (await box('.search-field')).seen, folder: (await box('.folder-layer .list-head')).seen, tabs: (await box('.phone-tabs')).seen, compose: (await box('.search-compose')).seen });
       const ALL = { search: true, folder: true, tabs: true, compose: true };
       const NONE = { search: false, folder: false, tabs: false, compose: false };
+      const FOOT = { search: false, folder: false, tabs: true, compose: true };
       const scroller = page.locator('.folder-layer .list-scroll');
       const top = () => scroller.evaluate((e) => e.scrollTop);
       /** The day at the list's top: where, and which. */
@@ -16599,10 +16615,11 @@ describe('on a phone', () => {
       assert.ok(tabs.top - band.bottom > 200, `room for the list: ${tabs.top - band.bottom}`);
       assert.ok((await box('.folder-layer .row')).top >= band.bottom, 'the first row is under it');
 
-      // Scrolled by the app it stays; with a finger it goes, and the rows go no further than the finger took them.
+      // The line goes as far as the rows do. (Scrolled by the app: what's along the bottom stays.)
       await scroller.evaluate((e) => (e.scrollTop = 40));
       await page.waitForTimeout(300);
-      assert.deepEqual(await around(), ALL, 'scrolled by the app');
+      assert.deepEqual(await around(), ALL);
+      assert.deepEqual([(await box('.folder-layer .list-head')).top, (await box('.search-field')).top - field.top, (await box('.phone-menu')).top < 0], [-40, -40, true]);
       await scroller.evaluate((e) => (e.scrollTop = 0));
       await page.waitForTimeout(300);
       const first = page.locator('.folder-layer .row').nth(4);
@@ -16629,16 +16646,21 @@ describe('on a phone', () => {
       await page.locator('.folder-layer .group-head', { hasText: folded }).first().locator('.group-fold').tap();
       await page.waitForTimeout(400);
       const still = await day();
-      assert.ok(still[1].startsWith(folded) && Math.abs(still[0] - ((await around()).folder ? 56 : 0)) <= 4, `the day folded is at the top: ${still}`);
+      assert.ok(still[1].startsWith(folded) && Math.abs(still[0]) <= 4, `the day folded is at the top: ${still}`);
       await page.locator('.folder-layer .group-head', { hasText: folded }).first().locator('.group-fold').tap();
       await page.waitForTimeout(400);
 
       await drag(200, -150);
       assert.deepEqual(await around(), NONE);
       await drag(140, 40);
-      assert.ok((await top()) > 0);
-      assert.deepEqual(await around(), ALL, 'scrolled up a little');
-      assert.equal((await day())[0], Math.round(band.bottom), 'the day is under the band');
+      assert.ok((await top()) > 60);
+      assert.deepEqual(await around(), FOOT, 'scrolled up a little');
+      assert.equal((await day())[0], 0, 'the day is still at the very top');
+      await page.waitForTimeout(300);
+      await scroller.evaluate((e) => (e.scrollTop = 0));
+      await page.waitForTimeout(300);
+      assert.deepEqual(await around(), ALL, 'at the top');
+      assert.ok((await day())[0] >= Math.round(band.bottom), 'the day is under the band');
 
       // Turned upright while it's away, it's there.
       await drag(200, -150);
@@ -16661,6 +16683,7 @@ describe('on a phone', () => {
       const ends = await page.evaluate(() => ({ row: Math.max(...[...document.querySelectorAll('.folder-layer .row')].map((e) => e.getBoundingClientRect().bottom)), tabs: document.querySelector('.phone-tabs').getBoundingClientRect().top }));
       assert.ok(ends.row <= ends.tabs && ends.row > ends.tabs - 20, JSON.stringify(ends));
 
+      await scroller.evaluate((e) => (e.scrollTop = 0));
       const field = () => page.locator('.search-field').evaluate((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; });
       const before = await field();
       await page.locator('.search-field input').tap();
