@@ -449,6 +449,8 @@ html.phone .modal-backdrop {
 }
 html.phone .modal-backdrop:has(> .modal.settings) {
   padding: 0;
+  /* under a message being written (60) and what the app says (70): both can come from Settings */
+  z-index: 55;
 }
 /* three buttons, a line each: the one to choose first, the one that throws away last */
 @media (max-width: 500px) {

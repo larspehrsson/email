@@ -9554,6 +9554,57 @@ describe('troubleshooting', () => {
       await close();
     }
   });
+
+  for (const [platform, button, said] of [
+    ['android', 'Save to Downloads', 'Saved email-log.zip to Downloads'],
+    ['ios', 'Save to Files', 'Saved email-log.zip to Files › Email'],
+  ]) {
+    test(`on a phone the log is saved as a file, and what it can't do isn't there (${platform})`, async () => {
+      const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform });
+      try {
+        await page.locator('.phone-tab', { hasText: 'Settings' }).tap();
+        await page.locator('.st-nav-item', { hasText: 'Troubleshooting' }).tap();
+        const save = page.locator('.st-field', { hasText: 'App log' }).getByRole('button', { name: button });
+        await save.waitFor();
+        for (const gone of ['Show file', 'Data folder', 'Developer tools']) assert.equal(await page.getByText(gone).count(), 0, gone);
+        await save.tap({ trial: true }); // (once the page has slid in)
+        const at = await save.boundingBox();
+        await save.tap();
+        // Said over Settings, where it can be tapped to see the file.
+        await page.locator('.toast', { hasText: said }).getByRole('button', { name: 'Show in folder' }).tap({ trial: true });
+        // One that couldn't be saved says why.
+        await page.evaluate(() => localStorage.setItem('mock.saveLogError', 'Couldn\'t save it: no space left'));
+        await save.tap();
+        await page.locator('.st-acct-msg.error', { hasText: 'no space left' }).waitFor();
+        assert.deepEqual(await save.boundingBox(), at, 'nothing moves');
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+  }
+
+  test('on a phone the log goes in a message, written over Settings, and Back is Settings again', async () => {
+    const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'android' });
+    try {
+      await page.locator('.phone-tab', { hasText: 'Settings' }).tap();
+      await page.locator('.st-nav-item', { hasText: 'Troubleshooting' }).tap();
+      await page.getByRole('button', { name: 'Send by email…' }).tap();
+      const message = page.locator('.phone-compose');
+      await message.locator('.cmp-att-name', { hasText: 'email-log.zip' }).waitFor();
+      assert.match(await message.locator('.cmp-to').textContent(), /John Doe|john\.doe@example\.com/, 'to yourself');
+      assert.equal(await message.locator('#cmp-subject').inputValue(), 'Email app log');
+      assert.match(await message.locator('.cmp-editor .ProseMirror').textContent(), /The log of Email .+ on Android is attached\./);
+      // (A real tap: it fails with something else on top.)
+      await message.locator('#cmp-subject').tap();
+      await page.goBack();
+      await message.waitFor({ state: 'detached' });
+      await page.getByRole('button', { name: 'Send by email…' }).tap({ trial: true });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe('updates', () => {

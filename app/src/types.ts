@@ -1149,6 +1149,8 @@ export interface CommandMap {
     ret: NextUnread | null;
   };
   show_log: { args: undefined; ret: void };
+  save_log: { args: undefined; ret: string };
+  log_to_send: { args: undefined; ret: string };
   send_message: { args: { request: SendRequest }; ret: SendQueued };
   cancel_send: { args: { id: number }; ret: unknown | null };
   unsent: { args: { id: number }; ret: Unsent | null };

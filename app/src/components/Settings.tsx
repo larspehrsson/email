@@ -43,6 +43,7 @@ import { SendAsGroup } from './SendAs';
 import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateAsks, updateStatus, updateWaiting, watchUpdateStatus } from '../lib/updates';
 import { AiSection } from './AiSettings';
 import { android, ios, platform } from '../lib/platform';
+import { mailLog, saveLog } from '../lib/logFile';
 import { backCloses, phone } from '../lib/phone';
 import { Modal } from './Modal';
 import { askAgain, askNewAccounts, setAskNewAccounts } from '../lib/onboarding';
@@ -1563,7 +1564,7 @@ function updateText(): string {
 function TroubleshootingSection() {
   const [version] = createResource(() => api.appVersion().catch(() => ''));
   const [msg, setMsg] = createSignal<string | null>(null);
-  const act = (f: () => Promise<void>) => () => void f().catch((e) => setMsg(errorMessage(e)));
+  const act = (f: () => Promise<void>) => () => void f().then(() => setMsg(null), (e) => setMsg(errorMessage(e)));
   return (
     <div class="st-body">
       <Field label={t('settings.troubleshooting.version')}>{version() ?? ''}</Field>
@@ -1601,25 +1602,41 @@ function TroubleshootingSection() {
       </Show>
       <Field label={t('settings.troubleshooting.log')}>
         <span class="st-muted">{t('settings.troubleshooting.logNote')}</span>
-        <button class="link-btn st-field-action" onClick={act(() => api.showLog())}>
-          {t('settings.troubleshooting.showFile')}
-        </button>
+        <Show
+          when={phone()}
+          fallback={
+            <button class="link-btn st-field-action" onClick={act(() => api.showLog())}>
+              {t('settings.troubleshooting.showFile')}
+            </button>
+          }
+        >
+          <button class="link-btn st-field-action" onClick={act(saveLog)}>
+            {t(ios ? 'attachmentChips.saveToFiles' : 'attachmentChips.saveToDownloads')}
+          </button>
+          <button class="link-btn st-field-action" onClick={act(mailLog)}>
+            {t('settings.troubleshooting.mailLog')}
+          </button>
+        </Show>
       </Field>
-      <Field label={t('settings.troubleshooting.dataFolder')}>
-        <span class="st-muted">{t('settings.troubleshooting.dataFolderNote')}</span>
-        <button class="link-btn st-field-action" onClick={act(() => api.showDataDir())}>
-          {t('settings.troubleshooting.showFolder')}
-        </button>
-      </Field>
-      <Field label={t('settings.troubleshooting.devtools')}>
-        <span class="st-muted">{t('settings.troubleshooting.devtoolsNote')}</span>
-        <button class="link-btn st-field-action" onClick={act(() => api.openDevtools(true))}>
-          {t('settings.troubleshooting.devtoolsMain')}
-        </button>
-        <button class="link-btn st-field-action" onClick={act(() => api.openDevtools(false))}>
-          {t('settings.troubleshooting.devtoolsSettings')}
-        </button>
-      </Field>
+      {/* Not on a phone: no other app sees into this one's folder, and it has no web inspector of
+          its own. */}
+      <Show when={!phone()}>
+        <Field label={t('settings.troubleshooting.dataFolder')}>
+          <span class="st-muted">{t('settings.troubleshooting.dataFolderNote')}</span>
+          <button class="link-btn st-field-action" onClick={act(() => api.showDataDir())}>
+            {t('settings.troubleshooting.showFolder')}
+          </button>
+        </Field>
+        <Field label={t('settings.troubleshooting.devtools')}>
+          <span class="st-muted">{t('settings.troubleshooting.devtoolsNote')}</span>
+          <button class="link-btn st-field-action" onClick={act(() => api.openDevtools(true))}>
+            {t('settings.troubleshooting.devtoolsMain')}
+          </button>
+          <button class="link-btn st-field-action" onClick={act(() => api.openDevtools(false))}>
+            {t('settings.troubleshooting.devtoolsSettings')}
+          </button>
+        </Field>
+      </Show>
       <Show when={msg()}>
         <p class="st-acct-msg error">{msg()}</p>
       </Show>

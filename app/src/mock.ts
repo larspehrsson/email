@@ -4372,6 +4372,16 @@ export function createMockBackend(): Backend {
     async show_log() {
       await sleep(3);
     },
+    async save_log() {
+      await sleep(3);
+      const refused = localStorage.getItem('mock.saveLogError');
+      if (refused) throw refused;
+      return 'Downloads/email-log.zip';
+    },
+    async log_to_send() {
+      await sleep(3);
+      return '/data/user/0/dev.mailclient.desktop/sent-logs/1/email-log.zip';
+    },
     async send_message({ request }) {
       // `mock.sendDelay` (ms) and `mock.sendError`: a slow core, and a message it won't take.
       await sleep(Number(localStorage.getItem('mock.sendDelay')) || 20);

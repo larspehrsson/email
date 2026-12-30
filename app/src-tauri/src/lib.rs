@@ -2782,6 +2782,35 @@ async fn show_log(app: tauri::AppHandle) -> Res<()> {
     app.opener().reveal_item_in_dir(&path).map_err(|e| e.to_string())
 }
 
+/// A copy of the log where saved attachments go: a phone's file manager can't be shown the app's
+/// own folder. Its path.
+#[tauri::command]
+async fn save_log(app: tauri::AppHandle) -> Res<String> {
+    save_download(&app, LOG_COPY, &zipped_log(&app)?)
+}
+
+/// A copy of the log to attach to a message: its path. In a folder of its own in the data folder,
+/// so a draft keeps it; those over a week old go.
+#[tauri::command]
+async fn log_to_send(app: tauri::AppHandle) -> Res<String> {
+    let data = zipped_log(&app)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("sent-logs");
+    mail_core::settings_file::remove_old(&root, now);
+    let path = root.join(now.to_string()).join(LOG_COPY);
+    std::fs::create_dir_all(path.with_file_name("")).and_then(|()| std::fs::write(&path, data)).map_err(|e| format!("Couldn't copy the log to {}: {e}", path.display()))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// A copy of the log, zipped: megabytes of text otherwise.
+const LOG_COPY: &str = "email-log.zip";
+
+fn zipped_log(app: &tauri::AppHandle) -> Res<Vec<u8>> {
+    let path = app.path().app_log_dir().map_err(|e| e.to_string())?.join(LOG_FILE);
+    // (.txt in it: a phone has an app that opens that.)
+    log_files::zipped(&path, "email-log.txt").map_err(|e| format!("Couldn't read the log ({}): {e}", path.display()))
+}
+
 /// `mailimg:` — a picture a message shows from a plain `http://` address, fetched here
 /// (`mail_core::icons::mail_image`) when the webview's upgrade of it to https failed. The
 /// reader asks for it only for a message allowed to load remote pictures (its frame's CSP
@@ -3138,6 +3167,8 @@ pub fn run() {
             locate_message,
             next_unread,
             show_log,
+            save_log,
+            log_to_send,
             send_message,
             reply_context,
             save_draft,

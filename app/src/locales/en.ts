@@ -350,6 +350,11 @@ export const en = {
       log: 'App log',
       logNote: 'Connections, sync, sending: what to look at when something misbehaves.',
       showFile: 'Show file',
+      /** On a phone, after Save to Downloads: a new message with the log attached; its subject and text. */
+      mailLog: 'Send by email…',
+      mailLogSubject: 'Email app log',
+      mailLogText: 'The log of Email {version} on {system} is attached.',
+      mailLogNoAccount: 'Add an account first: the log is sent from it.',
       dataFolder: 'Data folder',
       dataFolderNote: 'Where mail is stored on this computer.',
       showFolder: 'Show folder',
