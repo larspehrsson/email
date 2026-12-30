@@ -7,11 +7,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.icu.util.TimeZone
 import android.os.Build
+import android.provider.CalendarContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -34,10 +37,36 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
+import java.time.DateTimeException
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 @InvokeArg
 class FileArgs {
   lateinit var path: String
+}
+
+/** When an event starts or ends, as `InviteTime` in `invite.rs` has it. */
+@InvokeArg
+class TimeArgs {
+  var date: String? = null
+  var at: Long? = null
+  var local: String? = null
+  var zone: String? = null
+}
+
+@InvokeArg
+class EventArgs {
+  /** Add it; else the calendar at its time. */
+  var add: Boolean = true
+  var title: String = ""
+  var start: TimeArgs? = null
+  var end: TimeArgs? = null
+  var location: String? = null
+  var description: String? = null
+  var rule: String? = null
 }
 
 @InvokeArg
@@ -118,6 +147,60 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve()
     } catch (e: ActivityNotFoundException) {
       invoke.reject("no app on this phone opens this type of file")
+    } catch (e: Exception) {
+      invoke.reject(e.message ?: e.toString())
+    }
+  }
+
+  /** An hour of `day` that's on that day here and in UTC: calendar apps read a whole day either way. */
+  private fun during(day: LocalDate): Long {
+    val here = ZoneId.systemDefault().rules.getOffset(day.atTime(12, 0).toInstant(ZoneOffset.UTC)).totalSeconds
+    return day.atTime(12, 0).toInstant(ZoneOffset.UTC).toEpochMilli() - here * 500L
+  }
+
+  /** The moment of `t`; null for a zone nobody knows. */
+  private fun moment(t: TimeArgs?): Long? {
+    if (t == null) return null
+    t.at?.let { return it * 1000 }
+    t.date?.let { return during(LocalDate.parse(it)) }
+    val local = t.local ?: return null
+    return try {
+      // (Windows has names of its own for them.)
+      val zone = t.zone?.let { ZoneId.of(TimeZone.getIDForWindowsID(it, null) ?: it) } ?: ZoneId.systemDefault()
+      LocalDateTime.parse(local).atZone(zone).toInstant().toEpochMilli()
+    } catch (e: DateTimeException) {
+      null
+    }
+  }
+
+  /** An event in the phone's calendar app: a new one there, filled in, or the calendar at its time.
+   *  No guests: saving it would send them invitations. */
+  @Command
+  fun showEvent(invoke: Invoke) {
+    try {
+      val event = invoke.parseArgs(EventArgs::class.java)
+      val start = moment(event.start)
+      val intent =
+        if (event.add) {
+          Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI).apply {
+            putExtra(CalendarContract.Events.TITLE, event.title)
+            start?.let { putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, it) }
+            moment(event.end)?.let { putExtra(CalendarContract.EXTRA_EVENT_END_TIME, it) }
+            if (event.start?.date != null) putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, true)
+            event.location?.let { putExtra(CalendarContract.Events.EVENT_LOCATION, it) }
+            // (An intent has little room: a long text would stop it from being opened at all.)
+            event.description?.let { putExtra(CalendarContract.Events.DESCRIPTION, it.take(20_000)) }
+            event.rule?.let { putExtra(CalendarContract.Events.RRULE, it) }
+          }
+        } else {
+          val at = CalendarContract.CONTENT_URI.buildUpon().appendPath("time")
+          ContentUris.appendId(at, start ?: System.currentTimeMillis())
+          Intent(Intent.ACTION_VIEW, at.build())
+        }
+      activity.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      invoke.resolve(JSObject().put("shown", true))
+    } catch (e: ActivityNotFoundException) {
+      invoke.resolve(JSObject().put("shown", false))
     } catch (e: Exception) {
       invoke.reject(e.message ?: e.toString())
     }

@@ -911,6 +911,17 @@ async fn open_attachment(
     {
         return open_file_window(&app, id, &name);
     }
+    // An invitation: what it says, in the phone's calendar app. Without one that takes it, its file.
+    #[cfg(target_os = "android")]
+    if name.to_ascii_lowercase().ends_with(".ics")
+        && let Some(invite) = mail_core::invite::parse(&String::from_utf8_lossy(&data))
+    {
+        match phone::show_event(&app, &invite) {
+            Ok(true) => return Ok(()),
+            Ok(false) => tracing::info!("no calendar app takes an event: opening its file"),
+            Err(e) => tracing::warn!("showing an event in the calendar app: {e}"),
+        }
+    }
     let dir = make_opened_attachments_dir(&app)?.join(format!("{message_id}-{index}"));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(mail_core::mime::safe_file_name(&name));
@@ -922,7 +933,11 @@ async fn open_attachment(
     let opened = iphone::open_file(&app, &path);
     #[cfg(desktop)]
     let opened = app.opener().open_path(path.to_string_lossy(), None::<&str>);
-    opened.map_err(|e| format!("Couldn't open {name}: {e}"))
+    opened.map_err(|e| {
+        // (Its type, not its name: the log may be sent to somebody.)
+        tracing::warn!("opening an attachment (.{}): {e}", path.extension().unwrap_or_default().to_string_lossy());
+        format!("Couldn't open {name}: {e}")
+    })
 }
 
 /// An attachment dragged out of its message with the mouse, to a folder or another program (or a

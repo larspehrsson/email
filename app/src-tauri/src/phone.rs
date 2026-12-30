@@ -1,8 +1,10 @@
 //! What the app asks of Android itself, through a small plugin in the Android project
-//! (`gen/android/…/PhonePlugin.kt`): opening and saving files, installing an update, its clock
-//! setting, the default mail app, notifications, and running on while another app is in front.
+//! (`gen/android/…/PhonePlugin.kt`): opening and saving files, an event in the calendar app,
+//! installing an update, its clock setting, the default mail app, notifications, and running on
+//! while another app is in front.
 //! The page can't call it.
 
+use mail_core::invite::{Invite, InviteKind, InviteTime};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::plugin::{PluginHandle, TauriPlugin};
@@ -131,6 +133,37 @@ pub fn make_default_mail(app: &AppHandle) -> Result<(), String> {
 
 pub fn open_file(app: &AppHandle, path: &std::path::Path) -> Result<(), String> {
     ask(app, "openFile", FileArgs { path: &path.to_string_lossy() })
+}
+
+/// An event of an invitation, for the phone's calendar app: a new one filled in with what it says,
+/// to look over and save there; one that's off, or a guest's answer about it, the calendar at its
+/// time. (Not its .ics: a calendar app doesn't have to take those, and Google's refuses some.)
+/// False: no app on the phone takes it.
+pub fn show_event(app: &AppHandle, invite: &Invite) -> Result<bool, String> {
+    #[derive(Serialize)]
+    struct Event<'a> {
+        add: bool,
+        title: &'a str,
+        start: &'a Option<InviteTime>,
+        end: &'a Option<InviteTime>,
+        location: &'a Option<String>,
+        description: &'a Option<String>,
+        rule: Option<&'a str>,
+    }
+    #[derive(Deserialize)]
+    struct Shown {
+        shown: bool,
+    }
+    let event = Event {
+        add: matches!(invite.kind, InviteKind::Request | InviteKind::Event),
+        title: &invite.summary,
+        start: &invite.start,
+        end: &invite.end,
+        location: &invite.location,
+        description: &invite.description,
+        rule: invite.rule.as_deref().filter(|_| !invite.one_of_series),
+    };
+    ask::<Shown>(app, "showEvent", event).map(|s| s.shown)
 }
 
 /// Open Android's installer on a new version of the app, its signature checked (`updater`).
