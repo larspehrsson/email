@@ -750,8 +750,9 @@ jobs:
           # (The release job takes the older ones off, once latest.json names this one.)
           gh release upload latest "$RUNNER_TEMP"/out/*.apk* --clobber
 
-  # iPhone and iPad: built for the device, but not signed. An iPhone installs only what Apple's
-  # keys signed for it, so this .ipa has to be signed first (with an Apple developer account).
+  # iPhone: built for the device, but not signed. An iPhone installs only what Apple's keys
+  # signed for it, so this .ipa has to be signed first (with an Apple developer account).
+  # With the app's ID and a key set (docs/TESTFLIGHT.md), the same build also goes to TestFlight.
   # On Lars's own Mac, like the macOS build, and after the desktop's: they go first there.
   ios:
     needs: bundle
@@ -789,17 +790,25 @@ jobs:
           v="$FORK_VERSION.$GITHUB_RUN_NUMBER"
           node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('$f'));c.version='$v';fs.writeFileSync('$f',JSON.stringify(c,null,2)+'\n')"
           echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+          # To Apple the version stays $FORK_VERSION, and only the build number rises: each new
+          # version waits for a review, its later builds usually don't. (The app shows its own.)
+          plutil -create xml1 app/src-tauri/Info.ios.plist
+          plutil -insert CFBundleShortVersionString -string "$FORK_VERSION" app/src-tauri/Info.ios.plist
 
       - name: Build
         working-directory: app
         env:
+          # The app's ID with Apple, the fork's own: Richard's stays free.
+          BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
           MAIL_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || secrets.MAIL_GOOGLE_CLIENT_ID }}
           MAIL_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET || secrets.MAIL_GOOGLE_CLIENT_SECRET }}
         run: |
           # Tauri asks for Homebrew's xcodegen and CocoaPods.
           export PATH="$PATH:/opt/homebrew/bin"
           npm ci
-          npm run tauri -- ios build --target aarch64 --no-sign --ci
+          id=()
+          if [ -n "$BUNDLE_ID" ]; then id=(--config "{\"identifier\":\"$BUNDLE_ID\"}"); fi
+          npm run tauri -- ios build --target aarch64 --no-sign --ci "${id[@]}"
           mkdir -p "$RUNNER_TEMP/out"
           rm -f "$RUNNER_TEMP"/out/*
           mv src-tauri/gen/apple/build/arm64/Email.ipa "$RUNNER_TEMP/out/Email_${APP_VERSION}_ios_unsigned.ipa"
@@ -817,6 +826,40 @@ jobs:
         run: |
           # (The release job takes the older ones off.)
           gh release upload latest "$RUNNER_TEMP"/out/*.ipa --clobber
+
+      # The archive the build left, signed by Apple with a certificate it keeps itself (so there's
+      # none here, nor a keychain, which this runner's user couldn't use) and uploaded, in one go.
+      # A failure doesn't fail the release: the build is in the log, and can be run again.
+      - name: TestFlight
+        if: github.ref == 'refs/heads/release/current' && vars.IOS_BUNDLE_ID != ''
+        continue-on-error: true
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_KEY_ID }}
+          PRIVATE_KEY: ${{ secrets.APP_STORE_PRIVATE_KEY }}
+          ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEY_ID" ] || [ -z "$PRIVATE_KEY" ]; then echo "No App Store key: not uploaded"; exit 0; fi
+          # The team, from the Mac certificate's name: "Developer ID Application: … (TEAM)".
+          team=$(sed -nE 's/.*\(([A-Z0-9]{10})\)$/\1/p' <<<"$SIGNING_IDENTITY")
+          if [ -z "$team" ]; then echo "::error::No team in APPLE_SIGNING_IDENTITY"; exit 1; fi
+          archive=$(find app/src-tauri/gen/apple/build -maxdepth 1 -name '*.xcarchive' | head -1)
+          if [ -z "$archive" ]; then echo "::error::The build left no archive"; exit 1; fi
+          options="$RUNNER_TEMP/upload.plist"
+          key="$RUNNER_TEMP/AppStoreKey.p8"
+          trap 'rm -f "$key" "$options"' EXIT
+          (umask 077; printf '%s\n' "$PRIVATE_KEY" > "$key")
+          rm -f "$options"
+          plutil -create xml1 "$options"
+          plutil -insert method -string app-store-connect "$options"
+          plutil -insert destination -string upload "$options"
+          plutil -insert signingStyle -string automatic "$options"
+          plutil -insert teamID -string "$team" "$options"
+          plutil -insert manageAppVersionAndBuildNumber -bool NO "$options"
+          xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \
+            -exportPath "$RUNNER_TEMP/testflight" -allowProvisioningUpdates \
+            -authenticationKeyPath "$key" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
 
   # The "latest" tag and notes follow the commit just published.
   release:
