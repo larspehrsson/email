@@ -611,6 +611,15 @@ const PAGE_TALL_SAMPLE: QuoteSample = {
 <p class="under" style="font-size: 12px;">Acme Tickets, 1 Example Street</p>`,
 };
 
+const FIXED_WIDTH_SAMPLE: QuoteSample = {
+  // A newsletter laid out at a fixed width, wider than a narrow reader or a phone.
+  label: '(n) a page of a fixed width',
+  from: { name: 'Acme Homes', addr: 'news@acme-homes.example.com' },
+  html: `<style>body { margin: 0; padding: 0; }</style>
+<table class="fixed" width="700" cellpadding="0" cellspacing="0" style="width: 700px; min-width: 700px;" bgcolor="#f7f5ef"><tr><td style="padding: 32px;">
+<h1 style="font-size: 24px;">Welcome home</h1><p>Three houses near you are open this Saturday.</p></td></tr></table>`,
+};
+
 const QUOTE_SAMPLES: QuoteSample[] = [
   {
     label: '(a) Thunderbird top-post',
@@ -704,6 +713,7 @@ Zoe
   SIDEWAYS_SAMPLE,
   WINDOW_TALL_SAMPLE,
   PAGE_TALL_SAMPLE,
+  FIXED_WIDTH_SAMPLE,
   {
     // A reply on top, the quote, and the sender's signature block under the quote (#20).
     label: '(j) Gmail top-post, signature under the quote',
@@ -2353,7 +2363,7 @@ export function createMockBackend(): Backend {
       const free = list.filter((m, i) => i >= 6 && !threads.has(threadOf(m)) && meta.get(m.id)?.kind === 'person');
       // (In the demo, `?picture` and `?quotes` ask for them.)
       const ask = new URLSearchParams(location.search);
-      const samples = demo ? (ask.has('quotes') ? QUOTE_SAMPLES : ask.has('picture') ? [PICTURE_SAMPLE, FULL_WIDTH_SAMPLE, SIDEWAYS_SAMPLE, WINDOW_TALL_SAMPLE, PAGE_TALL_SAMPLE] : []) : QUOTE_SAMPLES;
+      const samples = demo ? (ask.has('quotes') ? QUOTE_SAMPLES : ask.has('picture') ? [PICTURE_SAMPLE, FULL_WIDTH_SAMPLE, SIDEWAYS_SAMPLE, WINDOW_TALL_SAMPLE, PAGE_TALL_SAMPLE, FIXED_WIDTH_SAMPLE] : []) : QUOTE_SAMPLES;
       samples.forEach((qs, i) => {
         const m = free[i];
         if (!m) return;
