@@ -1090,9 +1090,9 @@ html.ios.keyboard .search-compose {
     html.phone .view-mail .list-layer:not(.hidden) .list-scroll {
       scroll-timeline: --list-page block;
     }
-    /* (not the search bar itself: the new message's button in it is placed in the screen, which a
-       transform would change) */
-    html.phone .view-mail :is(.phone-menu, .search-field, .list-head, .filter-bar) {
+    /* (what's in the search bar, not the bar itself: the new message's button in it is placed in the
+       screen, which a transform would change) */
+    html.phone .view-mail :is(.search-bar > :not(.search-compose), .list-head, .filter-bar) {
       --gone-by: var(--list-under, var(--list-top));
       animation: with-the-page 1ms linear both;
       animation-timeline: --list-page;

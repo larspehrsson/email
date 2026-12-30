@@ -16677,6 +16677,8 @@ describe('on a phone', () => {
       const id = await first.getAttribute('data-id');
       await drag(200, -150);
       assert.deepEqual(await around(), NONE);
+      const left = await page.locator('.search-bar > *').evaluateAll((all) => all.filter((e) => getComputedStyle(e).visibility === 'visible' && e.getBoundingClientRect().bottom > 0 && e.getBoundingClientRect().top < innerHeight).map((e) => e.className));
+      assert.deepEqual(left, [], 'none of the search line stays over the rows');
       const row = page.locator(`.folder-layer .row[data-id="${id}"]`);
       assert.ok(Math.abs((await row.evaluate((e) => e.getBoundingClientRect().top)) + (await top()) - before) < 1, 'the rows did not move for it');
       assert.equal((await day())[0], 0, 'the day is at the very top');
