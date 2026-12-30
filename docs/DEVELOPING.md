@@ -408,7 +408,7 @@ The phone's version above, on an iPhone. Tried in the simulator only. The fork's
 
 - Works: accounts with a password or Microsoft's sign-in, reading, writing and sending, attachments (iOS shows them, and saves them in the app's folder in Files), notifications while the app runs.
 - Not there: new mail while the app isn't in front (below), updating itself, AI apps, opening `mailto:` links, a Save As that asks where, zooming with two fingers.
-- Not tried: a real iPhone, an iPad's layout, signing in with Google.
+- Not tried: a real iPhone, signing in with Google. An iPad runs it at an iPhone's size.
 
 Building needs Xcode with an iOS simulator, `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`, and CocoaPods, `xcodegen` and `libimobiledevice`, which Tauri asks for:
 
@@ -420,6 +420,8 @@ xcrun simctl launch booted dev.mailclient.desktop
 ```
 
 A real iPhone needs an Apple developer team to sign for it (`APPLE_DEVELOPMENT_TEAM`, or `bundle.iOS.developmentTeam`); none is set.
+
+To let others try it on theirs, CI can send each release's build to TestFlight: see [TESTFLIGHT.md](TESTFLIGHT.md).
 
 The Xcode project in `app/src-tauri/gen/apple` is made from its `project.yml` (`tauri ios init`, then edited, so it's kept in git): change that file, not the project. What's asked of iOS itself is in `src/iphone.rs`, in Rust; the page can't call it.
 

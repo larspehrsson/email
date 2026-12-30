@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		08438D6083C52DC4601537AA /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F96F317F2CEACDE023DB2FFE /* UIKit.framework */; };
 		38F4DD6D7D386779BEECB4A6 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 60F329705D5E0D4ABCC5F241 /* SystemConfiguration.framework */; };
+		51D0D7AFA7A22E73E9213E4D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F28DBCCAAEDD589E4FFA92B9 /* PrivacyInfo.xcprivacy */; };
 		5C6A7E881CB86D333C0B3675 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 565A6B3FA6444AA00BDE3B51 /* main.mm */; };
 		5CFB97D678F55B2B3C0C0F6D /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5C9EA5CBC277580B686C79C2 /* MetalKit.framework */; };
 		7A4AA29C5A2FF68AA56EC9AA /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = EE2F34E55656DC8EDA413E08 /* libapp.a */; };
@@ -33,6 +34,8 @@
 		403B08290DB82D60C1A6E95C /* mail-app_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "mail-app_iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		4AAF86B9A4AF87ECC9677FDD /* updater.rs */ = {isa = PBXFileReference; path = updater.rs; sourceTree = "<group>"; };
 		4CE82196E9B9C24AC3E3BBCA /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
+		50A474CE08720B43C33C92DD /* android_updater.rs */ = {isa = PBXFileReference; path = android_updater.rs; sourceTree = "<group>"; };
+		516EAB8565B7971C9191A21E /* dock.rs */ = {isa = PBXFileReference; path = dock.rs; sourceTree = "<group>"; };
 		565A6B3FA6444AA00BDE3B51 /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
 		5C9EA5CBC277580B686C79C2 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		60F329705D5E0D4ABCC5F241 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
@@ -48,10 +51,12 @@
 		A75EFAC306BD68DF783675E4 /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
 		B5F5E5A09428E4D2444B9B40 /* login_item.rs */ = {isa = PBXFileReference; path = login_item.rs; sourceTree = "<group>"; };
 		BCAF6DA4C8852566AAF779F4 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+		D28AF35C0D1B25928CF4C435 /* drag_out.rs */ = {isa = PBXFileReference; path = drag_out.rs; sourceTree = "<group>"; };
 		E309DE82FAB1C55DB3D9913B /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		E73F142E266782E37588E0D1 /* phone.rs */ = {isa = PBXFileReference; path = phone.rs; sourceTree = "<group>"; };
 		ECD22EE689883483AADBA4A3 /* login_portal.rs */ = {isa = PBXFileReference; path = login_portal.rs; sourceTree = "<group>"; };
 		EE2F34E55656DC8EDA413E08 /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
+		F28DBCCAAEDD589E4FFA92B9 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		F96F317F2CEACDE023DB2FFE /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
 		F9D0901CFCFAA2623D2A9C06 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -111,6 +116,7 @@
 		75352F551DE7C099DE4314DB /* mobile */ = {
 			isa = PBXGroup;
 			children = (
+				50A474CE08720B43C33C92DD /* android_updater.rs */,
 				4AAF86B9A4AF87ECC9677FDD /* updater.rs */,
 			);
 			path = mobile;
@@ -121,6 +127,8 @@
 			children = (
 				A2D903BD0EEF6597FDCEFD8D /* clock.rs */,
 				85B88B498ADB68B5E92FAC2A /* default_mail.rs */,
+				516EAB8565B7971C9191A21E /* dock.rs */,
+				D28AF35C0D1B25928CF4C435 /* drag_out.rs */,
 				95B35EBAC0ED20083EFD671C /* iphone.rs */,
 				7BFF9B87D7F4566856FB9609 /* lib.rs */,
 				03B9C587D83748517F280628 /* log_files.rs */,
@@ -159,6 +167,7 @@
 			children = (
 				F9D0901CFCFAA2623D2A9C06 /* Info.plist */,
 				1ECE6CAC5948F2AD293C04F0 /* mail-app_iOS.entitlements */,
+				F28DBCCAAEDD589E4FFA92B9 /* PrivacyInfo.xcprivacy */,
 			);
 			path = "mail-app_iOS";
 			sourceTree = "<group>";
@@ -184,20 +193,6 @@
 				950EE9D851850ACAF0F93D23 /* Frameworks */,
 				371919D038C2F7EDBA41D624 /* Products */,
 			);
-			sourceTree = "<group>";
-		};
-		"TEMP_010E2E6E-3FBC-4E41-9F02-C8FCF26023DF" /* arm64 */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = arm64;
-			sourceTree = "<group>";
-		};
-		"TEMP_C1D310E0-F135-4856-9038-BCBC30B9EC5C" /* x86_64 */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = x86_64;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -260,6 +255,7 @@
 			files = (
 				EBCEC2E608094992B5807277 /* Assets.xcassets in Resources */,
 				9EF6C5056419D8FB00F37288 /* LaunchScreen.storyboard in Resources */,
+				51D0D7AFA7A22E73E9213E4D /* PrivacyInfo.xcprivacy in Resources */,
 				D019239D6E4E98E21D0AF7ED /* assets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -326,9 +322,9 @@
 				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.mailclient.desktop;
-				PRODUCT_NAME = "Email";
+				PRODUCT_NAME = Email;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALID_ARCHS = arm64;
 			};
 			name = debug;
@@ -476,9 +472,9 @@
 				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.mailclient.desktop;
-				PRODUCT_NAME = "Email";
+				PRODUCT_NAME = Email;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALID_ARCHS = arm64;
 			};
 			name = release;

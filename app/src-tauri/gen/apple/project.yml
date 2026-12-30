@@ -71,6 +71,9 @@ targets:
         RUST_LOG: info
     settings:
       base:
+        # iPhones only for now (an iPad runs it at an iPhone's size): its layout was never tried on
+        # an iPad, and one that's offered for it can't be taken back in the App Store.
+        TARGETED_DEVICE_FAMILY: "1"
         ENABLE_BITCODE: false
         ARCHS: [arm64]
         VALID_ARCHS: arm64 
