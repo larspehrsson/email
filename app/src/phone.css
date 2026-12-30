@@ -588,25 +588,41 @@ html.phone .act-btn {
   width: 40px;
   height: 40px;
 }
+/* (one message: its count says nothing) */
+html.phone .reader-band.single .conv-count {
+  visibility: hidden;
+}
+/* upright: the arrow and the buttons on one line, the subject, and under it how many messages,
+   the tags and so on, when there's any of that to say */
 @media (max-width: 639px) {
+  html.phone .reader-band {
+    display: flex;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 0 8px;
+  }
   html.phone .reader-band .conv-meta,
   html.phone .reader-band .band-meta {
-    height: 88px;
-    flex-wrap: wrap;
-    align-content: flex-start;
-    /* (the buttons start under the arrow) */
-    overflow: visible;
+    display: contents;
   }
-  html.phone .reader-band .conv-meta > :not(.act-bar),
-  html.phone .reader-band .band-meta > :not(.act-bar) {
-    height: 48px;
-    align-items: center;
-    line-height: 48px;
+  html.phone .reader-band .conv-meta > *,
+  html.phone .reader-band .band-meta > * {
+    order: 1;
+    min-height: 22px;
+  }
+  html.phone .reader-band .conv-title,
+  html.phone .reader-band .band-title {
+    flex: 0 0 100%;
+  }
+  html.phone .reader-band.single .conv-count {
+    display: none;
   }
   html.phone .reader-band .act-bar {
-    flex: none;
-    width: calc(100% + 36px);
-    margin-left: -36px;
+    order: -1;
+    flex: 0 0 calc(100% - 26px);
+    min-width: 0;
+    height: 48px;
+    margin: 0 -8px 0 34px;
     padding-left: 0;
     justify-content: space-between;
     gap: 0;
@@ -614,6 +630,24 @@ html.phone .act-btn {
   html.phone .reader-band .act-btn {
     flex: 0 1 40px;
     min-width: 0;
+  }
+  /* (room for all of them on a narrow one) */
+  @media (max-width: 379px) {
+    html.phone .reader-band .act-bar {
+      flex-basis: calc(100% - 20px);
+      margin-left: 28px;
+    }
+    html.phone .reader-band .act-sep {
+      display: none;
+    }
+  }
+  /* (its picture and the switch say it) */
+  html.phone .chat-switch-name {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  html.phone .reader-band .reader-subject {
+    -webkit-line-clamp: 3;
   }
 }
 html.phone .reader-band .conv-title,
@@ -724,8 +758,58 @@ html.phone .cm-head .unsub-slot {
   line-height: 19px;
 }
 /* (it's known with the recipients: they don't move for it) */
-html.phone .cm-head:has(.unsub-btn:not(.off)) .recips {
-  padding-right: 104px;
+html.phone .cm-head:has(.unsub-btn:not(.off)) .recips-names {
+  max-width: calc(100% - 16px - 104px);
+}
+/* all of them: only their first line makes room for it */
+html.phone .cm-head:has(.unsub-btn:not(.off)) .recips-all::before {
+  content: '';
+  float: right;
+  width: 88px;
+  height: 19px;
+}
+/* who it's to, on one line, and all of that at a tap */
+.recips-phone {
+  display: flex;
+  align-items: flex-start;
+  line-height: 19px;
+}
+/* (a tap on it isn't one on the header, whose own buttons would come over the date) */
+html.phone .cm-head:has(.recips-phone:is(:hover, :focus)) {
+  background: none;
+}
+html.phone .cm-head:has(.recips-phone:is(:hover, :focus)) .card-acts:not(:has([aria-expanded='true'])) {
+  opacity: 0;
+  pointer-events: none;
+}
+.recips-names {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recips-all {
+  flex: 1;
+  min-width: 0;
+}
+/* (an address on a line of its own before it's cut in two) */
+.recips-all .recip-addr {
+  display: inline-block;
+  max-width: 100%;
+}
+.recips-chevron {
+  flex: none;
+  margin: 4px 0 0 4px;
+  color: var(--text-3);
+  transform: rotate(90deg);
+}
+.recips-phone.open .recips-chevron {
+  align-self: flex-end;
+  margin-bottom: 3px;
+  transform: rotate(-90deg);
+}
+.recips-names .recips-label.next {
+  margin-left: 7px;
 }
 /* a message too wide for the screen is shown smaller (AutoHeightFrame.tsx) */
 html.phone .card-frame-wrap {

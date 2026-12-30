@@ -21,7 +21,7 @@ import { HeaderActions, type ActionTarget } from './Actions';
 import { pendingSnooze } from './Snooze';
 import { searchTag, TagChips } from './Tags';
 import { runAction } from '../lib/actions';
-import { ForwardIcon, ImageIcon, MailIcon, PaperclipIcon, ReplyIcon } from './Icons';
+import { ChevronIcon, ForwardIcon, ImageIcon, MailIcon, PaperclipIcon, ReplyIcon } from './Icons';
 import { InviteCard } from './InviteCard';
 import { ScheduledBanner, UnsentBanner } from './Unsent';
 import { SettingsBanner, SETTINGS_ATTACHMENT } from './SettingsImport';
@@ -133,10 +133,11 @@ import { Avatar } from './Avatar';
  *  so the sender never stands alone. */
 export function Recipients(props: { to: Addr[]; cc: Addr[]; bcc?: Addr[]; known: boolean }) {
   const none = () => props.known && props.to.length === 0 && props.cc.length === 0;
-  return (
+  const [open, setOpen] = createSignal(false);
+  const all = () => (
     <>
-      <AddrList label={t('messageReader.to')} list={props.to} />
-      <AddrList label={t('messageReader.cc')} list={props.cc} />
+      <AddrList label={t('messageReader.to')} list={props.to} addresses={phone()} />
+      <AddrList label={t('messageReader.cc')} list={props.cc} addresses={phone()} />
       <Show when={none()}>
         <Show
           when={(props.bcc ?? []).length > 0}
@@ -147,10 +148,60 @@ export function Recipients(props: { to: Addr[]; cc: Addr[]; bcc?: Addr[]; known:
             </div>
           }
         >
-          <AddrList label={t('messageReader.bcc')} list={props.bcc!} />
+          <AddrList label={t('messageReader.bcc')} list={props.bcc!} addresses={phone()} />
         </Show>
       </Show>
     </>
+  );
+  if (!phone()) return all();
+  // On a phone their names, on one line; a tap shows them all with their addresses, and another the
+  // line again.
+  const lists = () =>
+    [
+      { label: t('messageReader.to'), list: props.to },
+      { label: t('messageReader.cc'), list: props.cc },
+      { label: t('messageReader.bcc'), list: none() ? (props.bcc ?? []) : [] },
+    ].filter((x) => x.list.length > 0);
+  // (In a conversation card, a tap on the header collapses the message: not this one.)
+  const toggle = (e: Event) => {
+    e.stopPropagation();
+    setOpen(!open());
+  };
+  return (
+    <Show when={lists().length > 0} fallback={all()}>
+      <div
+        class="recips-phone"
+        classList={{ open: open() }}
+        role="button"
+        tabIndex={0}
+        aria-expanded={open()}
+        onClick={toggle}
+        onKeyDown={(e) => {
+          if ((e.key !== 'Enter' && e.key !== ' ') || e.target !== e.currentTarget) return;
+          e.preventDefault();
+          toggle(e);
+        }}
+      >
+        <Show
+          when={open()}
+          fallback={
+            <span class="recips-names">
+              <For each={lists()}>
+                {(x, i) => (
+                  <>
+                    <span class="recips-label" classList={{ next: i() > 0 }}>{x.label}</span>
+                    {x.list.map((a) => a.name || a.addr).join(', ')}
+                  </>
+                )}
+              </For>
+            </span>
+          }
+        >
+          <div class="recips-all">{all()}</div>
+        </Show>
+        <ChevronIcon size={12} class="icon recips-chevron" />
+      </div>
+    </Show>
   );
 }
 
@@ -158,7 +209,8 @@ export function Recipients(props: { to: Addr[]; cc: Addr[]; bcc?: Addr[]; known:
 const ADDR_FOLD = 5;
 const ADDR_SHOWN = 3;
 
-export function AddrList(props: { label: string; list: Addr[] }) {
+/** `addresses`: each with its address, whatever Settings › Addresses says. */
+export function AddrList(props: { label: string; list: Addr[]; addresses?: boolean }) {
   const [open, setOpen] = createSignal(false);
   const folds = () => props.list.length > ADDR_FOLD;
   const shown = () => (folds() && !open() ? props.list.slice(0, ADDR_SHOWN) : props.list);
@@ -177,7 +229,7 @@ export function AddrList(props: { label: string; list: Addr[] }) {
               <span class="recip" title={a.addr} onContextMenu={(e) => addressMenu(e, a)}>
                 {a.name || a.addr}
                 {/* With Settings › Addresses on: the address after the name, grey as the sender's. */}
-                <Show when={a.name && showRecipientAddresses()}>
+                <Show when={a.name && (props.addresses || showRecipientAddresses())}>
                   {' '}
                   <span class="recip-addr">&lt;{a.addr}&gt;</span>
                 </Show>

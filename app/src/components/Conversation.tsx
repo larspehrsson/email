@@ -790,7 +790,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   return (
     <div class="conv-view">
       {/* Subject stays put; only the cards below scroll. */}
-      <header class="conv-head reader-band" data-tauri-drag-region={DRAG} ref={watchBand}>
+      <header class="conv-head reader-band" classList={{ single: thread.messageCount <= 1 }} data-tauri-drag-region={DRAG} ref={watchBand}>
         {/* The subject, and the switch to see the conversation as a chat (#131) on its right. A
             chat's can be the user's own name for it. */}
         <div class="conv-title" data-tauri-drag-region={DRAG}>
@@ -811,7 +811,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
             onClick={() => void setChat(!chat())}
           >
             <ChatIcon size={15} />
-            <span>{t('chat.switch')}</span>
+            <span class="chat-switch-name">{t('chat.switch')}</span>
             <span class="chat-track" aria-hidden="true" />
           </button>
         </div>

@@ -16477,6 +16477,54 @@ describe('on a phone', () => {
     }
   });
 
+  test('upright, the arrow and the buttons are on one line, and who it is to on one: a tap shows them all, with their addresses', async () => {
+    const { page, errors, close } = await openMail(true, 'Your order #7372', '');
+    try {
+      const at = (q) => page.locator(q).first().evaluate((e) => { const r = e.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; });
+      const [back, bar, subject, chat] = [await at('.phone-back .icon-btn'), await at('.act-bar'), await at('.reader-subject'), await at('.chat-switch')];
+      const mid = (r) => (r.top + r.bottom) / 2;
+      assert.ok(Math.abs(mid(back) - mid(bar)) <= 4 && bar.left >= back.right - 2, `one line: ${JSON.stringify([back, bar])}`);
+      assert.ok(subject.top >= bar.bottom && subject.left < 20 && Math.abs(mid(subject) - mid(chat)) < 2, 'the subject under it, the chat switch beside that');
+      const buttons = await page.locator('.act-bar .act-btn').evaluateAll((all) => all.map((b) => b.getBoundingClientRect().right));
+      assert.ok(buttons.length > 9 && Math.max(...buttons) <= 360, `all on the screen: ${buttons}`);
+      assert.equal(await page.locator('.conv-count').isVisible(), false, 'one message: not counted');
+      assert.equal(await page.getByRole('switch', { name: 'Chat' }).count(), 1, 'the switch still has its name');
+
+      const who = page.locator('.recips-phone').first();
+      const names = () => who.evaluate((e) => ({ text: e.innerText.replace(/\s+/g, ' '), lines: Math.round(e.offsetHeight / 19) }));
+      const closed = await names();
+      assert.ok(closed.lines === 1 && /John Doe.*Cc ?Olivia Brooks, Jane Doe/.test(closed.text) && !closed.text.includes('@'), JSON.stringify(closed));
+      const [from, line] = [await at('.reader-from-line'), await at('.recips-phone')];
+      await who.tap();
+      await page.locator('.recips-all').waitFor();
+      const all = await names();
+      assert.ok(all.lines > 1 && all.text.includes('<john.doe@example.com>') && all.text.includes('<jane.doe@example.net>'), JSON.stringify(all));
+      assert.deepEqual([(await at('.reader-from-line')).top, (await at('.recips-phone')).top], [from.top, line.top], 'what was tapped stays where it is');
+      assert.equal(await page.locator('.card-msg.expanded').count(), 1, 'the message stays open');
+      assert.equal(await page.locator('.cm-head .card-acts').first().evaluate((e) => getComputedStyle(e).opacity), '0', 'and its own buttons away');
+      await who.tap();
+      await page.locator('.recips-names').waitFor();
+      assert.deepEqual(await names(), closed);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('upright, a conversation says how many messages it has under its subject', async () => {
+    const { page, errors, close } = await openMail(true, 'Hannah Müller', '');
+    try {
+      const at = (q) => page.locator(q).first().evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
+      await page.locator('.conv-count-text', { hasText: '2 messages' }).waitFor();
+      assert.ok((await at('.conv-count')).top >= (await at('.reader-subject')).bottom - 2);
+      await page.locator('.conv-all').tap();
+      await page.locator('.conv-count-text', { hasText: '5 messages' }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   /** What's over the open message: on screen or not (each of its parts), once it has moved. */
   const headShown = async (page) => {
     await page.waitForTimeout(350);
@@ -16498,8 +16546,8 @@ describe('on a phone', () => {
         const pane = page.locator('.conv-scroll, .reader-scroll');
         const top = () => pane.evaluate((e) => e.scrollTop);
         // Upright there's room for both.
-        await page.setViewportSize({ width: 360, height: 560 });
-        await drag(450, -200);
+        await page.setViewportSize({ width: 360, height: 480 });
+        await drag(420, -200);
         assert.ok((await top()) > 30, `scrolled: ${await top()}`);
         assert.equal((await headShown(page)).band, true, 'upright it stays');
         await pane.evaluate((e) => (e.scrollTop = 0));
