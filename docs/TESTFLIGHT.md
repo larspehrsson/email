@@ -46,8 +46,9 @@ processed it.
   the US and French authorities, so it's for the account's owner to answer. What the app does: it
   uses standard encryption (TLS) from a library of its own (`aws-lc`) besides the system's, for its
   connections to mail servers, and none of its own invention. Apple wants a French document only for
-  an app offered in France. The answer can go in the app afterwards (`ITSAppUsesNonExemptEncryption`
-  in `project.yml`), so it isn't asked for each build.
+  an app offered in France. The answer is in the app (`ITSAppUsesNonExemptEncryption` in
+  `project.yml`: no documents needed, as it isn't offered in France), so it isn't asked for each
+  build. Before offering it in France, change that: it needs the French declaration first.
 - **Test information.** What to try, an address for feedback, and a contact. For the reviewer, a
   mailbox to sign in to, with invented mail and an app password: never one of your own.
 - **Friends.** **TestFlight** › an internal group first (Apple asks for one), then **External

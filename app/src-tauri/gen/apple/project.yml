@@ -50,6 +50,10 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         # Where a picture is chosen, the camera is offered too: without this, taking one ends the app.
         NSCameraUsageDescription: To take a picture for a message, a contact or an account.
+        # The account owner's answer to Apple's question about encryption, so it isn't asked for each
+        # build: standard encryption only (TLS), and not offered in France. Offering it there, or
+        # encryption of another kind, changes the answer: see docs/TESTFLIGHT.md.
+        ITSAppUsesNonExemptEncryption: false
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:
