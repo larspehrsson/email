@@ -1512,8 +1512,7 @@ async fn check_now(core: State<'_, Arc<Core>>) -> Res<()> {
     Ok(())
 }
 
-/// Android's status bar, away while a message is read with the phone held sideways. (An iPhone's
-/// goes by itself.)
+/// Android's status bar, away while the phone is held sideways. (An iPhone's goes by itself.)
 #[tauri::command]
 #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
 async fn show_status_bar(app: tauri::AppHandle, shown: bool) -> Res<()> {

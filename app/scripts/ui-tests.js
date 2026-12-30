@@ -16523,6 +16523,108 @@ describe('on a phone', () => {
     }
   });
 
+  test('sideways, the search and the folder are on one line, and what is around the list goes as that is scrolled down', async () => {
+    const { page, errors, context, close } = await open({ threaded: true, query: '&many', viewport: SIDEWAYS, platform: 'android' });
+    try {
+      await page.locator('.folder-layer .row').first().waitFor();
+      const f = await finger(page, context);
+      const drag = async (from, dy) => { await f.down(300, from); await f.to(0, dy); await f.up(); await page.waitForTimeout(350); };
+      const box = (q) => page.locator(q).first().evaluate((e) => { const r = e.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, seen: getComputedStyle(e).visibility === 'visible' && r.bottom > 0 && r.top < innerHeight }; });
+      const around = async () => ({ search: (await box('.search-field')).seen, folder: (await box('.folder-layer .list-head')).seen, tabs: (await box('.phone-tabs')).seen, compose: (await box('.search-compose')).seen });
+      const ALL = { search: true, folder: true, tabs: true, compose: true };
+      const NONE = { search: false, folder: false, tabs: false, compose: false };
+      const scroller = page.locator('.folder-layer .list-scroll');
+      const top = () => scroller.evaluate((e) => e.scrollTop);
+      /** The day at the list's top: where, and which. */
+      const day = () => page.evaluate(() => {
+        const r = [...document.querySelectorAll('.folder-layer .group-head')].map((e) => [Math.round(e.getBoundingClientRect().top), e.textContent]).filter(([y]) => y > -30);
+        return r.sort((a, b) => a[0] - b[0])[0];
+      });
+
+      const [title, field] = [await box('.folder-layer .list-title'), await box('.search-field')];
+      assert.ok(title.right <= field.left && title.top < field.bottom && field.top < title.bottom, `one line: ${JSON.stringify([title, field])}`);
+      assert.deepEqual(await around(), ALL);
+      const [band, tabs] = [await box('.folder-layer .list-head'), await box('.phone-tabs')];
+      assert.ok(tabs.top - band.bottom > 200, `room for the list: ${tabs.top - band.bottom}`);
+      assert.ok((await box('.folder-layer .row')).top >= band.bottom, 'the first row is under it');
+
+      // Scrolled by the app it stays; with a finger it goes, and the rows go no further than the finger took them.
+      await scroller.evaluate((e) => (e.scrollTop = 40));
+      await page.waitForTimeout(300);
+      assert.deepEqual(await around(), ALL, 'scrolled by the app');
+      await scroller.evaluate((e) => (e.scrollTop = 0));
+      await page.waitForTimeout(300);
+      const first = page.locator('.folder-layer .row').nth(4);
+      const place = async () => (await first.evaluate((e) => e.getBoundingClientRect().top)) + (await top());
+      const before = await place();
+      const id = await first.getAttribute('data-id');
+      await drag(200, -150);
+      assert.deepEqual(await around(), NONE);
+      const row = page.locator(`.folder-layer .row[data-id="${id}"]`);
+      assert.ok(Math.abs((await row.evaluate((e) => e.getBoundingClientRect().top)) + (await top()) - before) < 1, 'the rows did not move for it');
+      assert.equal((await day())[0], 0, 'the day is at the very top');
+
+      // Opened from there and closed again, the list is as it was.
+      const at = await top();
+      await page.touchscreen.tap(300, 150);
+      await page.locator('.app.phone-reading').waitFor();
+      await page.waitForTimeout(300);
+      await page.goBack();
+      await page.waitForTimeout(300);
+      assert.deepEqual([await around(), await top()], [NONE, at]);
+
+      // The day folded at the top stays where it is.
+      const folded = (await day())[1];
+      await page.locator('.folder-layer .group-head', { hasText: folded }).first().locator('.group-fold').tap();
+      await page.waitForTimeout(400);
+      const still = await day();
+      assert.ok(still[1].startsWith(folded) && Math.abs(still[0] - ((await around()).folder ? 56 : 0)) <= 4, `the day folded is at the top: ${still}`);
+      await page.locator('.folder-layer .group-head', { hasText: folded }).first().locator('.group-fold').tap();
+      await page.waitForTimeout(400);
+
+      await drag(200, -150);
+      assert.deepEqual(await around(), NONE);
+      await drag(140, 40);
+      assert.ok((await top()) > 0);
+      assert.deepEqual(await around(), ALL, 'scrolled up a little');
+      assert.equal((await day())[0], Math.round(band.bottom), 'the day is under the band');
+
+      // Turned upright while it's away, it's there.
+      await drag(200, -150);
+      assert.deepEqual(await around(), NONE);
+      await page.setViewportSize(UPRIGHT);
+      await page.waitForTimeout(350);
+      assert.deepEqual(await around(), ALL);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('sideways, the last message scrolls clear of the views along the bottom, and the search field stays put while searching', async () => {
+    const { page, errors, close } = await open({ threaded: true, viewport: SIDEWAYS, platform: 'android' });
+    try {
+      await page.locator('.folder-layer .row').first().waitFor();
+      const scroller = page.locator('.folder-layer .list-scroll');
+      for (let i = 0; i < 3; i++) { await scroller.evaluate((e) => (e.scrollTop = e.scrollHeight)); await page.waitForTimeout(250); }
+      const ends = await page.evaluate(() => ({ row: Math.max(...[...document.querySelectorAll('.folder-layer .row')].map((e) => e.getBoundingClientRect().bottom)), tabs: document.querySelector('.phone-tabs').getBoundingClientRect().top }));
+      assert.ok(ends.row <= ends.tabs && ends.row > ends.tabs - 20, JSON.stringify(ends));
+
+      const field = () => page.locator('.search-field').evaluate((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; });
+      const before = await field();
+      await page.locator('.search-field input').tap();
+      await page.locator('.search-field input').fill('order');
+      await page.locator('.search-layer .row').first().waitFor();
+      assert.deepEqual(await field(), before);
+      const star = await page.locator('.save-search-btn').evaluate((e) => { const r = e.getBoundingClientRect(); return [r.left, r.right]; });
+      const title = await page.locator('.search-head .list-title').evaluate((e) => e.getBoundingClientRect().right);
+      assert.ok(title <= star[0] && star[1] <= before[0], `side by side: ${JSON.stringify([title, star, before])}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a button tapped on a phone keeps no shade behind it', async () => {
     const { page, errors, close } = await openMail(true, 'Your order #7372', '');
     try {
@@ -16540,7 +16642,7 @@ describe('on a phone', () => {
     }
   });
 
-  test('Android\'s status bar is away while a message is open and the phone is sideways', async () => {
+  test('Android\'s status bar is away while the phone is sideways', async () => {
     const { page, errors, close } = await openMail(true, 'Your order #7372', '');
     try {
       const asked = async () => { await page.waitForTimeout(300); return page.evaluate(() => window.__statusBar ?? []); };
@@ -16552,7 +16654,7 @@ describe('on a phone', () => {
       await page.setViewportSize(SIDEWAYS);
       await page.waitForTimeout(100);
       await page.goBack();
-      assert.deepEqual(await asked(), [false, true, false, true], 'back in the list, it is there');
+      assert.deepEqual(await asked(), [false, true, false], 'in the list too');
       assert.deepEqual(errors, []);
     } finally {
       await close();

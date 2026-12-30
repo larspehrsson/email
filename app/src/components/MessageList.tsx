@@ -70,6 +70,7 @@ import {
 } from '../state';
 import { platform } from '../lib/platform';
 import { phone } from '../lib/phone';
+import { listHeadAway, showListHead, sideways } from '../lib/headAway';
 import type { SwipeDoes } from '../lib/swipe';
 import { ChevronIcon, ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, ShieldAlertIcon, StarFilledIcon, TrashIcon } from './Icons';
 import { confirmDialog, useRowMenu, type ActionTarget } from './Actions';
@@ -519,7 +520,7 @@ export function MessageList(props: {
     // The header clicked stays where it is: in its place, or at the list's top with its group's
     // rows gone by (or pushed out by the next header, as much as it was).
     const y = headTop(g) - scrollEl.scrollTop;
-    const shown = Math.max(y, Math.min(0, y + groupHeight(g) - GROUP_HEAD));
+    const shown = Math.max(y, Math.min(listHeadAway() ? -under().top : 0, y + groupHeight(g) - GROUP_HEAD));
     const next = new Set(collapsed());
     const close = !next.has(g.label);
     for (const x of all ? groups() : [g]) {
@@ -577,16 +578,25 @@ export function MessageList(props: {
     for (let g = collapsedAt(j); g; g = collapsedAt(j)) j = dir > 0 ? g.start + g.count : g.start - 1;
     return Math.max(0, Math.min(count() - 1, j)) === j ? j : i;
   }
+  /** On a phone held sideways, what's around the list lies over its ends (lib/headAway.ts): how much
+   *  of them, which is left free in what scrolls. */
+  const under = () => {
+    if (!sideways()) return { top: 0, both: 0 };
+    const s = getComputedStyle(scrollEl);
+    return { top: parseFloat(s.paddingTop), both: parseFloat(s.paddingTop) + parseFloat(s.paddingBottom) };
+  };
   function scrollToRow(i: number, opts: { align: 'auto' | 'center' }) {
     // Up to it: to below its group's header, which is over it (its own, or the one staying at the top).
     const top = rowTop(i) - GROUP_HEAD - LIST_PAD;
+    const foot = rowTop(i) + ROW_HEIGHT + LIST_PAD - (scrollEl.clientHeight - under().both);
     if (opts.align === 'auto' && top < scrollEl.scrollTop) virt.scrollToOffset(top);
+    else if (opts.align === 'auto' && sideways()) virt.scrollToOffset(Math.max(scrollEl.scrollTop, foot));
     else virt.scrollToIndex(modelToView(i), opts);
   }
   /** Is any of row `i` out of sight, or under the header at the list's top? */
   const rowHidden = (i: number) => {
     const top = rowTop(i);
-    return top - GROUP_HEAD < scrollEl.scrollTop || top + ROW_HEIGHT > scrollEl.scrollTop + scrollEl.clientHeight;
+    return top - GROUP_HEAD < scrollEl.scrollTop || top + ROW_HEIGHT > scrollEl.scrollTop + scrollEl.clientHeight - under().both;
   };
   /** Top of row `i`'s own content (below its group's header, if it starts one). */
   const rowTop = (i: number) => {
@@ -819,6 +829,7 @@ export function MessageList(props: {
     return a && b && b.index > a.index + 1 ? a.index : -1;
   });
 
+  showListHead();
   {
     refreshGroups();
     // Periods move on at midnight.
@@ -1604,7 +1615,7 @@ export function MessageList(props: {
             {/* The counts are the quick filter's shortcuts: unread shows only unread (again: all),
                 the others show everything. */}
             <Show when={threaded}>
-              <button class="count-btn" title={t('messageList.showAllMessages')} onClick={() => setListFilter(NO_FILTER)}>
+              <button class="count-btn count-all" title={t('messageList.showAllMessages')} onClick={() => setListFilter(NO_FILTER)}>
                 {t('messageList.messages', { count: props.folder.syncedCount })}
               </button>
               <span class="dot-sep">·</span>

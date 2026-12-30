@@ -72,7 +72,7 @@ html.phone .contacts-card-layer {
 }
 /* sideways, the band lies over the top of the message, and goes as that's scrolled down
    (lib/headAway.ts) */
-@media (orientation: landscape) and (max-height: 480px) {
+@media (orientation: landscape) and (max-height: 480px) and (min-width: 540px) {
   html.phone .reader:has(> .reader-scroll, > .conv-view > .conv-scroll) {
     position: relative;
   }
@@ -83,6 +83,9 @@ html.phone .contacts-card-layer {
     right: 0;
     z-index: 4;
     background: linear-gradient(var(--bg-band), var(--bg-band)), var(--bg-reader);
+    /* a layer of its own: drawn as one with the message, Android's web view (134) left a stripe
+       under it unpainted */
+    will-change: transform;
   }
   html.phone .conv-scroll {
     padding-top: calc(var(--band-h, 87px) + 12px);
@@ -868,4 +871,145 @@ html.ios.phone .modal.settings {
 }
 html.ios.keyboard .search-compose {
   display: none;
+}
+
+/* A phone held sideways: the search field is on the folder's line, and the views along the bottom
+   have their names beside them. It all lies over the list's ends, and goes as that's scrolled down
+   (lib/headAway.ts). */
+@media (orientation: landscape) and (max-height: 480px) and (min-width: 540px) {
+  html.phone {
+    --phone-tabs-h: 40px;
+    --list-top: 56px;
+  }
+  html.ios.phone {
+    --phone-tabs-h: calc(40px + var(--safe-bottom));
+  }
+  .phone-tab {
+    flex-direction: row;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .phone-tabs {
+    transition:
+      transform 200ms var(--ease),
+      visibility 0s;
+  }
+  .list-away .phone-tabs {
+    transform: translateY(100%);
+    visibility: hidden;
+    transition:
+      transform 200ms var(--ease),
+      visibility 0s 200ms;
+  }
+  html.phone .view-mail .pane-list {
+    bottom: 0;
+  }
+  /* (moved by its `top`: the new message's button in it is placed in the screen, which a
+     transform would change) */
+  html.phone .view-mail .search-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 4;
+    padding-right: 52px;
+    background: none;
+    box-shadow: none;
+    pointer-events: none;
+    transition:
+      top 200ms var(--ease),
+      visibility 0s;
+  }
+  html.phone .view-mail .search-bar > * {
+    pointer-events: auto;
+  }
+  html.phone .view-mail .search-field {
+    flex: 0 0 46%;
+    margin-left: auto;
+  }
+  html.phone .view-mail .list-head,
+  html.phone .view-mail .filter-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 3;
+    /* (a layer of its own, as the message's band) */
+    will-change: transform;
+    transition:
+      top 200ms var(--ease),
+      visibility 0s;
+  }
+  html.phone .view-mail .list-head {
+    height: var(--list-top);
+    min-height: var(--list-top);
+    max-height: var(--list-top);
+    gap: 4px;
+    padding: 0 8px 0 52px;
+    background: linear-gradient(var(--bg-band), var(--bg-band)), var(--bg-list);
+  }
+  html.phone .view-mail .list-title {
+    flex: 0 0 calc(54% - 98px);
+    margin-right: auto;
+    overflow: hidden;
+  }
+  /* (the search's star just before the field, which stays where it is) */
+  html.phone .view-mail .search-head .list-title {
+    flex-basis: calc(54% - 142px);
+    margin-right: 0;
+  }
+  html.phone .view-mail .save-search-btn {
+    margin-right: auto;
+  }
+  html.phone .view-mail .search-trash {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* the conversations and the unread are what there's room for */
+  html.phone .view-mail .count-all,
+  html.phone .view-mail .count-all + .dot-sep {
+    display: none;
+  }
+  html.phone .view-mail .list-placeholder::before {
+    height: var(--list-top);
+  }
+  html.phone .view-mail .filter-bar {
+    top: var(--list-top);
+    height: 32px;
+    background: linear-gradient(color-mix(in srgb, var(--accent) 9%, transparent) 0 0), var(--bg-list);
+  }
+  html.phone .view-mail .list {
+    position: relative;
+  }
+  html.phone .view-mail .list:has(> .filter-bar) {
+    --list-under: 88px;
+  }
+  html.phone .view-mail .list-scroll {
+    padding: var(--list-under, var(--list-top)) 0 var(--phone-tabs-h);
+  }
+  html.phone .view-mail .pull {
+    top: var(--list-under, var(--list-top));
+  }
+  html.phone .group-head {
+    transition: top 200ms var(--ease);
+  }
+  html.phone .list-away .group-head {
+    top: calc(-1 * var(--list-under, var(--list-top)));
+  }
+  html.phone .list-away .search-bar,
+  html.phone .list-away .list-head,
+  html.phone .list-away .filter-bar {
+    top: -57px;
+    visibility: hidden;
+    transition:
+      top 200ms var(--ease),
+      visibility 0s 200ms;
+  }
+  html.phone .search-compose {
+    transition: transform 200ms var(--ease);
+  }
+  html.phone .list-away .search-compose {
+    transform: translateY(calc(100% + var(--phone-tabs-h) + 24px));
+  }
 }

@@ -237,7 +237,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun clock(invoke: Invoke) = invoke.resolve(JSObject().put("is24Hour", DateFormat.is24HourFormat(activity)))
 
-  /** The status bar, there or away: more room for a message read sideways. A swipe from the top
+  /** The status bar, there or away: more room with the phone sideways. A swipe from the top
    *  shows it over the page for a moment, which stays as it is. */
   @Command
   fun statusBar(invoke: Invoke) {
