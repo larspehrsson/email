@@ -13,7 +13,7 @@ export function tagInfo(keyword: string): TagDef {
   return tagList().find((t) => t.keyword === keyword) ?? { keyword, name: keyword, color: NEUTRAL, position: 9999, defined: false };
 }
 
-/** Keywords ordered by their definition position (Thunderbird: the first one tints the row). */
+/** Keywords ordered by their definition position. */
 export function sortTags(keywords: readonly string[]): string[] {
   return [...keywords].sort((a, b) => tagInfo(a).position - tagInfo(b).position);
 }
