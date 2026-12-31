@@ -16809,7 +16809,9 @@ describe('on a phone', () => {
 
       // Opened from there and closed again, the list is as it was.
       const at = await top();
-      await page.touchscreen.tap(300, 150);
+      // (The middle of a message: after a finger's scroll the tests' browser may drop the click of a
+      // tap close to the line between two, and where the list stops isn't always the same.)
+      await page.touchscreen.tap(300, await page.evaluate(() => { const r = document.elementFromPoint(300, 150).closest('.row').getBoundingClientRect(); return (r.top + r.bottom) / 2; }));
       await page.locator('.app.phone-reading').waitFor();
       await page.waitForTimeout(300);
       await page.goBack();
