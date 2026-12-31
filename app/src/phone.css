@@ -611,14 +611,28 @@ html.phone .chat-files {
   padding-left: 54px;
   padding-right: 12px;
 }
-/* A bubble's three buttons fit in what the widest one leaves of the screen: past it, the last was
-   out of reach, and the chat scrolled sideways. */
+/* A chat never scrolls sideways: all in it fits in its own width, less than the screen's where its
+   scrollbar takes room (Android). A bubble's three buttons fit in what the widest one leaves
+   (26% of the chat, and the margin past it), and a file ends where one's own bubbles do. */
+html.phone .chat-scroll {
+  overflow-x: hidden;
+}
+/* (what's measured: the scroller's own width would count its scrollbar) */
+html.phone .chat-log {
+  container: phone-chat / inline-size;
+}
 html.phone .chat-acts .card-acts {
   gap: 0;
 }
 html.phone .chat-acts .act-btn {
-  width: min(40px, 7.5vw);
+  width: min(40px, 8.6cqw + 0.6px);
   min-width: 0;
+}
+html.phone .chat-att {
+  max-width: calc(100cqw - 20px);
+}
+html.phone .chat-row.mine .chat-att {
+  max-width: 100cqw;
 }
 
 /* upright: the arrow and the buttons on one line, the subject, and under it how many messages,

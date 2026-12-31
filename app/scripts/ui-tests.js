@@ -16566,12 +16566,55 @@ describe('on a phone', () => {
     }
   });
 
+  /** The room a chat's scrollbar takes on Android, once it's long enough to scroll (the tests'
+   *  browser draws none). */
+  const withScrollbar = (page) => page.addStyleTag({ content: '.chat-scroll { border-right: 11px solid transparent; }' });
+  /** How far a chat can be scrolled sideways, and where what's under its bubbles starts and ends. */
+  const chatLies = (page, q) =>
+    page.evaluate((q) => {
+      const s = document.querySelector('.chat-scroll');
+      const left = s.getBoundingClientRect().left;
+      return { sideways: s.scrollWidth - s.clientWidth, room: [left, left + s.clientWidth], at: [...s.querySelectorAll(q)].map((e) => { const x = e.getBoundingClientRect(); return [x.left, x.right]; }) };
+    }, q);
+
+  test('a file under a bubble stays on the screen, however long its name, and the chat does not scroll sideways', async () => {
+    const { page, errors, close } = await openMail(true, 'Saturday', '&chat');
+    try {
+      if (!(await page.locator('.chat-box textarea').count())) await page.locator('.chat-switch').tap();
+      await page.locator('.chat-att .att-chip-name', { hasText: 'sourdough.jpg' }).waitFor();
+      const long = 'market-list-with-everything-we-need-for-the-whole-long-weekend.pdf';
+      await page.locator('.chat').evaluate((el, name) => {
+        const dt = new DataTransfer();
+        dt.items.add(new File(['x'.repeat(2048)], name, { type: 'application/pdf' }));
+        el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      }, long);
+      await page.locator('.chat-files .cmp-att-name').waitFor();
+      await page.locator('.chat-send').tap();
+      await page.locator('.chat-row.mine .chat-att', { hasText: 'market-list' }).waitFor();
+      // Theirs with as long a name.
+      await page.locator('.att-chip-name', { hasText: 'sourdough.jpg' }).evaluate((e, name) => (e.textContent = name), long);
+      await withScrollbar(page);
+      for (const width of [320, 360, 412]) {
+        await page.setViewportSize({ width, height: 712 });
+        await page.waitForTimeout(300);
+        const { sideways, room, at } = await chatLies(page, '.att-split');
+        assert.equal(sideways, 0, `${width}: ${JSON.stringify(at)}`);
+        assert.equal(at.length, 2);
+        for (const [l, r] of at) assert.ok(l >= room[0] && r <= room[1] && r - l > 200, `${width}: ${JSON.stringify({ room, at })}`);
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a bubble\'s buttons are all on the screen, and a chat does not scroll sideways', async () => {
     const { page, errors, close } = await openMail(true, 'Hannah Müller', '');
     try {
       await page.locator('.chat-switch').tap();
       await page.locator('.chat-row .card-acts').first().waitFor({ state: 'attached' });
-      for (const width of [360, 412]) {
+      for (const [width, bar] of [[360, 0], [412, 0], [360, 11], [412, 11]]) {
+        if (bar && width === 360) await withScrollbar(page);
         await page.setViewportSize({ width, height: 712 });
         await page.waitForTimeout(400);
         const at = await page.evaluate(() => {
@@ -16580,7 +16623,7 @@ describe('on a phone', () => {
         });
         assert.equal(at.sideways, 0, `${width}: ${JSON.stringify(at)}`);
         assert.ok(at.rows.some(([mine]) => mine) && at.rows.some(([mine]) => !mine), 'one of each');
-        for (const [, ...buttons] of at.rows) assert.ok(buttons.length === 3 && buttons.every(([l, r, h]) => l >= 0 && r <= width && r - l >= 26 && h >= 32), `${width}: ${JSON.stringify(at.rows)}`);
+        for (const [, ...buttons] of at.rows) assert.ok(buttons.length === 3 && buttons.every(([l, r, h]) => l >= 0 && r <= width - bar && r - l >= 26 && h >= 32), `${width}: ${JSON.stringify(at.rows)}`);
       }
       // Tapped, a bubble shows them; the last one opens its menu.
       await page.locator('.chat-row:not(.mine) .chat-bubble').last().tap({ position: { x: 20, y: 12 } });
