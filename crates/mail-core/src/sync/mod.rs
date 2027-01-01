@@ -827,7 +827,6 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
     let mut conn = shared.connect().await?;
     let mut focus = shared.focus.clone();
     let account = &shared.account;
-    let mut first_step_done = false;
     // The first pass after connecting, and one the user asked for (checking for new mail).
     let mut reported_pass = true;
     // Checking for new mail starts over as at startup: a new connection (the old one may have
@@ -859,6 +858,8 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
         let mut started: HashSet<i64> = HashSet::new();
         // Said to have changed: their flags are checked whole this pass (`FolderCtx::flags_now`).
         let mut changed: HashSet<i64> = HashSet::new();
+        // The full count sweep waits for the folders new mail is in (`counts_wait`).
+        let mut sweep_waits = true;
         let refresh = tokio::time::Instant::now() + shared.options.refresh_interval;
         // Full count sweep (one STATUS per folder; ~15 s for 150 folders) at most every
         // FULL_SWEEP_INTERVAL. In between, pushes keep the Inbox and focused folder current and
@@ -879,11 +880,11 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
                 }
                 continue;
             }
-            // Counts: after the first step (so the focused folder's new mail isn't delayed
-            // at startup), or whenever there's nothing else to do. Not while folders wait to be
+            // Counts: after the pass's first step, every folder's once new mail is in
+            // (`counts_wait`), or whenever there's nothing else to do. Not while folders wait to be
             // synced: a count would get ahead of the list (an unread "1" with no new message).
-            if first_step_done && shared.dirty.lock().unwrap().is_empty() {
-                if shared.counts_due.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            if !started.is_empty() && shared.dirty.lock().unwrap().is_empty() {
+                if !sweep_waits && shared.counts_due.swap(false, std::sync::atomic::Ordering::SeqCst) {
                     sweep_counts(&shared, conn.as_mut(), None).await?;
                     last_full_sweep = Some(tokio::time::Instant::now());
                 } else {
@@ -984,7 +985,7 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
             let activity = conn.activity();
             let what = format!("syncing {}", folder.raw_name);
             let step = imap::stall_timeout(&activity, STALL_TIMEOUT, &what, conn.sync_step(&ctx)).await?;
-            first_step_done = true;
+            sweep_waits = counts_wait(&shared, &folders, &plan, &started)?;
             match step {
                 Ok(Step::Done) => {
                     done.insert(next);
@@ -1012,6 +1013,21 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
 /// How long an IDLE push waits for pending actions to be sent before handing the folder to the
 /// headers task (the undo window is 5 s).
 const PUSH_WAITS_FOR_OUTBOX: Duration = Duration::from_secs(12);
+
+/// Whether the full count sweep waits for a folder of this pass that new mail comes in: the one on
+/// screen, the Inbox, and what's sent from another device, which is only in All Mail (Gmail) or
+/// Sent. With 150 folders a sweep took 25 s, and a chat went without the user's own replies that
+/// long. Not for one that isn't synced whole yet: a first sync takes far longer than the counts.
+fn counts_wait(shared: &Shared, folders: &[Folder], plan: &[i64], started: &HashSet<i64>) -> Result<bool> {
+    let focus = *shared.focus.borrow();
+    for f in folders.iter().filter(|f| plan.contains(&f.id) && !started.contains(&f.id)) {
+        let new_mail = Some(f.id) == focus || matches!(f.role, Some(FolderRole::Inbox | FolderRole::All | FolderRole::Sent));
+        if new_mail && shared.store.folder_sync_state(f.id)?.complete {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 /// How often every folder's counts are refreshed with STATUS (changed folders sooner).
 const FULL_SWEEP_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -2737,6 +2753,9 @@ pub const STRATEGIES: &[&str] = &["chunked"];
 
 #[cfg(test)]
 mod outbox_tests;
+
+#[cfg(test)]
+mod order_tests;
 
 #[cfg(test)]
 mod retry_tests {
