@@ -136,42 +136,7 @@ impl Fixture {
             .collect();
         store.upsert_headers(account.id, inbox, &headers, &HashMap::new()).unwrap();
         let ids = (0..messages).map(|i| store.message_ids_for_remote_ids(inbox, &[&format!("m{i}")]).unwrap()[0]).collect();
-        let (tx, events) = broadcast::channel(64);
-        let shared = Shared {
-            store,
-            server: ServerConfig { host: "h".into(), port: 993, user: account.email.clone(), credentials: imap::Credentials::Password(String::new()) },
-            oauth: None,
-            service: Arc::new(NoService),
-            graph: None,
-            graph_refresh: Notify::new(),
-            strategy: Arc::new(chunked::ChunkedNewestFirst::default()),
-            events: tx,
-            focus: watch::channel(None).1,
-            header: Mutex::new(initial_status(account.id)),
-            status: Mutex::new(initial_status(account.id)),
-            account,
-            gmail: Mutex::new(false),
-            auth_failed: Default::default(),
-            inflight: Default::default(),
-            announce: Default::default(),
-            body_failures: Default::default(),
-            new_headers: Notify::new(),
-            progress_dirty: Default::default(),
-            dirty: Default::default(),
-            refresh: Notify::new(),
-            check: watch::Sender::new(0),
-            checked: watch::Sender::new([0, u64::MAX, u64::MAX]),
-            outbox: Notify::new(),
-            sender: Notify::new(),
-            later: Notify::new(),
-            counts_due: Default::default(),
-            counts_dirty: Default::default(),
-            count_mismatch: Default::default(),
-            strays: Default::default(),
-            urgent: mpsc::unbounded_channel().0,
-            options: SyncOptions::default(),
-            syncs: Arc::default(),
-        };
+        let (shared, events) = shared_for(store, account, Arc::new(NoService));
         Fixture { dir, shared, events, inbox, archive, ids }
     }
 
@@ -222,6 +187,47 @@ impl Fixture {
         }
         out
     }
+}
+
+/// The state of `account`'s sync, with none of its tasks.
+pub(super) fn shared_for(store: Arc<Store>, account: Account, service: Arc<dyn MailService>) -> (Shared, broadcast::Receiver<CoreEvent>) {
+    let (tx, events) = broadcast::channel(64);
+    let shared = Shared {
+        store,
+        server: ServerConfig { host: "h".into(), port: 993, user: account.email.clone(), credentials: imap::Credentials::Password(String::new()) },
+        oauth: None,
+        service,
+        graph: None,
+        graph_refresh: Notify::new(),
+        strategy: Arc::new(chunked::ChunkedNewestFirst::default()),
+        events: tx,
+        focus: watch::channel(None).1,
+        header: Mutex::new(initial_status(account.id)),
+        status: Mutex::new(initial_status(account.id)),
+        account,
+        gmail: Mutex::new(false),
+        auth_failed: Default::default(),
+        inflight: Default::default(),
+        announce: Default::default(),
+        body_failures: Default::default(),
+        new_headers: Notify::new(),
+        progress_dirty: Default::default(),
+        dirty: Default::default(),
+        refresh: Notify::new(),
+        check: watch::Sender::new(0),
+        checked: watch::Sender::new([0, u64::MAX, u64::MAX]),
+        outbox: Notify::new(),
+        sender: Notify::new(),
+        later: Notify::new(),
+        counts_due: Default::default(),
+        counts_dirty: Default::default(),
+        count_mismatch: Default::default(),
+        strays: Default::default(),
+        urgent: mpsc::unbounded_channel().0,
+        options: SyncOptions::default(),
+        syncs: Arc::default(),
+    };
+    (shared, events)
 }
 
 impl Drop for Fixture {
