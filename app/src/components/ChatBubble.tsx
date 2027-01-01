@@ -1,6 +1,8 @@
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js';
 import { api, type Attachment, type FolderRole, type MessageSummary } from '../api';
 import { createMessageBody } from '../lib/body';
+import { newText } from '../lib/chat';
+import { openDraftSummary, type ComposeState } from '../lib/compose';
 import { longDate, timeOfDay } from '../lib/format';
 import { readChangeCount } from '../state';
 import { UnsentActions } from './Unsent';
@@ -38,6 +40,50 @@ export function Unseen(props: { m: MessageSummary; onText: (full: string) => voi
     if (untrack(() => props.m.unread) && readChangeCount() === readAt) api.setRead(props.m.id, true).catch(() => {});
   });
   return null;
+}
+
+/** A draft in the conversation, under its messages: what it says so far, and Edit draft, which
+ *  opens it in a compose window. Not the chat's own: that's in the box (#164). */
+export function DraftBubble(props: { m: MessageSummary }) {
+  const body = createMessageBody(props.m.id);
+  const text = createMemo(() => {
+    const s = body.shown();
+    return s ? newText(textOf(s.d), []).text.trim() : null;
+  });
+  // Shown once it's known not to be the box's, and looked at again as it's saved: a box's draft
+  // edited in a compose window is an ordinary one from then on.
+  const [inBox, setInBox] = createSignal(true);
+  createEffect(
+    on(
+      () => [props.m.draftId, props.m.date, props.m.size, props.m.snippet] as const,
+      ([id]) => {
+        // (Written in another app: never the box's.)
+        if (id == null) return void setInBox(false);
+        let stale = false;
+        onCleanup(() => (stale = true));
+        api.openDraft(id).then(
+          (d) => !stale && setInBox(!!(d as ComposeState | null)?.chat),
+          // (Gone: sent or deleted; its row goes as the conversation looks again.)
+          () => {},
+        );
+      },
+    ),
+  );
+  return (
+    <Show when={!inBox() && text() != null}>
+      <div class="chat-draft">
+        <div class="chat-draft-text">
+          <FormattedText text={text() || props.m.subject || t('common.noSubject')} />
+        </div>
+        <div class="chat-draft-foot">
+          <span>{t('chat.draft')}</span>
+          <button type="button" class="link-btn" title={t('chat.draftTitle')} onClick={() => openDraftSummary(props.m)}>
+            {t('messageReader.editDraft')}
+          </button>
+        </div>
+      </div>
+    </Show>
+  );
 }
 
 /** One message as a bubble: theirs on the left (with an avatar at the end of their group, and

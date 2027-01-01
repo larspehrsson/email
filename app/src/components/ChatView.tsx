@@ -19,7 +19,7 @@ import { createEmojiSuggest } from './EmojiSuggest';
 import { namedEmoji, rememberEmoji } from '../lib/emoji';
 import { useRowMenu, type ActionTarget } from './Actions';
 import { htmlText, PictureView } from './ChatText';
-import { Bubble, Unseen, type Where } from './ChatBubble';
+import { Bubble, DraftBubble, Unseen, type Where } from './ChatBubble';
 
 // A conversation as a chat (#131): the same messages, drawn as bubbles with only what each one
 // adds, and a box at the bottom that sends an ordinary reply. Nothing about the mail changes:
@@ -53,6 +53,8 @@ export function ChatView(props: {
   /** The conversation's drafts written here, newest first: the chat's own is put back in the
    *  box (#164). */
   draftIds?: number[];
+  /** Its drafts, oldest first: those that aren't in the box show under the messages. */
+  drafts?: MessageSummary[];
   ref?: (el: HTMLElement) => void;
 }) {
   /** Each message's whole text, once its body is in. */
@@ -1191,6 +1193,7 @@ export function ChatView(props: {
                 );
               }}
             </For>
+            <For each={props.drafts}>{(m) => <DraftBubble m={m} />}</For>
           </div>
           {/* What isn't a bubble (a reaction), read all the same: its text, and its body fetched. */}
           <For each={props.messages.slice(fromIdx()).filter(hidden)}>{(m) => <Unseen m={m} onText={(full) => setTexts(m.id, full)} />}</For>

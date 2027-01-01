@@ -1709,8 +1709,11 @@ export function createMockBackend(): Backend {
       if (!folder || !acc) continue;
       const snippet = req.html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140) || null;
       const cur = draftCopies.get(did);
+      // As the core: its body is what was written.
+      const body = (id: number) => quoteSampleFor.set(id, { label: 'draft', from: { name: acc.displayName, addr: acc.email }, html: req.html });
       if (cur) {
         Object.assign(cur.m, { subject: req.subject || '(no subject)', snippet, date: Math.floor(Date.now() / 1000) });
+        body(cur.m.id);
         // As the core: its body changed under the same id.
         emit('message-ready', { id: cur.m.id });
       } else {
@@ -1741,6 +1744,7 @@ export function createMockBackend(): Backend {
           if (!threads.has(tid)) threads.set(tid, [original]);
           addToThread(tid, m);
         }
+        body(m.id);
         downloaded.add(m.id);
         byId.set(m.id, m);
         folderMsgs.get(folder.id)?.unshift(m);
