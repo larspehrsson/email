@@ -1735,6 +1735,7 @@ export function createMockBackend(): Backend {
           sending: false,
           sendFailed: false,
           draftId: did,
+          repliesTo: req.replyingTo ?? null,
         };
         meta.set(m.id, { kind: 'person', seed: m.id, accountId: acc.id, attachments: [], cc: false, threadId: m.id });
         // As the core: a reply's draft is in its original's conversation, as its copy in Sent is.

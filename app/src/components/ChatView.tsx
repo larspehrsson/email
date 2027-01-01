@@ -4,7 +4,7 @@ import { api, errorMessage, type Attachment, type FileInfo, type MessageSummary 
 import { fencedParts, inCodeBlock } from '../lib/textParts';
 import { PICTURE, codeParts, editText, formatHtml, formatMarks, marksFormat, mayBeReaction, newText, readsAsEdit, ownText, toggleMark, unformatted } from '../lib/chat';
 import { chatEdits, chatReactions, chatTexts, chatVersions, type Shown } from '../lib/chatTexts';
-import { chatEnter, chatSends, GMAIL_LIMIT, QUOTE_STYLE, letGoChatDraft, reopen, saveChatDraft, sendingToast, sendReplyNow, undoSeconds, type ChatBox, type ComposeState } from '../lib/compose';
+import { chatEnter, chatSends, GMAIL_LIMIT, QUOTE_STYLE, draftAgain, editDraft, letGoChatDraft, reopen, saveChatDraft, sendDraftNow, sendingToast, sendReplyNow, undoSeconds, type ChatBox, type ComposeState } from '../lib/compose';
 import { MOD } from '../lib/shortcuts';
 import { onFileDropOn, pickFiles } from '../lib/windows';
 import { pastedPictures, scalePicture } from '../lib/pictures';
@@ -17,7 +17,7 @@ import { ArrowUpIcon, CloseIcon, PaperclipIcon, SmileIcon } from './Icons';
 import { EmojiPicker } from './EmojiPicker';
 import { createEmojiSuggest } from './EmojiSuggest';
 import { namedEmoji, rememberEmoji } from '../lib/emoji';
-import { useRowMenu, type ActionTarget } from './Actions';
+import { confirmDialog, useRowMenu, type ActionTarget } from './Actions';
 import { htmlText, PictureView } from './ChatText';
 import { Bubble, DraftBubble, Unseen, type Where } from './ChatBubble';
 
@@ -392,6 +392,12 @@ export function ChatView(props: {
     const a = answering();
     return a && list().some((m) => m.id === a.id) ? a : null;
   });
+  /** The message a draft answers, as the draft shows it: whose, and what it says. */
+  const answeredBy = (draft: MessageSummary) => {
+    const m = draft.repliesTo != null ? byId().get(draft.repliesTo) : undefined;
+    if (!m) return null;
+    return { name: firstName(m) ?? '', text: unformatted(ownText(shownOf(m)?.text ?? m.snippet ?? '')).trim().replace(/\n\s*\n/g, '\n') };
+  };
   function answer(id: number, text: string) {
     if (editing()) stopEdit();
     setAnswering({ id, text: ownText(text).trim() });
@@ -753,7 +759,166 @@ export function ChatView(props: {
       }
     });
   });
-  const canSend = () => (editing() ? !!draft().trim() && !files().length && !pics().length : !!draft().trim() || files().length > 0 || pics().length > 0) && !tooLarge() && !busy();
+
+  // ---- the conversation's other drafts (from a compose window, an AI app), under its messages:
+  // sent from there, or edited in the box.
+  /** Drafts being sent: their bubble says so, in their place. */
+  const [leaving, setLeaving] = createSignal<ReadonlySet<number>>(new Set());
+  // (Until it's gone: the next draft can have its id.)
+  createEffect(() => {
+    const ids = new Set((props.drafts ?? []).map((m) => m.draftId));
+    const was = untrack(leaving);
+    const left = [...was].filter((id) => ids.has(id));
+    if (left.length < was.size) setLeaving(new Set(left));
+  });
+  /** Counts the drafts that went into the box, or out of it. */
+  const [moved, setMoved] = createSignal(0);
+  /** A draft is on its way into the box: nothing is written there meanwhile. */
+  const [taking, setTaking] = createSignal(false);
+  const readDraft = async (id: number) => {
+    const d = (await api.openDraft(id)) as ComposeState | null;
+    if (!d) throw new Error(t('composer.draftGone'));
+    return d;
+  };
+  /** What the box holds for a draft written elsewhere, when that's all there is to it: a reply to
+   *  a message here, from and to those a reply from here is, its text with no more than the box's
+   *  formatting. Else null. (Not its signature: a chat's replies have none.) */
+  async function boxOf(d: ComposeState): Promise<{ to: MessageSummary; text: string; chosen: string | null } | null> {
+    // (Shown as a bubble: the box answers only those.)
+    const to = list().find((m) => m.id > 0 && m.id === d.replyingTo);
+    if (!to || d.forwarding != null || d.replaces != null || d.takingBack != null || d.inlineQuote || d.bcc.length) return null;
+    if (d.files?.length || d.fwdAttachments.length || d.fwdMessages?.length) return null;
+    const { body } = new DOMParser().parseFromString(d.html, 'text/html');
+    // What of the message it answers, quoted over it, as a reply to a chosen bubble has it.
+    const over = d.quoteHtml ? null : body.querySelector(':scope > blockquote:first-child');
+    over?.remove();
+    if (body.querySelector(':not(p, br, b, strong, i, em, s, del, code, pre, a)')) return null;
+    if ([...body.querySelectorAll('a')].some((a) => a.getAttribute('href') !== a.textContent)) return null;
+    const r = await api.replyContext(to.id, people() > 1 ? 'replyAll' : 'reply');
+    const whom = (to: ComposeState['to']) => to.map((a) => a.addr.toLowerCase()).sort().join();
+    if (r.accountId !== d.accountId || (r.fromIdentity ?? null) !== (d.fromIdentity ?? null) || r.subject !== d.subject || whom(r.to) !== whom(d.to) || whom(r.cc) !== whom(d.cc)) return null;
+    return { to, text: formatMarks(htmlText(body.innerHTML)).trim(), chosen: over ? htmlText(over.innerHTML).trim() : null };
+  }
+  /** Edit on a draft: into the box, which keeps it from then on. What was in the box is an
+   *  ordinary draft then, shown in its turn. */
+  async function editDraftHere(id: number) {
+    if (taking() || busy()) return;
+    setTaking(true);
+    try {
+      if (editing()) stopEdit();
+      await kept.saving;
+      if (saveTimer !== undefined) saveDraft();
+      const into = kept.saving.then(async () => {
+        const found = await boxOf(await readDraft(id));
+        // (Changed since it was looked at.)
+        if (!found) return editDraft(id);
+        const { to, text } = found;
+        // Not the one the box answers anyway: which one shows over it.
+        const over = found.chosen ?? (to.id === newest()?.id ? null : ownText(shownOf(to)?.text ?? to.snippet ?? '').trim());
+        const chosen = over ? { id: to.id, text: over } : null;
+        if (writing()) {
+          const was = await ownDraft();
+          // (It couldn't be saved, and said so: it stays in the box.)
+          if (was == null) return;
+          await letGoChatDraft(was);
+          kept.id = null;
+        }
+        const r = replyOf(text, [], to, chosen);
+        kept.id = await saveChatDraft(id, to.id, people() > 1, r.body, [], r.quote, { text, pics: [], answering: chosen, held: to.id });
+        if (closed) return;
+        batch(() => {
+          setDraft(text);
+          setFiles([]);
+          setPics([]);
+          setAnswering(chosen);
+          setHeld(to.id);
+          setMoved(moved() + 1);
+        });
+      });
+      kept.saving = into.catch(() => {});
+      await into;
+    } catch (e) {
+      showToast({ kind: 'error', text: errorMessage(e) });
+    } finally {
+      setTaking(false);
+      if (!closed) {
+        box.focus();
+        box.setSelectionRange(box.value.length, box.value.length);
+      }
+    }
+  }
+  /** Send on a draft: as it is, a bubble in its place at once, with Undo; taken back, or not
+   *  sent, it's a draft again. */
+  async function sendDraft(id: number) {
+    if (leaving().has(id)) return;
+    setLeaving(new Set([...leaving(), id]));
+    const stay = () => setLeaving(new Set([...leaving()].filter((x) => x !== id)));
+    let stand: number | null = null;
+    try {
+      const d = await readDraft(id);
+      // (Changed since it was looked at, as to go to others: the compose window shows all of it.)
+      const found = await boxOf(d);
+      if (!found) {
+        stay();
+        return editDraft(id);
+      }
+      const key = addPending(found.to, d.html, []);
+      stand = key;
+      stick = true;
+      let isQueued = false;
+      const again = () => {
+        dropPending(key);
+        stay();
+        void draftAgain(d).then(
+          () => props.onSent(),
+          (e) => showToast({ kind: 'error', text: errorMessage(e) }),
+        );
+      };
+      // (Taken back before it's queued: once that's done, below, or there would be two.)
+      offerUndo({ key, qid: null, sendAt: Date.now() + undoSeconds() * 1000, on: key, real: null, react: false, undone: () => (isQueued ? again() : dropPending(key)), away: reopen });
+      const q = await sendDraftNow(id, d);
+      isQueued = true;
+      if (early.has(key)) {
+        await api.cancelSend(q.id);
+        again();
+        return;
+      }
+      if (closed) return sendingToast(q.id, q.sendAt, reopen);
+      props.onSent();
+      setTimeout(() => dropPending(key), 15000);
+      const refused = (message: string | null) => {
+        const f: Failed = {
+          on: key,
+          message: message ?? t('composer.unknownError'),
+          again: () => sendAgain(q.id, f, refused),
+          edit: () => {
+            setFailed(failed().filter((x) => x !== f));
+            void api.cancelSend(q.id).then(again, (e) => showToast({ kind: 'error', text: errorMessage(e) }));
+          },
+        };
+        setFailed([...failed(), f]);
+      };
+      claim(q.id, refused);
+      queued(key, q.id, q.sendAt);
+    } catch (e) {
+      // Not sent: its draft is still there.
+      if (stand != null) {
+        forget(stand);
+        dropPending(stand);
+      }
+      stay();
+      showToast({ kind: 'error', text: errorMessage(e) });
+    }
+  }
+  async function deleteDraft(id: number) {
+    if (!(await confirmDialog(t('composer.deleteConfirm'), t('composer.deleteDraft')))) return;
+    await api.deleteDraft(id).then(
+      () => props.onSent(),
+      (e) => showToast({ kind: 'error', text: errorMessage(e) }),
+    );
+  }
+
+  const canSend = () => (editing() ? !!draft().trim() && !files().length && !pics().length : !!draft().trim() || files().length > 0 || pics().length > 0) && !tooLarge() && !busy() && !taking();
   const [dropping, setDropping] = createSignal(false);
   // The emoji picker, over the box: a pick goes in where the cursor was; a click outside or Esc
   // closes it, back in the box.
@@ -1193,7 +1358,11 @@ export function ChatView(props: {
                 );
               }}
             </For>
-            <For each={props.drafts}>{(m) => <DraftBubble m={m} />}</For>
+            <For each={props.drafts}>{(m) => (
+              <Show when={!leaving().has(m.draftId ?? 0)}>
+                <DraftBubble m={m} answers={answeredBy(m)} fits={async (d) => !!(await boxOf(d))} look={`${moved()} ${people() > 1} ${list().some((x) => x.id === m.repliesTo)}`} onSend={() => void sendDraft(m.draftId!)} onEdit={() => void editDraftHere(m.draftId!)} onDelete={() => void deleteDraft(m.draftId!)} />
+              </Show>
+            )}</For>
           </div>
           {/* What isn't a bubble (a reaction), read all the same: its text, and its body fetched. */}
           <For each={props.messages.slice(fromIdx()).filter(hidden)}>{(m) => <Unseen m={m} onText={(full) => setTexts(m.id, full)} />}</For>
@@ -1334,6 +1503,7 @@ export function ChatView(props: {
             ref={box}
             rows={1}
             value={draft()}
+            readOnly={taking()}
             placeholder={replyTo() ? (people() > 1 && !answered() ? t('chat.replyAll') : t('chat.replyTo', { name: firstName(replyTo()!) ?? '' })) : ''}
             aria-label={t('chat.box')}
             onInput={onType}
