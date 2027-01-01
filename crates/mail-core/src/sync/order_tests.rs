@@ -114,9 +114,9 @@ impl MailSession for NotingSession {
     }
 }
 
-/// What the server is asked in the first pass after the app starts, its folders all synced whole
-/// before (`synced`) or not yet.
-fn first_pass(name: &str, gmail: bool, synced: bool) -> Vec<String> {
+/// An account whose folders were all synced whole before (`synced`) or not yet, and what its
+/// server is asked.
+fn started(name: &str, gmail: bool, synced: bool, sent_apart: Duration) -> (std::path::PathBuf, Arc<Shared>, Asked) {
     let dir = std::env::temp_dir().join(format!("mail-core-order-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Arc::new(Store::open(&dir).unwrap());
@@ -126,8 +126,16 @@ fn first_pass(name: &str, gmail: bool, synced: bool) -> Vec<String> {
         store.set_folder_sync_state(f.id, &FolderSyncState { complete: synced, ..Default::default() }).unwrap();
     }
     let asked = Asked::default();
-    let (shared, _events) = shared_for(store, account, Arc::new(NotingService { gmail, asked: asked.clone() }));
-    let shared = Arc::new(shared);
+    let (focus, no_focus) = watch::channel(None);
+    std::mem::forget(focus); // (Kept: the task ends with it.)
+    let (mut shared, _events) = shared_for(store, account, Arc::new(NotingService { gmail, asked: asked.clone() }));
+    shared.focus = no_focus;
+    shared.options.sent_apart = sent_apart;
+    (dir, Arc::new(shared), asked)
+}
+
+/// Runs the headers task through its first pass, then `then` while it waits for more.
+fn run(shared: &Arc<Shared>, then: impl std::future::Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
         let task = tokio::spawn(header_task(shared.clone()));
         let idle = async {
@@ -136,11 +144,43 @@ fn first_pass(name: &str, gmail: bool, synced: bool) -> Vec<String> {
             }
         };
         tokio::time::timeout(Duration::from_secs(20), idle).await.expect("the pass ends");
+        then.await;
         task.abort();
     });
+}
+
+/// What the server is asked in the first pass after the app starts.
+fn first_pass(name: &str, gmail: bool, synced: bool) -> Vec<String> {
+    let (dir, shared, asked) = started(name, gmail, synced, Duration::from_secs(15));
+    run(&shared, async {});
     let _ = std::fs::remove_dir_all(&dir);
     let asked = asked.lock().unwrap().clone();
     asked
+}
+
+/// New mail in the Inbox has the folder with what was sent from another device looked at too: not
+/// more often than `sent_apart`, and what came in between isn't forgotten.
+#[test]
+fn new_mail_in_the_inbox_has_what_was_sent_elsewhere_looked_at() {
+    for (name, gmail, sent) in [("sent-gmail", true, "sync all"), ("sent-imap", false, "sync sent")] {
+        let (dir, shared, asked) = started(name, gmail, true, Duration::from_millis(300));
+        let inbox = shared.store.folders(shared.account.id).unwrap().into_iter().find(|f| f.role == Some(FolderRole::Inbox)).unwrap().id;
+        let looks = || asked.lock().unwrap().iter().filter(|a| *a == sent).count();
+        run(&shared, async {
+            assert_eq!(looks(), 1);
+            for _ in 0..5 {
+                shared.new_mail(inbox, &[]);
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(looks() <= 2, "{name}: together");
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            let after = looks();
+            assert!((2..=3).contains(&after), "{name}: {after}");
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            assert_eq!(looks(), after, "{name}: only for new mail");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// The folders synced before the first count.

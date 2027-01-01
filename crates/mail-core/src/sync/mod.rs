@@ -62,6 +62,9 @@ pub struct FolderCtx<'a> {
     /// changed (no CONDSTORE): the Inbox, the folder on screen, one the server, the counts or
     /// the user said changed. Other folders get it every `FLAGS_CHECK_INTERVAL` (`chunked`).
     pub flags_now: bool,
+    /// Ask the server about it even if its folder listing says nothing changed (Graph): the
+    /// listing is from before what we're after (`Shared::sent_due`).
+    pub ask_now: bool,
     /// `Store::local_epoch` when the step started (before checking for pending actions): the
     /// step's writes fail with `SyncSuperseded` if the user changed something meanwhile.
     pub epoch: u64,
@@ -151,6 +154,8 @@ pub struct SyncOptions {
     /// Where the server can't tell of new mail itself (no IDLE: Microsoft Graph), how often
     /// the Inbox alone is asked between passes.
     pub inbox_poll: Duration,
+    /// New mail in the Inbox has the folder for sent mail looked at too, this far apart.
+    pub sent_apart: Duration,
     /// A draft goes to the server this long after its last change…
     pub drafts_wait: Duration,
     /// …and this long after it last did, while it's being written.
@@ -171,6 +176,7 @@ impl Default for SyncOptions {
             download_bodies: true,
             refresh_interval: Duration::from_secs(60),
             inbox_poll: Duration::from_secs(30),
+            sent_apart: Duration::from_secs(15),
             drafts_wait: Duration::from_secs(4),
             drafts_apart: Duration::from_secs(30),
             later_wait: Duration::from_secs(12),
@@ -229,6 +235,10 @@ struct Shared {
     progress_dirty: std::sync::atomic::AtomicBool,
     /// Folders the server told us changed (IDLE); the headers task re-syncs them first.
     dirty: Mutex<HashSet<i64>>,
+    /// New mail came to the Inbox: the folder with what the user sends from another device is
+    /// looked at too (`sent_folder`). Servers tell of the Inbox's changes at once, not of that
+    /// one's, so a chat would show the answer to a reply that isn't there for up to a minute.
+    sent_due: std::sync::atomic::AtomicBool,
     /// Wakes the headers task (dirty folders, count sweep requests).
     refresh: Notify,
     /// The user asked to check for new mail now: the headers task starts a fresh pass over
@@ -295,6 +305,10 @@ impl Shared {
     /// shown (their bodies stored, `announce_stored`). Nobody knows when mail reached the server:
     /// announced when it can be read, it's on time.
     fn new_mail(&self, folder_id: i64, at: &[Address]) {
+        if self.store.folders(self.account.id).is_ok_and(|all| all.iter().any(|f| f.id == folder_id && f.role == Some(FolderRole::Inbox))) {
+            self.sent_due.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.refresh.notify_one();
+        }
         let uids: Vec<u32> = at.iter().filter_map(|a| if let Address::Uid(u) = a { Some(*u) } else { None }).collect();
         let remote: Vec<&str> = at.iter().filter_map(|a| if let Address::Remote(id) = a { Some(id.as_str()) } else { None }).collect();
         let found = (|| -> Result<Vec<i64>> {
@@ -538,6 +552,7 @@ impl AccountSync {
             new_headers: Notify::new(),
             progress_dirty: std::sync::atomic::AtomicBool::new(true),
             dirty: Mutex::new(HashSet::new()),
+            sent_due: Default::default(),
             refresh: Notify::new(),
             check: watch::Sender::new(0),
             checked: watch::Sender::new([0, u64::MAX, u64::MAX]),
@@ -833,6 +848,8 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
     // died quietly), then a reported pass over every folder.
     let mut reconnect = false;
     let mut last_full_sweep: Option<tokio::time::Instant> = None;
+    // When the folder for sent mail was last looked at (`Shared::sent_due`).
+    let mut sent_looked: Option<tokio::time::Instant> = None;
     let mut woke = imap::wake_watch();
     let mut check = shared.check.subscribe();
 
@@ -912,6 +929,18 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
                 plan.retain(|p| p != id);
                 plan.insert(0, *id);
             }
+            // New mail in the Inbox: what the user sent from another device, again.
+            let sent = sent_folder(&folders, conn.gmail()).filter(|id| plan.contains(id));
+            if shared.sent_due.load(std::sync::atomic::Ordering::SeqCst) && sent_looked.is_none_or(|t| t.elapsed() >= shared.options.sent_apart) {
+                match sent {
+                    // (One that isn't synced whole yet goes on as it was.)
+                    Some(id) if shared.store.folder_sync_state(id)?.complete => {
+                        done.remove(&id);
+                        started.remove(&id);
+                    }
+                    _ => shared.sent_due.store(false, std::sync::atomic::Ordering::SeqCst),
+                }
+            }
             let Some(&next) = plan.iter().find(|id| !done.contains(id)) else {
                 if shared.counts_due.swap(false, std::sync::atomic::Ordering::SeqCst) {
                     sweep_counts(&shared, conn.as_mut(), None).await?;
@@ -946,6 +975,7 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
                     }
                     _ = shared.refresh.notified() => continue,
                     _ = tokio::time::sleep_until(refresh) => break,
+                    _ = tokio::time::sleep_until(sent_looked.unwrap_or(refresh) + shared.options.sent_apart), if shared.sent_due.load(std::sync::atomic::Ordering::SeqCst) => continue,
                     // No push for new mail: the Inbox alone, sooner than the next pass (one
                     // request through Graph; the whole pass lists every folder too).
                     _ = tokio::time::sleep(shared.options.inbox_poll), if !conn.pushes() => {
@@ -971,6 +1001,12 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
                 }
                 Progress::NewMail { folder_id, at } => shared.new_mail(folder_id, &at),
             };
+            let mut ask_now = false;
+            if Some(next) == sent {
+                // (Before the step: mail that comes during it has it looked at once more.)
+                ask_now = shared.sent_due.swap(false, std::sync::atomic::Ordering::SeqCst);
+                sent_looked = Some(tokio::time::Instant::now());
+            }
             let ctx = FolderCtx {
                 store: &shared.store,
                 account,
@@ -978,6 +1014,7 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
                 label_folders: &label_folders,
                 first_in_pass: started.insert(next),
                 flags_now: changed.remove(&next) || Some(next) == current_focus || folder.role == Some(FolderRole::Inbox),
+                ask_now,
                 epoch,
                 report: &report,
             };
@@ -1013,6 +1050,13 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
 /// How long an IDLE push waits for pending actions to be sent before handing the folder to the
 /// headers task (the undo window is 5 s).
 const PUSH_WAITS_FOR_OUTBOX: Duration = Duration::from_secs(12);
+
+/// Where what the user sends from another device is: All Mail on Gmail (its Sent is a label), else
+/// Sent.
+fn sent_folder(folders: &[Folder], gmail: bool) -> Option<i64> {
+    let role = if gmail { FolderRole::All } else { FolderRole::Sent };
+    folders.iter().find(|f| f.role == Some(role)).map(|f| f.id)
+}
 
 /// Whether the full count sweep waits for a folder of this pass that new mail comes in: the one on
 /// screen, the Inbox, and what's sent from another device, which is only in All Mail (Gmail) or
@@ -1419,6 +1463,7 @@ async fn sync_pushed_folder(shared: &Shared, conn: &mut dyn MailSession, folder_
         label_folders: &label_folders,
         first_in_pass: true,
         flags_now: true,
+        ask_now: true,
         epoch,
         report: &report,
     };
