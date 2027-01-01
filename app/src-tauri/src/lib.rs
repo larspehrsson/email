@@ -1669,10 +1669,33 @@ fn cannot_open(app: &tauri::AppHandle, e: &anyhow::Error) {
     app.dialog().message(text).title(title).kind(MessageDialogKind::Error).show(|_| std::process::exit(1));
 }
 
-/// The app's own pages are served from the dev server or the `tauri:` asset scheme.
-fn is_app_url(url: &tauri::Url) -> bool {
+/// The app's own pages: the `tauri:` asset scheme (`tauri.localhost` on Windows), or, in
+/// development, the dev server. A link in mail to anything else on this computer
+/// (`http://localhost:8080`) is a link like any other.
+fn is_app_url(app: &tauri::AppHandle, url: &tauri::Url) -> bool {
+    let dev = app.config().build.dev_url.as_ref().filter(|_| tauri::is_dev());
+    is_own_page(url, dev)
+}
+
+fn is_own_page(url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
     matches!(url.scheme(), "tauri" | "about" | "data")
-        || matches!(url.host_str(), Some("localhost" | "tauri.localhost" | "127.0.0.1"))
+        || url.host_str() == Some("tauri.localhost")
+        || dev.is_some_and(|d| d.origin() == url.origin())
+}
+
+#[cfg(test)]
+#[test]
+fn a_link_to_this_computer_isnt_the_apps_own_page() {
+    let url = |s: &str| tauri::Url::parse(s).unwrap();
+    let dev = url("http://localhost:1420");
+    for own in ["tauri://localhost/", "http://tauri.localhost/index.html", "about:srcdoc"] {
+        assert!(is_own_page(&url(own), None), "{own}");
+    }
+    for link in ["http://localhost/", "http://localhost:1420/", "http://127.0.0.1:8080/", "https://example.com/"] {
+        assert!(!is_own_page(&url(link), None), "{link}");
+    }
+    assert!(is_own_page(&url("http://localhost:1420/index.html"), Some(&dev)));
+    assert!(!is_own_page(&url("http://localhost:8080/"), Some(&dev)));
 }
 
 /// Servers of pictures in mail can set cookies (a tracker's, to know you again), and the web
@@ -1735,7 +1758,7 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
             tauri::webview::NewWindowResponse::Deny
         })
         .on_navigation(move |url| {
-            if is_app_url(url) {
+            if is_app_url(&nav_opener, url) {
                 return true;
             }
             open_link(&nav_opener, "main", url.as_str());
@@ -2239,7 +2262,7 @@ fn open_file_window(app: &tauri::AppHandle, id: i64, name: &str) -> Res<()> {
             tauri::webview::NewWindowResponse::Deny
         })
         .on_navigation(move |url| {
-            if is_app_url(url) {
+            if is_app_url(&nav_opener, url) {
                 return true;
             }
             open_link(&nav_opener, &nav_label, url.as_str());
@@ -2315,7 +2338,7 @@ async fn open_compose(app: tauri::AppHandle, draft_id: i64) -> Res<()> {
             tauri::webview::NewWindowResponse::Deny
         })
         .on_navigation(move |url| {
-            if is_app_url(url) {
+            if is_app_url(&nav_opener, url) {
                 return true;
             }
             open_link(&nav_opener, &nav_label, url.as_str());
@@ -2367,7 +2390,7 @@ async fn open_settings(app: tauri::AppHandle, at: Option<String>, account_id: Op
             tauri::webview::NewWindowResponse::Deny
         })
         .on_navigation(move |url| {
-            if is_app_url(url) {
+            if is_app_url(&nav_opener, url) {
                 return true;
             }
             open_link(&nav_opener, "settings", url.as_str());
@@ -2422,7 +2445,7 @@ async fn open_print(app: tauri::AppHandle, target: serde_json::Value) -> Res<()>
             tauri::webview::NewWindowResponse::Deny
         })
         .on_navigation(move |url| {
-            if is_app_url(url) {
+            if is_app_url(&nav_opener, url) {
                 return true;
             }
             open_link(&nav_opener, &nav_label, url.as_str());
