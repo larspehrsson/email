@@ -800,7 +800,7 @@ async fn step(
         let quiet = folder.role != Some(FolderRole::Inbox)
             && server.is_some_and(|s| s == store.local_counts(folder.id).unwrap_or_default())
             && asked.is_some_and(|t: Instant| t.elapsed() < QUIET_RECHECK);
-        if ctx.first_in_pass && quiet {
+        if ctx.first_in_pass && quiet && !ctx.ask_now {
             return Ok(Step::Done);
         }
         let r = changes(pages, ctx, link).await;
@@ -1368,6 +1368,8 @@ mod tests {
         dir: std::path::PathBuf,
         store: Store,
         account: Account,
+        /// `FolderCtx::ask_now` of its steps.
+        ask_now: bool,
     }
 
     impl Setup {
@@ -1380,7 +1382,7 @@ mod tests {
             store
                 .sync_folder_list_from(account.id, &[lf("AAMk-inbox", Some(FolderRole::Inbox)), lf("AAMk-work", None)], true)
                 .unwrap();
-            Setup { dir, store, account }
+            Setup { dir, store, account, ask_now: false }
         }
 
         fn folder(&self, raw: &str) -> Folder {
@@ -1412,6 +1414,7 @@ mod tests {
                 label_folders: &none,
                 first_in_pass: true,
                 flags_now: true,
+                ask_now: self.ask_now,
                 epoch: self.store.local_epoch(),
                 report: &report,
             };
@@ -1430,6 +1433,7 @@ mod tests {
                 label_folders: &none,
                 first_in_pass: true,
                 flags_now: true,
+                ask_now: self.ask_now,
                 epoch: self.store.local_epoch(),
                 report: &report,
             };
@@ -1700,6 +1704,20 @@ mod tests {
         assert_eq!(s.known_step(&mut pages, &known, &work).unwrap(), Step::Done);
         assert_eq!(pages.asked, ["/delta-1"], "asked again");
         assert!(known.asked.lock().unwrap()[&work.id] > old, "and the time kept");
+    }
+
+    /// Sent after new mail in the Inbox: the listing's counts are from before a reply sent elsewhere.
+    #[test]
+    fn a_quiet_folder_is_asked_when_it_has_to_be_now() {
+        let mut s = Setup::new("ask-now");
+        let work = s.folder("AAMk-work");
+        listed(&s, &work);
+        let mut pages = Fake::new(vec![page(vec![msg("c", false)], None, Some("/delta-2"))]);
+        s.ask_now = true;
+        let (r, _) = s.step(&mut pages, &mut HashMap::new(), &work, Some((2, 0)), &mut Some(Instant::now()));
+        assert_eq!(r.unwrap(), Step::Done);
+        assert_eq!(pages.asked, ["/delta-1"]);
+        assert!(s.ids(&work).contains(&"c".to_string()));
     }
 
     #[test]

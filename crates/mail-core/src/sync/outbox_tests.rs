@@ -213,6 +213,7 @@ pub(super) fn shared_for(store: Arc<Store>, account: Account, service: Arc<dyn M
         new_headers: Notify::new(),
         progress_dirty: Default::default(),
         dirty: Default::default(),
+        sent_due: Default::default(),
         refresh: Notify::new(),
         check: watch::Sender::new(0),
         checked: watch::Sender::new([0, u64::MAX, u64::MAX]),

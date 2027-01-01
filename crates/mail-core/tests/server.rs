@@ -202,7 +202,7 @@ async fn app_on(s: &Servers, user: &str, computer: &str, download_bodies: bool, 
         &dir,
         Secrets::memory(),
         Arc::new(mail_core::sync::chunked::ChunkedNewestFirst::new(40)),
-        SyncOptions { body_workers: 1, download_bodies, refresh_interval: Duration::from_secs(600), inbox_poll, drafts_wait: Duration::from_secs(1), drafts_apart: Duration::from_secs(3), later_wait: Duration::ZERO, later_settle: Duration::from_secs(1), later_others: Duration::ZERO },
+        SyncOptions { body_workers: 1, download_bodies, refresh_interval: Duration::from_secs(600), inbox_poll, sent_apart: Duration::from_secs(1), drafts_wait: Duration::from_secs(1), drafts_apart: Duration::from_secs(3), later_wait: Duration::ZERO, later_settle: Duration::from_secs(1), later_others: Duration::ZERO },
     )
     .expect("opening the store");
     let account = core
@@ -319,6 +319,25 @@ async fn changes_made_elsewhere_arrive() {
         shown == 4 && inbox.unread == shown && inbox.total == 5
     })
     .await;
+}
+
+/// A reply sent from a phone, then the answer to it: the answer's push brings the reply too.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_sent_elsewhere_comes_with_the_answer_to_it() {
+    let Some(s) = servers() else { return };
+    let user = new_user("phone");
+    let mut other = other_client(&s, &user).await;
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Lunch?", 1), None).await;
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    until("the first message", 30, || a.messages(FolderRole::Inbox).len() == 1).await;
+    until("the first pass", 30, || a.core.store.folder_sync_state(a.folder(FolderRole::Sent).id).unwrap().complete).await;
+    let sent = a.folder(FolderRole::Sent).raw_name;
+    append(&mut other, &sent, &raw_message(&user, "Jane Doe <jane@example.test>", "Re: Lunch?", 2), Some("(\\Seen)")).await;
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Re: Lunch? At noon", 3), None).await;
+    until("the answer", 20, || a.messages(FolderRole::Inbox).len() == 2).await;
+    // (The periodic poll is minutes away.)
+    until("the reply it answers", 20, || a.subjects(FolderRole::Sent) == ["Re: Lunch?"]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
