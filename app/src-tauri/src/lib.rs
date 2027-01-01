@@ -1829,7 +1829,7 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
             tauri::webview::NewWindowResponse::Deny
         })
         .on_navigation(move |url| {
-            if is_app_url(url) {
+            if is_app_url(&nav_opener, url) {
                 return true;
             }
             open_link(&nav_opener, "main", url.as_str());
