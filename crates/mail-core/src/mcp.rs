@@ -1253,6 +1253,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// What the chat goes by to send such a draft from under its messages, or edit it in its box
+    /// (`boxOf` in ChatView.tsx): from and to whom a reply from there is, and only text.
+    #[test]
+    fn a_replys_draft_is_one_a_chats_box_can_hold() {
+        let (dir, core, me, _) = setup("chat");
+        let inbox = core.folders(me).unwrap()[0].id;
+        let id = core.store.message_ids_for_uids(inbox, &[1]).unwrap()[0];
+        let raw = b"From: Ann <ann@z.com>\r\nTo: me@x.com, jane.doe@example.com\r\nSubject: Hello 0\r\nContent-Type: text/plain\r\n\r\nLunch?\r\n";
+        core.store.store_body(id, raw, None, true, None).unwrap();
+        block(async {
+            let mut sess = Session { client: "test".into() };
+            let h = host(Settings { enabled: true, drafts: true, ..Default::default() }, false);
+            for (all, mode, cc) in [(false, ReplyMode::Reply, 0), (true, ReplyMode::ReplyAll, 1)] {
+                let (err, text) = tool(&core, &h, &mut sess, "create_draft", json!({ "reply_to_message_id": id, "reply_all": all, "body": "Yes.\n\nNoon?" })).await;
+                assert!(!err, "{text}");
+                let draft = serde_json::from_str::<Value>(&text).unwrap()["draft_id"].as_i64().unwrap();
+                let d = core.open_draft(draft).unwrap();
+                let r = serde_json::to_value(core.reply_context(id, mode).await.unwrap()).unwrap();
+                for key in ["accountId", "fromIdentity", "to", "cc", "subject", "replyingTo"] {
+                    assert_eq!(d[key], r[key], "{key}");
+                }
+                assert_eq!((d["replyingTo"].as_i64(), d["cc"].as_array().unwrap().len()), (Some(id), cc));
+                assert_eq!(d["html"], "<p>Yes.</p><p>Noon?</p>");
+                assert!(d["forwarding"].is_null() && d["bcc"] == json!([]) && d["fwdAttachments"] == json!([]) && d.get("chat").is_none());
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn contacts_come_only_from_the_accounts_allowed() {
         let (dir, core, me, work) = setup("contacts");
