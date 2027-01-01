@@ -262,8 +262,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "get_thread",
         need: Need::Read,
-        description: "The conversation a message belongs to, oldest first, each message with its text.",
-        schema: || json!({ "type": "object", "properties": { "message_id": { "type": "integer" } }, "required": ["message_id"] }),
+        description: "The conversation a message belongs to, oldest first, each message with its text: that message and the ones before it (a short conversation whole). earlier and later count those left out: for earlier ones, ask again with the first message's id; for later ones, with newest_id. Where quote_left_out is true, the message also quotes the one it answers.",
+        schema: || json!({ "type": "object", "properties": { "message_id": { "type": "integer" }, "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "How many messages. Default 10." } }, "required": ["message_id"] }),
         read_only: true,
         destructive: false,
     },
@@ -468,6 +468,23 @@ fn clip(s: &str, n: usize) -> String {
     } else {
         format!("{}\n[… cut: the message is longer]", s.chars().take(n).collect::<String>())
     }
+}
+
+/// A reply's text without the original quoted under it: the `>` lines it ends with and the line
+/// that introduces them ("On …, Ann wrote:", in any language, wrapped or not). None if it has no
+/// such quote: one with answers in it or under it, or that nothing introduces, is part of what it says.
+fn without_quote(text: &str) -> Option<&str> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let blank = |i: &usize| lines[*i].trim().is_empty();
+    let quoted = |i: &usize| lines[*i].trim_start().starts_with('>');
+    let start = lines.len() - (0..lines.len()).rev().take_while(|i| blank(i) || quoted(i)).count();
+    (start..lines.len()).find(quoted)?;
+    // (Blank lines between the two were counted with the quote, so this is the line over them.)
+    let last = start.checked_sub(1).filter(|&i| lines[i].trim_end().ends_with(':'))?;
+    // Wrapped, it's two or three lines; a longer paragraph is the writer's own.
+    let first = last + 1 - (0..=last).rev().take_while(|i| !blank(i) && !quoted(i)).count();
+    let intro = if last - first < 3 { first } else { last };
+    Some(&text[..lines[..intro].iter().map(|l| l.len()).sum()])
 }
 
 /// A message's account, if the user lets AI apps at it.
@@ -906,18 +923,35 @@ async fn run<H: Host>(core: &Core, host: &H, session: &Session, s: &Settings, na
             message_account(core, s, id)?;
             let thread = core.store.message_thread_id(id)?.unwrap_or(id);
             let folder = context_folder(core, id)?;
-            let view = core.thread_messages(thread, folder, ThreadScope { all_folders: true, include_trash: false })?;
+            let scope = |include_trash| ThreadScope { all_folders: true, include_trash };
+            let mut all = core.thread_messages(thread, folder, scope(false))?.messages;
+            if !all.iter().any(|m| m.id == id) {
+                all = core.thread_messages(thread, folder, scope(true))?.messages;
+            }
+            // Up to the message asked for: what leads to it, not how a long conversation began.
+            let limit = a.i64("limit").unwrap_or(10).clamp(1, 50) as usize;
+            let upto = all.iter().position(|m| m.id == id).map_or(all.len(), |i| i + 1).max(limit).min(all.len());
+            let from = upto.saturating_sub(limit);
             let mut out = Vec::new();
-            for m in view.messages.iter().take(50) {
+            for m in &all[from..upto] {
                 let text = match core.detail_now(m.id).await {
                     Ok(d) => d.text.clone().or_else(|| d.html.as_deref().map(mail_parser::decoders::html::html_to_text)).unwrap_or_default(),
                     Err(e) => format!("[couldn't open: {e:#}]"),
                 };
                 let mut v = summary(core, m);
-                v["text"] = json!(clip(text.trim(), TEXT_MAX / 4));
+                // (Only when what it quotes can be read here too.)
+                let own = m.replies_to.and_then(|_| without_quote(&text));
+                if own.is_some() {
+                    v["quote_left_out"] = json!(true);
+                }
+                v["text"] = json!(clip(own.unwrap_or(&text).trim(), TEXT_MAX / 4));
                 out.push(v);
             }
-            Ok(json!({ "messages": out }))
+            let mut v = json!({ "messages": out, "earlier": from, "later": all.len() - upto });
+            if upto < all.len() {
+                v["newest_id"] = json!(all[all.len() - 1].id);
+            }
+            Ok(v)
         }
         "find_contacts" => {
             let q = a.str("query").unwrap_or_default();
@@ -1277,6 +1311,88 @@ mod tests {
                 assert_eq!((d["replyingTo"].as_i64(), d["cc"].as_array().unwrap().len()), (Some(id), cc));
                 assert_eq!(d["html"], "<p>Yes.</p><p>Noon?</p>");
                 assert!(d["forwarding"].is_null() && d["bcc"] == json!([]) && d["fwdAttachments"] == json!([]) && d.get("chat").is_none());
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_quote_under_a_reply_is_left_out_but_not_what_answers_one() {
+        for (text, want) in [
+            ("Yes.\n\nOn Fri, Jan 1, 2027 at 11:43 AM, Jane Doe <jane.doe@example.com> wrote:\n> Lunch?\n> Noon?\n", "Yes.\n\n"),
+            // Wrapped, in another language, a blank line before the quote, CRLF.
+            ("Ja.\r\n\r\nDen fre. 1. jan. 2027 kl. 11.43 skrev Jane Doe\r\n<jane.doe@example.com>:\r\n\r\n> Frokost?\r\n>\r\n> Jane\r\n\r\n", "Ja.\r\n\r\n"),
+            // Answers over a quoted line stay, with the quote under it all gone.
+            ("> Lunch?\nYes.\n\nJane wrote:\n> Lunch?\n> Noon?", "> Lunch?\nYes.\n\n"),
+            // Only the line over the quote, not the paragraph it ends.
+            ("One\ntwo\nthree\nJane wrote:\n> Lunch?", "One\ntwo\nthree\n"),
+        ] {
+            assert_eq!(without_quote(text), Some(want), "{text:?}");
+        }
+        for text in ["Yes.", "", "> Lunch?\nYes.", "Jane wrote:\n> Lunch?\n\nYes, noon.", "See this\n> Lunch?", "Two things:\n- a\n- b"] {
+            assert_eq!(without_quote(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_conversation_is_read_up_to_the_message_asked_for() {
+        let (dir, core, me, _) = setup("thread");
+        let inbox = core.folders(me).unwrap()[0].id;
+        // Thirty messages, each answering the one before and quoting it.
+        for n in 1..=30u32 {
+            let rec = HeaderRecord {
+                uid: 100 + n,
+                message_id: Some(format!("t{n}@x")),
+                in_reply_to: (n > 1).then(|| format!("t{}@x", n - 1)),
+                subject: "Lunch".into(),
+                from_name: "Jane Doe".into(),
+                from_addr: "jane.doe@example.com".into(),
+                to_addrs: "me@x.com".into(),
+                date: 1_700_000_000 + i64::from(n) * 60,
+                ..Default::default()
+            };
+            core.store.upsert_headers(me, inbox, &[rec], &HashMap::new()).unwrap();
+        }
+        let ids: Vec<i64> = {
+            let page = core.list_messages_by(inbox, ListSort::Received, &ListFilter::default(), 0, 100).unwrap();
+            let mut all: Vec<_> = page.messages.iter().filter(|m| m.subject == "Lunch").map(|m| (m.date, m.id)).collect();
+            all.sort();
+            all.into_iter().map(|x| x.1).collect()
+        };
+        assert_eq!(ids.len(), 30);
+        for (i, id) in ids.iter().enumerate() {
+            let n = i + 1;
+            let raw = format!("From: jane.doe@example.com\r\nSubject: Lunch\r\nContent-Type: text/plain\r\n\r\nText {n}\r\n\r\nOn Friday, Jane Doe wrote:\r\n> Text {}\r\n", n - 1);
+            core.store.store_body(*id, raw.as_bytes(), None, true, None).unwrap();
+        }
+        block(async {
+            let mut sess = Session { client: "test".into() };
+            let h = host(Settings { enabled: true, ..Default::default() }, false);
+            let mut read = async |args: Value| {
+                let (err, text) = tool(&core, &h, &mut sess, "get_thread", args).await;
+                assert!(!err, "{text}");
+                let v: Value = serde_json::from_str(&text).unwrap();
+                let got: Vec<i64> = v["messages"].as_array().unwrap().iter().map(|m| m["id"].as_i64().unwrap()).collect();
+                (got, v)
+            };
+            // The newest: it and the nine before it, without what they quote.
+            let (got, v) = read(json!({ "message_id": ids[29] })).await;
+            assert_eq!(got, ids[20..]);
+            assert_eq!((v["earlier"].as_i64(), v["later"].as_i64(), v.get("newest_id")), (Some(20), Some(0), None));
+            assert_eq!((v["messages"][9]["text"].as_str(), v["messages"][9]["quote_left_out"].as_bool()), (Some("Text 30"), Some(true)));
+            // One in the middle: up to it, saying there's more, and which is the newest.
+            let (got, v) = read(json!({ "message_id": ids[14], "limit": 3 })).await;
+            assert_eq!(got, ids[12..15]);
+            assert_eq!((v["earlier"].as_i64(), v["later"].as_i64(), v["newest_id"].as_i64()), (Some(12), Some(15), Some(ids[29])));
+            // The first: nothing before it, so those after it. What it quotes isn't here: kept.
+            let (got, v) = read(json!({ "message_id": ids[0] })).await;
+            assert_eq!(got, ids[..10]);
+            assert!(v["messages"][0]["text"].as_str().unwrap().contains("> Text 0") && v["messages"][0].get("quote_left_out").is_none());
+            // At most fifty; a short conversation whole, whichever of its messages is asked for.
+            for id in [ids[0], ids[14], ids[29]] {
+                let (got, v) = read(json!({ "message_id": id, "limit": 500 })).await;
+                assert_eq!(got, ids);
+                assert_eq!((v["earlier"].as_i64(), v["later"].as_i64()), (Some(0), Some(0)));
             }
         });
         let _ = std::fs::remove_dir_all(&dir);
