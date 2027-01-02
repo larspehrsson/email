@@ -15515,6 +15515,40 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a chat opened with a draft under its messages is drawn with it: the messages don’t jump up as it comes in', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      await page.evaluate(() => {
+        const common = { accountId: 1, to: [{ name: 'Jim Doe', addr: 'jim.doe@example.net' }], cc: [], bcc: [], subject: 'Re: Seed library', html: '<p>Shall we say Friday?</p>', replyingTo: Number(document.querySelector('.chat-row').dataset.mid) };
+        localStorage.setItem('mock.drafts', JSON.stringify({ 90: { ...common, attachments: [], forwarding: null, listed: true, draft: { ...common, mode: 'reply', showCc: false, forwarding: null, quoteHtml: null, fwdAttachments: [], edited: true } } }));
+        window.dispatchEvent(new StorageEvent('storage', { key: 'mock.drafts' }));
+      });
+      await page.locator('.chat-draft').waitFor();
+      await page.locator('.row', { hasText: 'Hike on Sunday?' }).first().click();
+      await page.locator('.conv-head .reader-subject', { hasText: 'Hike on Sunday?' }).waitFor();
+      // Each frame in which messages are seen: whether the draft is there, and where the last one is.
+      await page.evaluate(() => {
+        window.__seen = [];
+        const look = () => {
+          const last = document.querySelector('.conv-head .reader-subject')?.textContent.includes('Seed library') ? [...document.querySelectorAll('.chat-row')].at(-1) : null;
+          if (last && getComputedStyle(last).visibility === 'visible') window.__seen.push([document.querySelectorAll('.chat-draft').length, Math.round(last.getBoundingClientRect().bottom)]);
+          window.__look = requestAnimationFrame(look);
+        };
+        look();
+      });
+      await page.locator('.row', { hasText: 'Seed library' }).first().click();
+      await page.locator('.chat-draft').waitFor();
+      await page.waitForTimeout(700);
+      const seen = await page.evaluate(() => (cancelAnimationFrame(window.__look), window.__seen));
+      assert.ok(seen.length > 0, 'the messages show');
+      assert.deepEqual(seen.filter(([drafts]) => drafts !== 1), [], 'never without the draft');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a draft under a chat’s messages is sent, edited in the box and deleted right there, without a compose window', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {

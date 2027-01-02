@@ -571,6 +571,15 @@ export function ChatView(props: {
     setFromId(props.messages[Math.max(0, i - BATCH)]!.id);
   };
   createEffect(on([shown, fromIdx], () => queueMicrotask(older)));
+  // Opened with drafts to show under the messages: drawn once it's known which show, all at
+  // once, or the messages would jump up as they come in. (Not for long: one still on the server
+  // comes in when it's here.)
+  const [awaited, setAwaited] = createSignal<ReadonlySet<number>>(new Set(untrack(() => props.drafts ?? []).map((m) => m.id)));
+  const draftLooked = (id: number) => {
+    if (untrack(awaited).has(id)) setAwaited(new Set([...untrack(awaited)].filter((x) => x !== id)));
+  };
+  const awaitTimer = setTimeout(() => setAwaited(new Set<number>()), 400);
+  onCleanup(() => clearTimeout(awaitTimer));
   /** Shown once: from then on, a message that comes in slides in. */
   const [live, setLive] = createSignal(false);
   const settle = setTimeout(() => setLive(true), 600);
@@ -1297,7 +1306,7 @@ export function ChatView(props: {
       >
         <div
           class="chat-log"
-          classList={{ live: live() }}
+          classList={{ live: live(), opening: awaited().size > 0 }}
           ref={(el) => (inner = el)}
         >
           <div class="chat-before" classList={{ done: bubblesFrom() === 0 }} ref={(el) => (reserveEl = el)} style={{ height: `${reserve}px` }} aria-hidden="true" />
@@ -1360,7 +1369,7 @@ export function ChatView(props: {
             </For>
             <For each={props.drafts}>{(m) => (
               <Show when={!leaving().has(m.draftId ?? 0)}>
-                <DraftBubble m={m} answers={answeredBy(m)} fits={async (d) => !!(await boxOf(d))} look={`${moved()} ${people() > 1} ${list().some((x) => x.id === m.repliesTo)}`} onSend={() => void sendDraft(m.draftId!)} onEdit={() => void editDraftHere(m.draftId!)} onDelete={() => void deleteDraft(m.draftId!)} />
+                <DraftBubble m={m} answers={answeredBy(m)} fits={async (d) => !!(await boxOf(d))} look={`${moved()} ${people() > 1} ${list().some((x) => x.id === m.repliesTo)}`} onLooked={() => draftLooked(m.id)} onSend={() => void sendDraft(m.draftId!)} onEdit={() => void editDraftHere(m.draftId!)} onDelete={() => void deleteDraft(m.draftId!)} />
               </Show>
             )}</For>
           </div>

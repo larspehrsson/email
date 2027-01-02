@@ -54,6 +54,8 @@ export function DraftBubble(props: {
   fits: (d: ComposeState) => Promise<boolean>;
   /** What `fits` and the box's own draft go by: looked at again when it changes. */
   look: string;
+  /** It's known whether it shows, and what it says: the chat can be drawn with it. */
+  onLooked: () => void;
   onSend: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -66,21 +68,30 @@ export function DraftBubble(props: {
   // Shown once it's known not to be the box's, and looked at again as it's saved: a box's draft
   // edited in a compose window is an ordinary one from then on.
   const [place, setPlace] = createSignal<'box' | 'here' | 'window'>('box');
+  const [looked, setLooked] = createSignal(false);
+  createEffect(() => {
+    if (looked() && (place() === 'box' || text() != null)) props.onLooked();
+  });
   createEffect(
     on(
       () => [props.m.draftId, body.shown(), props.look] as const,
       ([id]) => {
         // (Written in another app: never the box's.)
-        if (id == null) return void setPlace('window');
+        if (id == null) {
+          setPlace('window');
+          return void setLooked(true);
+        }
         let stale = false;
         onCleanup(() => (stale = true));
         const look = async () => {
           const d = (await api.openDraft(id)) as ComposeState | null;
           const at = !d || d.chat ? 'box' : (await props.fits(d).catch(() => false)) ? 'here' : 'window';
-          if (!stale) setPlace(at);
+          if (stale) return;
+          setPlace(at);
+          setLooked(true);
         };
         // (Gone: sent or deleted; its row goes as the conversation looks again.)
-        look().catch(() => {});
+        look().catch(() => !stale && setLooked(true));
       },
     ),
   );

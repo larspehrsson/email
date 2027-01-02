@@ -1943,6 +1943,9 @@ body.resizing iframe {
   max-width: 780px;
   margin: 0 auto;
 }
+.chat-log.opening {
+  visibility: hidden;
+}
 .chat-log::before {
   content: '';
   flex: 1 0 0;
