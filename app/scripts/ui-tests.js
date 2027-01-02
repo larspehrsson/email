@@ -13724,6 +13724,32 @@ describe('swiping a row sideways', () => {
     }
   });
 
+  test('a swipe can turn round: the row goes with it to the other side and its action, or stays in its place where that does nothing', async () => {
+    for (const other of ['star', 'none']) {
+      const { page, errors, close } = await openOn({ threaded: false, init: `localStorage.setItem('ui.swipeRight', '"${other}"')` });
+      try {
+        const { row, id } = await aRow(page);
+        // Left, then back and as far to the right, without a pause; where the row is meanwhile.
+        const seen = await row.evaluate(async (el) => {
+          const at = [];
+          for (const d of [...Array(6).fill(15), ...Array(12).fill(-15)]) {
+            el.dispatchEvent(new WheelEvent('wheel', { deltaX: d, bubbles: true, cancelable: true }));
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            at.push([el.dataset.swipe, parseFloat(el.style.getPropertyValue('--swipe-x'))]);
+          }
+          return at;
+        });
+        assert.deepEqual(seen[5], ['left', -90]);
+        assert.deepEqual(seen.at(-1), other === 'none' ? ['left', 0] : ['right', 90], other);
+        await page.waitForFunction((i) => !document.querySelector(`.folder-layer .row[data-id="${i}"]`)?.hasAttribute('data-swipe'), id);
+        assert.equal(await page.locator('.toast').count(), 0);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
   test('a swipe left alone short of the bar full slides back, and does nothing', async () => {
     const { page, errors, close } = await openOn({ threaded: false });
     try {

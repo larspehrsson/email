@@ -1693,7 +1693,15 @@ export function MessageList(props: {
       swipeRelease(w);
       return;
     }
-    if (!side || action === 'none') return;
+    if (!side || action === 'none') {
+      // Nothing to do that way: taken there from the other side, the row is back in its place.
+      if (w.el.dataset.swipe) {
+        delete w.el.dataset.swipeArmed;
+        swipeDraw = { el: w.el, x: 0, w: 0, p: 0 };
+        if (!swipeFrame) swipeFrame = requestAnimationFrame(drawSwipe);
+      }
+      return;
+    }
     if (w.el.dataset.swipe !== side || w.el.dataset.swipeKind !== action) {
       const says = swipeSays(action, it);
       w.el.dataset.swipe = side;
