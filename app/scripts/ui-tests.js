@@ -17901,7 +17901,14 @@ describe('on a phone', () => {
     try {
       await page.locator('.folder-layer .row').first().waitFor();
       const f = await finger(page, context);
-      const drag = async (from, dy) => { await f.down(300, from); await f.to(0, dy); await f.up(); await page.waitForTimeout(350); };
+      // (Until the list stands still: its last pixel of gliding comes some 370 ms after the finger.)
+      const drag = async (from, dy) => {
+        await f.down(300, from);
+        await f.to(0, dy);
+        await f.up();
+        await page.waitForTimeout(350);
+        for (let was = -1; was !== (was = await top()); ) await page.waitForTimeout(100);
+      };
       const box = (q) => page.locator(q).first().evaluate((e) => { const r = e.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, seen: getComputedStyle(e).visibility === 'visible' && r.bottom > 0 && r.top < innerHeight }; });
       const around = async () => ({ search: (await box('.search-field')).seen, folder: (await box('.folder-layer .list-head')).seen, tabs: (await box('.phone-tabs')).seen, compose: (await box('.search-compose')).seen });
       const ALL = { search: true, folder: true, tabs: true, compose: true };
