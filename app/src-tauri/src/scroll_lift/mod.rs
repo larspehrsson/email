@@ -14,9 +14,8 @@
 //! swipe acts when its bar is full). The command `scroll_lift_available` is how it asks.
 //!
 //! - macOS (`macos.rs`): `NSEvent` scroll phases, through a local event monitor.
-//! - Linux: not done. GTK says so on the web view: its `scroll-event` has `is_stop()` for the
-//!   fingers lifting from a touchpad (smooth scrolling), which `webkit2gtk`'s `WebView` lets one
-//!   connect to without taking the event from WebKit (return `Propagation::Proceed`).
+//! - Linux (`linux.rs`): GTK's scroll events on the web view, whose last one (`is_stop`) is the
+//!   fingers lifting.
 //! - Windows: not done. WebView2 gives the page the event, not the touch; the touchpad's own
 //!   (WM_POINTER, or Precision Touchpad's input) would need a hook on the window.
 
@@ -29,7 +28,12 @@ mod macos;
 #[cfg(target_os = "macos")]
 use macos as platform;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
+mod linux;
+#[cfg(all(unix, not(target_os = "macos")))]
+use linux as platform;
+
+#[cfg(not(unix))]
 mod platform {
     pub fn watch(_app: tauri::AppHandle) -> bool {
         false
@@ -47,4 +51,15 @@ pub fn start(app: AppHandle) {
 #[tauri::command]
 pub fn scroll_lift_available() -> bool {
     AVAILABLE.load(Ordering::Relaxed)
+}
+
+/// Linux: whether the windows are X11's, not Wayland's. WebKitGTK sizes its scroll steps
+/// differently there (`webkitGtkPace` in `lib/swipe.ts`). (Not async: GTK is asked on the main
+/// thread.)
+#[tauri::command]
+pub fn runs_on_x11() -> bool {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return gtk::gdk::Display::default().is_some_and(|d| gtk::gdk::prelude::DisplayExtManual::backend(&d).is_x11());
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    false
 }

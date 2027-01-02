@@ -6,8 +6,8 @@
 //
 // The wheel says nothing of whether the fingers are still down, and a hand held still sends
 // nothing at all. So nothing here guesses at "let go" (from a pause, the size of the steps or
-// the speed). Where the system says so (macOS: its scroll events have a phase, and the app
-// passes on the one that ends the touch: `scroll-lift`), the swipe acts as Mail does: the row
+// the speed). Where the system says so (macOS and Linux: the app passes on the scroll event
+// that ends the touch: `scroll-lift`), the swipe acts as Mail does: the row
 // follows the fingers, and what happens is decided when they lift, by how far it went and how
 // fast, and the bar says what lifting now would do. Elsewhere there is only what can be seen:
 // the row follows, the bar fills, and the swipe acts the moment it is full. Either way going
@@ -62,10 +62,17 @@ export interface Swipe {
 
 export const newSwipe = (): Swipe => ({ x: 0, y: 0, axis: null, done: false, began: false, over: false, at: -Infinity, last: 0, hist: [] });
 
-/** Wheel deltas in pixels (a line is about 16, a page the height of the list). */
-export function wheelPixels(e: { deltaX: number; deltaY: number; deltaMode: number }, page = 600): [number, number] {
-  const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? page : 1;
-  return [e.deltaX * k, e.deltaY * k];
+/** How far the fingers moved for a pixel of WebKitGTK's wheel events, sideways and up and down. To
+ *  the system 10 pixels are a scroll step; to WebKitGTK a step is 40 under Wayland, and under X11
+ *  it goes by the size of the page (`w` by `h`). Taken as they came, a few millimeters swiped a
+ *  row all the way. */
+export const webkitGtkPace = (x11: boolean, w: number, h: number): [number, number] => (x11 ? [10 / w ** (2 / 3), 10 / h ** (2 / 3)] : [1 / 4, 1 / 4]);
+
+/** Wheel deltas in pixels (a line is about 16, a page the height of the list). `pace`: how far the
+ *  fingers moved for a pixel of them. */
+export function wheelPixels(e: { deltaX: number; deltaY: number; deltaMode: number }, page = 600, pace = [1, 1]): [number, number] {
+  const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? page : 0;
+  return k ? [e.deltaX * k, e.deltaY * k] : [e.deltaX * pace[0]!, e.deltaY * pace[1]!];
 }
 
 /** A step this small is never a new swipe over the momentum of one that has acted: the tail's

@@ -8,9 +8,9 @@ import { SWIPE_ACTIONS, type SwipeAction } from './swipe';
 
 const valid = (fallback: SwipeAction) => (raw: unknown): SwipeAction => ((SWIPE_ACTIONS as unknown[]).includes(raw) ? (raw as SwipeAction) : fallback);
 
-/** On by default only on a Mac, where the system says when the fingers lift and a swipe acts
- *  then. Elsewhere a swipe acts the moment its bar is full, which is easy to do by accident;
- *  Settings turns it on. */
+/** On by default only on a Mac, where swiping a message is what people expect. Settings turns it
+ *  on elsewhere. (On Windows a swipe acts the moment its bar is full, as nothing says when the
+ *  fingers lift, which is easy to do by accident.) */
 export const [swipeOn, setSwipeOn] = localSetting<boolean>('ui.swipeOn', (raw) => (typeof raw === 'boolean' ? raw : platform === 'macos'));
 export const [swipeLeft, setSwipeLeft] = localSetting<SwipeAction>('ui.swipeLeft', valid('trash'));
 export const [swipeRight, setSwipeRight] = localSetting<SwipeAction>('ui.swipeRight', valid('read'));

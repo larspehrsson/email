@@ -1189,6 +1189,7 @@ export interface CommandMap {
   take_mailto_links: { args: Record<string, never>; ret: string[] };
   /** whether the system says when fingers lift from a trackpad (`scroll-lift` events will come) */
   scroll_lift_available: { args: Record<string, never>; ret: boolean };
+  runs_on_x11: { args: Record<string, never>; ret: boolean };
   enable_graph: { args: { accountId: number }; ret: void };
   disable_graph: { args: { accountId: number }; ret: void };
   set_mail_graph: { args: { accountId: number; on: boolean }; ret: void };

@@ -108,7 +108,7 @@ import { TagDots } from './Tags';
 import { AccountDot, climbToParent, FolderCrumbs, folderPathLabel } from './FolderSwitcher';
 import { registerListNav, runAction, runShortcut } from '../lib/actions';
 import { startMessageDrag } from '../lib/messageDrag';
-import { newSwipe, swipeActsOnLift, swipeOffset, swipePast, swipeProgress, swipeSide, swipeStep, wheelPixels, swipeWait, SWIPE_LIFT_HOLD_MS, type Swipe, type SwipeAction } from '../lib/swipe';
+import { newSwipe, swipeActsOnLift, swipeOffset, swipePast, swipeProgress, swipeSide, swipeStep, wheelPixels, swipeWait, SWIPE_LIFT_HOLD_MS, webkitGtkPace, type Swipe, type SwipeAction } from '../lib/swipe';
 import { swipeFlip, swipeLeft, swipeOn, swipeRight } from '../lib/swipeActions';
 import { commandFor, hint } from '../lib/shortcuts';
 import { hideToast, showToast } from './Toast';
@@ -1595,6 +1595,7 @@ export function MessageList(props: {
    *  the bar is full. */
   let liftSeen = false;
   let liftNative = false;
+  let onX11 = false;
   const lifting = () => liftSeen || liftNative;
   /** The message or conversation the swipe began on, if its row still shows it: mail arriving
    *  above (while a swipe is held, up to 4 s on a Mac) moves the rows, and the swipe is then
@@ -1658,7 +1659,8 @@ export function MessageList(props: {
       swiping = { ...at, g: newSwipe(), width: at.el.clientWidth };
     }
     let w = swiping;
-    const [wx, dy] = wheelPixels(e, scrollEl.clientHeight);
+    // (`liftNative` on Linux: the app, so WebKitGTK, not a browser.)
+    const [wx, dy] = wheelPixels(e, scrollEl.clientHeight, liftNative && platform === 'linux' ? webkitGtkPace(onX11, innerWidth, innerHeight) : undefined);
     const hold = lifting() ? SWIPE_LIFT_HOLD_MS : undefined;
     const next = swipeStep(w.g, swipeFlip() ? -wx : wx, dy, e.timeStamp, hold);
     if (next.began && w.g.at !== -Infinity) {
@@ -1738,6 +1740,7 @@ export function MessageList(props: {
 
   onMount(() => {
     void api.scrollLiftAvailable().then((yes) => (liftNative = yes));
+    void api.runsOnX11().then((yes) => (onX11 = yes));
     const unLift = events.onScrollLift(() => {
       liftSeen = true;
       onLift();
