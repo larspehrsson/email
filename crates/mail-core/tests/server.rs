@@ -413,6 +413,8 @@ struct Relay {
     port: u16,
     generation: Arc<std::sync::atomic::AtomicU64>,
     accepting: tokio::task::AbortHandle,
+    /// No way to the server: what there was is closed, and so is every new one.
+    down: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Relay {
@@ -422,19 +424,28 @@ impl Relay {
         let port = listener.local_addr().unwrap().port();
         let generation = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let current = generation.clone();
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let out = down.clone();
         let accepting = tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
+                if out.load(Ordering::SeqCst) {
+                    continue;
+                }
                 let Ok(server) = tokio::net::TcpStream::connect((to.0.as_str(), to.1)).await else { continue };
                 let born = current.load(Ordering::SeqCst);
                 let (cr, cw) = client.into_split();
                 let (sr, sw) = server.into_split();
                 for (mut r, mut w) in [(Box::new(cr) as Box<dyn tokio::io::AsyncRead + Unpin + Send>, Box::new(sw) as Box<dyn tokio::io::AsyncWrite + Unpin + Send>), (Box::new(sr), Box::new(cw))] {
-                    let current = current.clone();
+                    let (current, out) = (current.clone(), out.clone());
                     tokio::spawn(async move {
                         use tokio::io::{AsyncReadExt, AsyncWriteExt};
                         let mut buf = vec![0u8; 16 * 1024];
                         loop {
-                            let Ok(n) = r.read(&mut buf).await else { break };
+                            let read = tokio::select! {
+                                read = r.read(&mut buf) => read,
+                                _ = async { while !out.load(Ordering::SeqCst) { tokio::time::sleep(Duration::from_millis(50)).await } } => break,
+                            };
+                            let Ok(n) = read else { break };
                             if n == 0 {
                                 break;
                             }
@@ -451,7 +462,7 @@ impl Relay {
             }
         })
         .abort_handle();
-        Relay { port, generation, accepting }
+        Relay { port, generation, accepting, down }
     }
 
     fn freeze(&self) {
@@ -462,6 +473,10 @@ impl Relay {
     fn stop(&self) {
         self.accepting.abort();
         self.freeze();
+    }
+
+    fn down(&self, down: bool) {
+        self.down.store(down, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -1209,6 +1224,37 @@ async fn new_mail_being_handled_when_the_computer_sleeps_comes_on_a_new_connecti
     append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Dinner?", 3), None).await;
     until("the next mail by IDLE", 10, || a.subjects(FolderRole::Inbox).first().map(String::as_str) == Some("Dinner?")).await;
     eprintln!("both here {:?} after waking", woke.elapsed());
+}
+
+/// Without a network each try waits twice as long as the one before, up to two minutes. Woken
+/// from sleep, the computer doesn't wait that out: its network is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_wakes_connects_without_waiting_out_the_retries() {
+    let Some(mut s) = servers() else { return };
+    if !in_own_process("a_computer_that_wakes_connects_without_waiting_out_the_retries").await {
+        return;
+    }
+    let user = new_user("wake-retry");
+    let mut other = other_client(&s, &user).await;
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Before", 1), None).await;
+    let relay = Relay::start(s.imap.clone()).await;
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    until("the message", 30, || a.messages(FolderRole::Inbox).len() == 1).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    relay.down(true);
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Lunch?", 2), None).await;
+    // Checked for new mail, as it is every minute: that finds the network gone. Tried at once, then
+    // after 1, 2, 4 and 8 s: the next try is 16 s later.
+    tokio::join!(a.core.check_now(), tokio::time::sleep(Duration::from_secs(18)));
+    relay.down(false);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(a.subjects(FolderRole::Inbox), ["Before"], "still waiting");
+    imap::woke();
+    let woke = Instant::now();
+    until("the new mail", 6, || a.subjects(FolderRole::Inbox) == ["Lunch?", "Before"]).await;
+    eprintln!("here {:?} after waking", woke.elapsed());
 }
 
 /// The list pulled down, on a phone: that folder alone is checked, also where nothing is pushed
