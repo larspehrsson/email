@@ -1514,6 +1514,36 @@ describe('the setup questions', () => {
     }
   });
 
+  test('this computer: swiping can be turned on there, as in Settings; not offered on Windows', async () => {
+    for (const platform of ['linux', 'macos', 'windows']) {
+      const { page, errors, close } = await open({
+        threaded: false,
+        platform,
+        query: '&onboarding',
+        init: () => {
+          localStorage.setItem('onboarding.answered', JSON.stringify(['theme', 'keys', 'pictures']));
+          localStorage.setItem('ui.swipeRight', JSON.stringify('archive'));
+        },
+      });
+      try {
+        const dialog = page.locator('.setup-questions');
+        await dialog.waitFor();
+        const swipes = dialog.locator('.st-level', { hasText: 'Swipe a message in the list' });
+        assert.equal(await swipes.count(), platform === 'windows' ? 0 : 1, platform);
+        if (platform !== 'windows') {
+          assert.match(await swipes.textContent(), /To the left: Delete\. To the right: Archive\./);
+          // As it is now: on by default on a Mac only.
+          assert.equal(await swipes.locator('input').isChecked(), platform === 'macos');
+          await swipes.locator('input').click();
+          assert.equal(await page.evaluate(() => localStorage.getItem('ui.swipeOn')), String(platform !== 'macos'));
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
   test('an account added: its name, marker and notifications asked; Don’t ask for new accounts stops it', async () => {
     const { page, errors, close } = await open({
       threaded: false,
