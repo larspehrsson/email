@@ -18,9 +18,10 @@
 //! - **A folder's sync** is Graph's delta query. The first listing (or one after the delta link
 //!   expired) goes through every page on one session, newest 100 first; at its end the
 //!   messages it didn't bring are removed and the delta link is kept (`folders.delta_link`),
-//!   and from then on each step brings what changed. The pages of a first listing aren't kept:
-//!   one broken off starts again, so a message is never removed for missing from half a
-//!   listing.
+//!   and from then on each step brings what changed. Each page's place is kept
+//!   (`Store::save_listing`: the next page, and the messages brought), so one broken off goes
+//!   on from there, and a message is never removed for missing from half a listing. It starts
+//!   again only when Graph doesn't take the kept page anymore.
 //! - **Polling:** Graph tells of no changes on its own (`pushes` is false). Each pass of the
 //!   headers task asks the Inbox for its changes, and so does the Inbox's own poll between
 //!   passes (`SyncOptions::inbox_poll`); another folder is asked when its counts in
@@ -50,7 +51,7 @@ use super::later::Held;
 use super::service::{Address, Fetched, FolderMoved, MailService, MailSession, OpenFolder};
 use super::{FolderCtx, PartRequest, Progress, Step};
 use crate::actions::{PartlyRefused, Remote};
-use crate::graph::{DeltaExpired, Graph, GraphGone, GraphRejected};
+use crate::graph::{DeltaExpired, Graph, GraphFailed, GraphGone, GraphRejected};
 use crate::imap::Activity;
 use crate::model::{FolderRole, flags};
 use crate::store::{AddressKind, FlagChange, FolderSyncState, HeaderRecord, ListedFolder};
@@ -188,6 +189,10 @@ impl MailService for GraphService {
 struct Listing {
     next: String,
     seen: HashSet<String>,
+    /// `next` as the store keeps it (`Store::save_listing`); None until the first page is stored.
+    kept: Option<String>,
+    /// Gone on with after a break: how many it had seen by then.
+    resumed: Option<usize>,
     /// The folder's list of Exchange's properties (`props_fields`), read before the delta's
     /// pages: its next page, until it's done.
     props_next: Option<String>,
@@ -211,6 +216,10 @@ impl Listing {
         self.props_next.as_deref().unwrap_or(&self.next)
     }
 }
+
+/// At the end of a listing that was broken off, up to this many messages it didn't bring are
+/// asked for one by one before they're removed (`still_there`).
+const ASK_MISSING: usize = 500;
 
 /// How many first listings ask for a page at once (the one whose step it is, and others under
 /// way): Exchange takes up to 4 requests at a time per mailbox, and bodies and the user's own
@@ -865,8 +874,8 @@ async fn changes(pages: &mut dyn Pages, ctx: &FolderCtx<'_>, link: String) -> Re
     Ok(Step::More)
 }
 
-/// Every message of the folder, by pages over steps on this session, then the messages it
-/// didn't bring removed, and the delta link kept.
+/// Every message of the folder, by pages over steps, then the messages it didn't bring removed,
+/// and the delta link kept. One broken off goes on from the page it had come to.
 async fn first_listing(
     pages: &mut dyn Pages,
     listings: &mut HashMap<i64, Listing>,
@@ -881,14 +890,27 @@ async fn first_listing(
         // The newest first, so a big folder shows its recent mail at once; the delta brings
         // them again, already known. Only the delta's pages count as seen: one of these deleted
         // or moved before the delta starts is in neither its listing nor its later changes, so
-        // the cleanup at the end must be free to remove it.
+        // the cleanup at the end must be free to remove it. (Going on after a break too: what
+        // came since shows at once.)
         let v = pages.get(&format!("{ROOT}/{raw}/messages?$top=100&$orderby=receivedDateTime%20desc&{}", fields())).await?;
         apply(ctx, page_of(&v), &mut known, false, None)?;
+        let kept = store.delta_link(folder.id)?;
+        let seen: HashSet<String> = if kept.is_some() {
+            store.listed(folder.id)?.into_iter().collect()
+        } else {
+            store.forget_listing(folder.id)?;
+            HashSet::new()
+        };
+        if kept.is_some() {
+            tracing::info!(folder = folder.raw_name, messages = seen.len(), "first listing goes on where it broke off");
+        }
         listings.insert(
             folder.id,
             Listing {
-                next: format!("{ROOT}/{raw}/messages/delta?{}", delta_fields()),
-                seen: HashSet::new(),
+                next: kept.as_deref().map_or_else(|| format!("{ROOT}/{raw}/messages/delta?{}", delta_fields()), path_of),
+                resumed: kept.is_some().then_some(seen.len()),
+                seen,
+                kept,
                 props_next: Some(format!("{ROOT}/{raw}/messages?$top=1000&{}", props_fields())),
                 props: HashMap::new(),
                 started: Instant::now(),
@@ -936,9 +958,18 @@ async fn first_listing(
         let v = match got {
             Ok(v) => v,
             Err(e) => {
-                // Whatever went wrong, the listing starts again: its pages can't be trusted to
-                // follow on from here.
+                // The connection, say: it goes on from this page. But not if Graph won't have the
+                // page, or failed on it right after a break too: then from the start.
+                let first_since_break = listing.resumed.is_some() && listing.delta_pages.0 == 1;
+                let refused = e.is::<DeltaExpired>() || e.is::<GraphRejected>();
                 listings.remove(&folder.id);
+                if refused || (first_since_break && e.is::<GraphFailed>()) {
+                    store.forget_listing(folder.id)?;
+                    if first_since_break {
+                        tracing::info!(folder = folder.raw_name, "the first listing can't go on; starting again: {e:#}");
+                        return Ok(Step::More);
+                    }
+                }
                 return Err(e);
             }
         };
@@ -946,21 +977,33 @@ async fn first_listing(
         apply(ctx, &page, &mut known, false, Some(&mut listing.seen))?;
         (ctx.report)(Progress::Headers { folder_id: folder.id, done: listing.seen.len() as u64, total });
         if let Some(next) = v["@odata.nextLink"].as_str() {
+            let brought: Vec<&str> = page.iter().filter(|m| m.get("@removed").is_none()).filter_map(|m| m["id"].as_str()).collect();
+            if !store.save_listing(folder.id, listing.kept.as_deref(), &brought, next)? {
+                listings.remove(&folder.id);
+                return Err(anyhow!("the folder was reset while it was being listed"));
+            }
+            listing.kept = Some(next.to_string());
             listing.next = path_of(next);
         } else if let Some(done) = v["@odata.deltaLink"].as_str() {
             let listing = listings.remove(&folder.id).expect("listing under way");
-            let stale: Vec<String> = store.local_remote_ids(folder.id)?.into_iter().filter(|id| !listing.seen.contains(id)).collect();
+            let mut stale: Vec<String> = store.local_remote_ids(folder.id)?.into_iter().filter(|id| !listing.seen.contains(id)).collect();
+            // Broken off, it may have begun days ago: what came since is missing from it, but the
+            // changes will bring it. Removed here, it would come back as new mail.
+            if listing.resumed.is_some() && !stale.is_empty() && stale.len() <= ASK_MISSING {
+                let there = still_there(pages, &folder.raw_name, &stale).await?;
+                stale.retain(|id| !there.contains(id));
+            }
             if !stale.is_empty() {
                 tracing::info!(folder = folder.raw_name, n = stale.len(), "no longer on the server");
                 store.remove_remote_ids(folder.id, &stale)?;
                 (ctx.report)(Progress::Changed(vec![folder.id]));
             }
-            store.set_delta_link(folder.id, Some(done))?;
-            store.set_folder_sync_state(folder.id, &FolderSyncState { complete: true, ..store.folder_sync_state(folder.id)? })?;
-            let per_page = listing.seen.len() as u32 / listing.delta_pages.0.max(1);
+            store.finish_listing(folder.id, done)?;
+            let per_page = (listing.seen.len() - listing.resumed.unwrap_or(0)) as u32 / listing.delta_pages.0.max(1);
             tracing::info!(
                 folder = folder.raw_name,
                 messages = listing.seen.len(),
+                before_break = listing.resumed.unwrap_or(0),
                 props_pages = listing.props_pages.0,
                 props_ms = listing.props_pages.1.as_millis() as u64,
                 delta_pages = listing.delta_pages.0,
@@ -972,10 +1015,29 @@ async fn first_listing(
             return Ok(Step::Done);
         } else {
             listings.remove(&folder.id);
+            store.forget_listing(folder.id)?;
             return Err(anyhow!("Microsoft Graph's answer had no next page and no delta link"));
         }
     }
     Ok(Step::More)
+}
+
+/// Which of `ids` are in the folder on the server. Only Graph's word counts as gone: any other
+/// failure is the step's, and the listing ends another time.
+async fn still_there(pages: &mut dyn Pages, raw_name: &str, ids: &[String]) -> Result<HashSet<String>> {
+    let paths: Vec<String> = ids.iter().map(|id| format!("/v1.0/me/messages/{}?$select=id,parentFolderId", enc(id))).collect();
+    let mut there = HashSet::new();
+    for (id, answer) in ids.iter().zip(pages.get_many(&paths).await?) {
+        match answer {
+            Ok(v) if v["parentFolderId"] == raw_name => {
+                there.insert(id.clone());
+            }
+            Ok(_) => {}
+            Err(e) if e.is::<GraphRejected>() => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(there)
 }
 
 /// A page's messages with their properties from `props` (by id) where they came without.
@@ -1497,7 +1559,7 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_off_listing_removes_nothing_and_starts_again() {
+    fn a_broken_off_listing_removes_nothing_and_goes_on_from_there() {
         let s = Setup::new("broken");
         let inbox = s.folder("AAMk-inbox");
         let old = HeaderRecord { remote_id: Some("a".into()), ..record(&msg("a", true)) };
@@ -1510,18 +1572,104 @@ mod tests {
         ]);
         let (r, _) = s.step(&mut pages, &mut listings, &inbox, None, &mut None);
         assert!(r.is_err());
-        assert!(listings.is_empty(), "the listing's pages aren't kept");
+        assert!(listings.is_empty(), "its place is in the store, for another session");
         assert_eq!(s.ids(&inbox), ["a", "b"], "a wasn't on the pages seen, but nothing is removed for that");
-        assert_eq!(s.store.delta_link(inbox.id).unwrap(), None, "no next page kept either");
-        // Again from the start, this time to the end.
+        assert!(!s.store.folder_sync_state(inbox.id).unwrap().complete);
+        // The app started again: the newest (n came meanwhile), then the page it had come to. At
+        // the end, what it didn't bring is asked for: n is there, a was moved elsewhere.
         let mut pages = Fake::new(vec![
-            page(vec![msg("b", true)], None, None),
-            page(vec![msg("a", true), msg("b", true)], None, Some("/delta-1")),
+            page(vec![msg("n", false), msg("b", true)], None, None),
+            page(vec![msg("c", true)], None, Some("/delta-1")),
+            Ok(json!({ "id": "a", "parentFolderId": "AAMk-work" })),
+            Ok(json!({ "id": "n", "parentFolderId": "AAMk-inbox" })),
         ]);
-        let (r, _) = s.step(&mut pages, &mut listings, &inbox, None, &mut None);
+        let (r, reported) = s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None);
         assert_eq!(r.unwrap(), Step::Done);
-        assert!(pages.asked[0].contains("$orderby"), "started again: {:?}", pages.asked);
-        assert_eq!(s.ids(&inbox), ["a", "b"]);
+        assert!(pages.asked[0].contains("$orderby"), "{:?}", pages.asked);
+        assert_eq!(pages.asked[1], "/next-1", "not from the first page");
+        assert!(reported.iter().any(|p| matches!(p, Progress::Headers { done: 2, .. })), "counting on from the page before");
+        assert_eq!(s.ids(&inbox), ["b", "c", "n"], "b, from before the break, stays");
+        assert!(s.store.folder_sync_state(inbox.id).unwrap().complete);
+        assert_eq!(s.store.delta_link(inbox.id).unwrap().as_deref(), Some("https://graph.microsoft.com/delta-1"));
+        assert!(s.store.listed(inbox.id).unwrap().is_empty());
+    }
+
+    /// The Inbox's listing broken off after its first page (b).
+    fn broken_off(s: &Setup, inbox: &Folder) {
+        let mut pages = Fake::new(vec![page(vec![], None, None), page(vec![msg("b", true)], Some("/next-1"), None), Err(anyhow!("the connection dropped"))]);
+        assert!(s.step(&mut pages, &mut HashMap::new(), inbox, None, &mut None).0.is_err());
+        assert_eq!(s.store.listed(inbox.id).unwrap(), ["b"]);
+    }
+
+    #[test]
+    fn a_listing_whose_kept_page_graph_wont_have_starts_again() {
+        for (i, e) in [DeltaExpired.into(), GraphRejected("bad token".into()).into(), anyhow::Error::from(GraphFailed("HTTP 500".into()))].into_iter().enumerate() {
+            let s = Setup::new(&format!("kept-refused-{i}"));
+            let inbox = s.folder("AAMk-inbox");
+            broken_off(&s, &inbox);
+            let mut pages = Fake::new(vec![page(vec![], None, None), Err(e)]);
+            assert_eq!(s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None).0.unwrap(), Step::More);
+            assert_eq!(s.store.delta_link(inbox.id).unwrap(), None);
+            assert!(s.store.listed(inbox.id).unwrap().is_empty());
+            // b went meanwhile: only the new listing counts.
+            let mut pages = Fake::new(vec![page(vec![], None, None), page(vec![msg("a", true)], None, Some("/delta-1"))]);
+            assert_eq!(s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None).0.unwrap(), Step::Done);
+            assert!(pages.asked[1].contains("/messages/delta?"), "{:?}", pages.asked);
+            assert_eq!(s.ids(&inbox), ["a"]);
+        }
+    }
+
+    #[test]
+    fn a_listing_keeps_its_place_through_a_bad_connection_or_one_failure_of_graphs() {
+        let s = Setup::new("kept-dropped");
+        let inbox = s.folder("AAMk-inbox");
+        broken_off(&s, &inbox);
+        // No connection, twice; then a page more, and Graph fails on the one after.
+        for _ in 0..2 {
+            let mut pages = Fake::new(vec![page(vec![], None, None), Err(anyhow!("the connection dropped"))]);
+            assert!(s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None).0.is_err());
+        }
+        let mut pages = Fake::new(vec![
+            page(vec![], None, None),
+            page(vec![msg("c", true)], Some("/next-2"), None),
+            Err(GraphFailed("HTTP 500".into()).into()),
+        ]);
+        assert!(s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None).0.is_err());
+        assert_eq!(pages.asked[1], "/next-1");
+        let mut pages = Fake::new(vec![page(vec![], None, None), page(vec![msg("d", true)], None, Some("/delta-1"))]);
+        assert_eq!(s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None).0.unwrap(), Step::Done);
+        assert_eq!(pages.asked[1], "/next-2");
+        assert_eq!(s.ids(&inbox), ["b", "c", "d"]);
+    }
+
+    #[test]
+    fn a_message_graph_cant_be_asked_about_isnt_removed_by_a_listing_gone_on_with() {
+        let s = Setup::new("kept-unasked");
+        let inbox = s.folder("AAMk-inbox");
+        broken_off(&s, &inbox);
+        let end = |answer| vec![page(vec![msg("n", true)], None, None), page(vec![], None, Some("/delta-1")), answer];
+        let mut pages = Fake::new(end(Err(GraphFailed("HTTP 503".into()).into())));
+        assert!(s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None).0.is_err());
+        assert_eq!(s.ids(&inbox), ["b", "n"]);
+        assert!(!s.store.folder_sync_state(inbox.id).unwrap().complete);
+        // The last page again, and this time Graph says it's gone.
+        let mut pages = Fake::new(end(Err(anyhow::Error::new(GraphRejected("not found".into())).context(GraphGone))));
+        assert_eq!(s.step(&mut pages, &mut HashMap::new(), &inbox, None, &mut None).0.unwrap(), Step::Done);
+        assert_eq!(pages.asked[1], "/next-1");
+        assert_eq!(s.ids(&inbox), ["b"]);
+    }
+
+    #[test]
+    fn a_folder_reset_while_its_listed_is_listed_from_the_start() {
+        let s = Setup::new("kept-reset");
+        let inbox = s.folder("AAMk-inbox");
+        broken_off(&s, &inbox);
+        s.store.reset_folder(inbox.id).unwrap();
+        assert!(s.store.listed(inbox.id).unwrap().is_empty());
+        // A page that was on its way when it was reset keeps nothing.
+        assert!(!s.store.save_listing(inbox.id, Some("https://graph.microsoft.com/next-1"), &["c"], "/next-2").unwrap());
+        assert_eq!(s.store.delta_link(inbox.id).unwrap(), None);
+        assert!(s.store.listed(inbox.id).unwrap().is_empty());
     }
 
     #[test]

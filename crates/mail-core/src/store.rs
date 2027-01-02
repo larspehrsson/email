@@ -161,6 +161,14 @@ CREATE TABLE IF NOT EXISTS folders (
     UNIQUE(account_id, raw_name)
 );
 
+-- The messages a service's first listing of a folder has brought so far, by remote id, while
+-- `folders.delta_link` is its next page (`Store::save_listing`). Emptied once it's done.
+CREATE TABLE IF NOT EXISTS listed (
+    folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+    remote_id TEXT NOT NULL,
+    PRIMARY KEY (folder_id, remote_id)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS messages (
     id              INTEGER PRIMARY KEY,
     account_id      INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -2595,6 +2603,53 @@ impl Store {
         Ok(())
     }
 
+    /// A first listing's place, so one broken off goes on from there: `brought` by the page just
+    /// stored, and the `next` one. `from`: the page's own link as kept (None: the first). False,
+    /// and nothing kept, if the folder was reset meanwhile: what the listing brought is gone.
+    pub fn save_listing(&self, folder_id: i64, from: Option<&str>, brought: &[&str], next: &str) -> Result<bool> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        if tx.execute("UPDATE folders SET delta_link=?3 WHERE id=?1 AND delta_link IS ?2", params![folder_id, from, next])? == 0 {
+            return Ok(false);
+        }
+        {
+            let mut add = tx.prepare("INSERT OR IGNORE INTO listed (folder_id, remote_id) VALUES (?1, ?2)")?;
+            for id in brought {
+                add.execute(params![folder_id, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// The remote ids a broken-off first listing had brought (`save_listing`).
+    pub fn listed(&self, folder_id: i64) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT remote_id FROM listed WHERE folder_id=?1")?;
+        let rows = stmt.query_map([folder_id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Forget a first listing's place: the next one starts from the first page.
+    pub fn forget_listing(&self, folder_id: i64) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute("UPDATE folders SET delta_link=NULL WHERE id=?1", [folder_id])?;
+        tx.execute("DELETE FROM listed WHERE folder_id=?1", [folder_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A first listing is done: its `link` to the changes since, and its place forgotten.
+    pub fn finish_listing(&self, folder_id: i64, link: &str) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute("UPDATE folders SET delta_link=?2, complete=1 WHERE id=?1", params![folder_id, link])?;
+        tx.execute("DELETE FROM listed WHERE folder_id=?1", [folder_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn bump_top_uid(&self, folder_id: i64, uid: u32) -> Result<()> {
         self.db().execute("UPDATE folders SET top_uid=max(top_uid, ?2) WHERE id=?1", params![folder_id, uid])?;
         Ok(())
@@ -2619,6 +2674,7 @@ impl Store {
             "UPDATE folders SET uidvalidity=0, highest_modseq=0, top_uid=0, low_uid=0, complete=0, delta_link=NULL WHERE id=?1",
             [folder_id],
         )?;
+        db.execute("DELETE FROM listed WHERE folder_id=?1", [folder_id])?;
         Ok(())
     }
 
@@ -4712,6 +4768,7 @@ impl Store {
             "UPDATE folders SET uidvalidity=0, highest_modseq=0, top_uid=0, low_uid=0, complete=0, delta_link=NULL WHERE account_id=?1",
             [account_id],
         )?;
+        tx.execute("DELETE FROM listed WHERE folder_id IN (SELECT id FROM folders WHERE account_id=?1)", [account_id])?;
         let folders: Vec<i64> =
             tx.prepare("SELECT id FROM folders WHERE account_id=?1")?.query_map([account_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         {

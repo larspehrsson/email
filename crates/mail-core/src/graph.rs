@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
 use crate::imap::Activity;
@@ -38,6 +38,18 @@ impl std::fmt::Display for GraphRejected {
 }
 
 impl std::error::Error for GraphRejected {}
+
+/// Graph answered with an error that says nothing about the request (HTTP 500, 502…).
+#[derive(Debug)]
+pub struct GraphFailed(pub String);
+
+impl std::fmt::Display for GraphFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for GraphFailed {}
 
 /// A refusal (`GraphRejected`, which it wraps) because the message or folder isn't there
 /// anymore (404): for a delete, or a change to something since deleted, that's done.
@@ -432,7 +444,7 @@ impl Graph {
                 410 => return Err(DeltaExpired.into()),
                 404 => return Err(anyhow::Error::new(GraphRejected(format!("Microsoft Graph refused ({status}): {why}"))).context(GraphGone)),
                 400 | 403 => return Err(GraphRejected(format!("Microsoft Graph refused ({status}): {why}")).into()),
-                _ => bail!("Microsoft Graph: HTTP {status}: {why}"),
+                _ => return Err(GraphFailed(format!("Microsoft Graph: HTTP {status}: {why}")).into()),
             }
         }
     }
@@ -787,7 +799,7 @@ mod tests {
         struct NoTokens;
         impl crate::oauth::TokenStore for NoTokens {
             fn refresh_token(&self, _: &str) -> Result<String> {
-                bail!("none")
+                anyhow::bail!("none")
             }
             fn save_refresh_token(&self, _: &str, _: &str) -> Result<()> {
                 Ok(())
