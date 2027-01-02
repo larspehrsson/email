@@ -1201,7 +1201,7 @@ async fn one_folder_checked_has_its_new_mail_and_leaves_the_others() {
     folders_listed(&a).await;
     let folder = |name: &str| a.core.folders(a.account.id).unwrap().into_iter().find(|f| f.raw_name == name).map(|f| f.id);
     until("both folders", 20, || folder("Projects").is_some() && folder("Travel").is_some()).await;
-    let (projects, travel) = (folder("Projects").unwrap(), folder("Travel").unwrap());
+    let (projects, travel, sent) = (folder("Projects").unwrap(), folder("Travel").unwrap(), a.folder(FolderRole::Sent).id);
     let subjects = |id: i64| a.core.list_messages(id, 0, 10).unwrap().messages.into_iter().map(|m| m.subject).collect::<Vec<_>>();
     until("what they have", 30, || [projects, travel].iter().all(|&id| subjects(id) == ["Before"])).await;
     // Past the first pass: the next is ten minutes away.
@@ -1209,8 +1209,10 @@ async fn one_folder_checked_has_its_new_mail_and_leaves_the_others() {
     for f in ["Projects", "Travel"] {
         append(&mut other, f, &raw_message("Jane Doe <jane@example.test>", &user, "After", 2), None).await;
     }
+    append(&mut other, "Sent", &raw_message(&user, "Jane Doe <jane@example.test>", "Sent from my desk", 2), None).await;
     a.core.check_folder(projects).await.unwrap();
     assert_eq!(subjects(projects), ["After", "Before"], "here once it's been checked");
+    assert_eq!(subjects(sent), ["Sent from my desk"], "and so is what was sent from another device");
     assert_eq!(subjects(travel), ["Before"], "not asked for");
 
     // A message just deleted, its Undo still open: it doesn't come back, and can be undone until then.

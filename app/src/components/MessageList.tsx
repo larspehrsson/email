@@ -5,7 +5,7 @@ import { createPagedList } from '../lib/messageList';
 import { readAhead } from '../lib/body';
 import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
-import { PullRefresh } from './PullRefresh';
+import { checkFolders, PullRefresh } from './PullRefresh';
 import { useRowSwipe } from './RowSwipe';
 import { fmtWake } from './Snooze';
 import { clock, dayStart, fmtNum, fmtSendAt, fmtSize, longDate, rowDate } from '../lib/format';
@@ -1870,14 +1870,9 @@ export function MessageList(props: {
 
 
   /** The list pulled down, on a phone. */
-  const checkThisFolder = async () => {
+  const checkThisFolder = () => {
     const id = props.folder.id;
-    try {
-      await api.checkFolder(id);
-    } catch (e) {
-      console.warn('check_folder failed', e);
-      if (selectedFolderId() === id) showToast({ kind: 'error', text: t('messageList.checkFailed') });
-    }
+    return checkFolders([id], () => selectedFolderId() === id);
   };
 
   return (

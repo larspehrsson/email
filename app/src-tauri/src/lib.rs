@@ -1854,6 +1854,26 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
         }
         _ => {}
     });
+    // Android keeps the app running (`phone::keep_running`), but may have cut it off meanwhile, so
+    // what it has may be old: checked for new mail, as by its refresh button. Not all connections
+    // anew as after a sleep: a message may be on its way, or a file.
+    #[cfg(target_os = "android")]
+    {
+        let app = app.handle().clone();
+        window.on_window_event(move |event| match event {
+            tauri::WindowEvent::Suspended => phone::left(),
+            tauri::WindowEvent::Resumed => {
+                let Some(away) = phone::back() else { return };
+                tracing::info!(away_s = away.as_secs(), "in front again");
+                if away > Duration::from_secs(20) {
+                    // (Not there yet at the very start.)
+                    let Some(core) = app.try_state::<Arc<Core>>().map(|c| c.inner().clone()) else { return };
+                    tauri::async_runtime::spawn(async move { core.check_now().await });
+                }
+            }
+            _ => {}
+        });
+    }
     #[cfg(target_os = "ios")]
     iphone::swipe_goes_back(&window);
     reload_when_page_ends(&window);

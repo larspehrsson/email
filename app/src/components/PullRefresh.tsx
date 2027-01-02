@@ -1,6 +1,8 @@
 import { createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { RefreshIcon } from './Icons';
 import { followFinger } from '../lib/finger';
+import { api } from '../api';
+import { showToast } from './Toast';
 import { t } from '../locales';
 
 /** The disc follows the finger at this share of its way, */
@@ -14,12 +16,25 @@ const RESTS = 66;
 /** At least this long, so a refresh that finds nothing still visibly happened. */
 const SHOWN_MS = 700;
 
+/** Pulled: these folders are checked for new mail. Says so when that fails, `here` still. */
+export async function checkFolders(ids: number[], here: () => boolean): Promise<void> {
+  try {
+    await Promise.all(ids.map((id) => api.checkFolder(id)));
+  } catch (e) {
+    console.warn('check_folder failed', e);
+    if (here()) showToast({ kind: 'error', text: t('messageList.checkFailed') });
+  }
+}
+
 /**
  * On a phone: a list pulled down with a finger from its top is refreshed. A disc comes down over
  * it and turns until `refresh` is done; the rows stay where they are. Goes just before the list
- * it's for, whose top edge it comes out from.
+ * it's for, whose top edge it comes out from. `end`: a list whose newest is at its end (a chat),
+ * pulled up from there; just after it, the disc coming up from its lower edge.
  */
-export function PullRefresh(props: { list: () => HTMLElement; refresh: () => Promise<unknown> }) {
+export function PullRefresh(props: { list: () => HTMLElement; refresh: () => Promise<unknown>; end?: boolean }) {
+  /** Which way it's pulled: 1 down, -1 up. */
+  const way = props.end ? -1 : 1;
   const [y, setY] = createSignal(0);
   const [held, setHeld] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -46,20 +61,22 @@ export function PullRefresh(props: { list: () => HTMLElement; refresh: () => Pro
       followFinger(list, {
         start(e) {
           from = { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY };
-          return !busy() && list.scrollTop <= 0;
+          // (A pixel's leeway: where it is may be a fraction.)
+          const past = props.end ? list.scrollHeight - list.clientHeight - list.scrollTop : list.scrollTop;
+          return !busy() && past <= (props.end ? 1 : 0);
         },
         move(e) {
           const f = e.touches[0]!;
-          const down = f.clientY - from.y;
+          const pulled = (f.clientY - from.y) * way;
           if (!held()) {
             const across = Math.abs(f.clientX - from.x);
-            if (!down && !across) return true;
-            // Up or sideways, or it scrolls already.
-            if (down <= across || !e.cancelable) return false;
+            if (!pulled && !across) return true;
+            // The other way or sideways, or it scrolls already.
+            if (pulled <= across || !e.cancelable) return false;
             setHeld(true);
           }
           e.preventDefault();
-          setY(Math.min(MOST, Math.max(0, down * FOLLOWS)));
+          setY(Math.min(MOST, Math.max(0, pulled * FOLLOWS)));
           return true;
         },
         end: () => letGo(true),
@@ -69,9 +86,9 @@ export function PullRefresh(props: { list: () => HTMLElement; refresh: () => Pro
   });
 
   return (
-    <div class="pull" role="status">
-      <div class="pull-disc" classList={{ held: held(), enough: y() >= ENOUGH, busy: busy() }} style={{ transform: `translateY(${y()}px)` }}>
-        <span class="pull-turn" style={{ transform: `rotate(${y() * 3}deg)` }}>
+    <div class="pull" classList={{ end: !!props.end }} role="status">
+      <div class="pull-disc" classList={{ held: held(), enough: y() >= ENOUGH, busy: busy() }} style={{ transform: `translateY(${y() * way}px)` }}>
+        <span class="pull-turn" style={{ transform: `rotate(${y() * 3 * way}deg)` }}>
           <RefreshIcon size={20} />
         </span>
         <Show when={busy()}>

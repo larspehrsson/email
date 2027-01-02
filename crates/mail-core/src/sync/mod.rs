@@ -653,9 +653,11 @@ impl AccountSync {
         }
     }
 
-    /// Check this folder alone now (the user asked: its list pulled down, on a phone), on the
-    /// interactive connection: a new one when that went quiet for good. Resolves once what the
-    /// server has is here; an error when it can't be reached, or hasn't answered in `CHECK_WAIT`.
+    /// Check this folder now (the user asked: its list pulled down, on a phone), on the
+    /// interactive connection: a new one when that went quiet for good. Where sent mail is too
+    /// (`sent_folder`): what was sent from another device belongs to the conversations in it, and
+    /// no server tells of it. Resolves once what the server has is here; an error when it can't be
+    /// reached, or hasn't answered in `CHECK_WAIT` (for the folder itself, not for sent mail).
     pub fn check_folder(&self, folder_id: i64) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
         let sh = self.shared.clone();
         async move {
@@ -669,11 +671,27 @@ impl AccountSync {
                 while sh.store.has_pending_ops(sh.account.id)? {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
-                let (tx, rx) = tokio::sync::oneshot::channel();
-                let _ = sh.urgent.send(Job::Refresh(folder_id, Some(tx)));
-                rx.await.map_err(|_| anyhow::anyhow!("This account isn't connected."))?.map_err(anyhow::Error::msg)
+                let ask = |id| {
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    let _ = sh.urgent.send(Job::Refresh(id, Some(tx)));
+                    rx
+                };
+                let asked = ask(folder_id);
+                let gmail = *sh.gmail.lock().unwrap();
+                // (One that isn't synced whole yet goes on as it was.)
+                let sent = sent_folder(&sh.store.folders(sh.account.id)?, gmail).filter(|id| *id != folder_id);
+                let sent = match sent {
+                    Some(id) if sh.store.folder_sync_state(id)?.complete => Some(ask(id)),
+                    _ => None,
+                };
+                asked.await.map_err(|_| anyhow::anyhow!("This account isn't connected."))?.map_err(anyhow::Error::msg)?;
+                anyhow::Ok(sent)
             };
-            tokio::time::timeout(CHECK_WAIT, checked).await.map_err(|_| anyhow::anyhow!("no answer from the server"))?
+            let sent = tokio::time::timeout(CHECK_WAIT, checked).await.map_err(|_| anyhow::anyhow!("no answer from the server"))??;
+            if let Some(sent) = sent {
+                let _ = tokio::time::timeout(CHECK_WAIT, sent).await;
+            }
+            Ok(())
         }
     }
 

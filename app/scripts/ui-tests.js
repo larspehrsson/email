@@ -18598,6 +18598,83 @@ describe('on a phone', () => {
     });
   }
 
+  for (const platform of ['android', 'ios']) {
+    test(`a chat pulled down, or up from its newest, is checked (${platform}); its messages stay where they are`, async () => {
+      const { page, errors, context, close } = await open({ threaded: true, query: '&chat', viewport: PHONE, platform });
+      try {
+        page.setDefaultTimeout(8000); // so a wait that fails is named
+        await page.locator('.folder-layer .row', { hasText: 'Saturday' }).first().tap();
+        await page.locator('.conv-head .chat-switch').waitFor();
+        if (!(await page.locator('.chat-row').count())) await page.locator('.conv-head .chat-switch').tap();
+        await page.waitForFunction(() => document.querySelector('.chat-row') && !document.querySelector('.chat-bubble.loading, .chat-log.opening'));
+        const list = page.locator('.chat-scroll');
+        const box = await list.boundingBox();
+        const touch = await finger(page, context);
+        const x = box.x + box.width / 2;
+        const checks = () => page.evaluate(() => window.__folderChecks ?? []);
+        const scroll = (to) => list.evaluate((e, to) => ((e.scrollTop = to === 'end' ? e.scrollHeight : to), e.scrollHeight - e.clientHeight), to);
+        /** How much of a disc is in sight, past the chat's edge. */
+        const out = (which) =>
+          page.locator(`.chat > .pull${which === 'end' ? '.end' : ':not(.end)'} .pull-disc`).evaluate((d, [y, h, end]) => {
+            const r = d.getBoundingClientRect();
+            return Math.round(end ? y + h - r.top : r.bottom - y);
+          }, [box.y, box.height, which === 'end']);
+        const gone = () => page.waitForFunction(() => ![...document.querySelectorAll('.chat .pull-disc')].some((d) => d.matches('.busy, .held')));
+        assert.ok((await scroll('end')) > 200, 'longer than the screen');
+        const last = page.locator('.chat-row').last();
+        // (Once it's still: it glides in.)
+        await last.evaluate(async (e) => {
+          for (let was = NaN, same = 0; same < 10; await new Promise(requestAnimationFrame)) {
+            const y = e.getBoundingClientRect().y;
+            same = y === was ? same + 1 : 0;
+            was = y;
+          }
+        });
+        const before = await last.boundingBox();
+
+        // Up from the newest, not far enough; then far enough: its folder, which is the Inbox, once.
+        await touch.down(x, box.y + box.height - 60);
+        await touch.to(0, -80);
+        assert.ok((await out('end')) > 20, 'it comes up with the finger');
+        assert.ok((await out('top')) <= 0);
+        await touch.up();
+        await gone();
+        assert.deepEqual(await checks(), []);
+        await touch.down(x, box.y + box.height - 60);
+        await touch.to(0, -170);
+        assert.deepEqual(await last.boundingBox(), before, 'the messages stay');
+        await touch.up();
+        await page.waitForFunction(() => window.__folderChecks?.length);
+        assert.ok((await out('end')) > 40, 'it waits in sight');
+        await gone();
+        assert.equal((await checks()).length, 1);
+
+        // In the middle: scrolling, not a pull. Down from its oldest: a pull.
+        await scroll(60);
+        await page.waitForTimeout(300);
+        await touch.down(x, box.y + 100);
+        await touch.to(0, 30);
+        assert.ok((await out('top')) <= 0 && (await out('end')) <= 0);
+        await touch.off();
+        await scroll(0);
+        await page.waitForTimeout(600);
+        await scroll(0);
+        await touch.down(x, box.y + 60);
+        await touch.to(0, 170);
+        assert.ok((await out('top')) > 40);
+        await page.evaluate(() => (window.__offline = true));
+        await touch.up();
+        // No way to the server: it says so.
+        await page.locator('.toast.error', { hasText: 'Couldn’t check for new mail. The phone may be offline' }).waitFor();
+        await gone();
+        assert.equal((await checks()).length, 2);
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+  }
+
   test('a wider window keeps its panes', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

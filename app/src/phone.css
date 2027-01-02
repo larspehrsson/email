@@ -266,6 +266,14 @@ html.phone .flyout .folder {
 .pull-disc.held {
   transition: none;
 }
+/* (a chat pulled up from its newest: from the lower edge up) */
+.pull.end {
+  clip-path: inset(-140px 0 0 0);
+}
+.pull.end .pull-disc {
+  top: auto;
+  bottom: -54px;
+}
 .pull-turn {
   display: grid;
 }

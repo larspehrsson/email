@@ -6,11 +6,26 @@
 
 use mail_core::invite::{Invite, InviteKind, InviteTime};
 use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::plugin::{PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Wry};
 
 struct Phone(PluginHandle<Wry>);
+
+/// Since when another app is in front. (By the wall clock: the other stops while the phone sleeps.)
+static AWAY: Mutex<Option<SystemTime>> = Mutex::new(None);
+
+/// Another app came in front.
+pub fn left() {
+    *AWAY.lock().unwrap_or_else(|e| e.into_inner()) = Some(SystemTime::now());
+}
+
+/// The app is in front again: how long it was away.
+pub fn back() -> Option<Duration> {
+    AWAY.lock().unwrap_or_else(|e| e.into_inner()).take()?.elapsed().ok()
+}
 
 #[derive(Serialize)]
 struct NoArgs {}

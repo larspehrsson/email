@@ -10,7 +10,7 @@ import { onFileDropOn, pickFiles } from '../lib/windows';
 import { pastedPictures, scalePicture } from '../lib/pictures';
 import { phone } from '../lib/phone';
 import { dayLabel, fmtSize } from '../lib/format';
-import { accountMark, accounts, accountTitle, folderById } from '../state';
+import { accountMark, accounts, accountTitle, folderById, foldersByAccount } from '../state';
 import { accountLogo } from '../lib/accountLogos';
 import { t } from '../locales';
 import { showToast } from './Toast';
@@ -21,6 +21,7 @@ import { namedEmoji, rememberEmoji } from '../lib/emoji';
 import { confirmDialog, useRowMenu, type ActionTarget } from './Actions';
 import { htmlText, PictureView } from './ChatText';
 import { Bubble, DraftBubble, Unseen, type Where } from './ChatBubble';
+import { checkFolders, PullRefresh } from './PullRefresh';
 
 // A conversation as a chat (#131): the same messages, drawn as bubbles with only what each one
 // adds, and a box at the bottom that sends an ordinary reply. Nothing about the mail changes:
@@ -1294,11 +1295,20 @@ export function ChatView(props: {
    *  as a row's menu in the list has them. One for all the bubbles, with its pickers. */
   const bubbleMenu = useRowMenu();
 
+  /** Pulled, on a phone: where it was opened from, and the Inbox, where the answers come. */
+  const checkChat = () => {
+    const inbox = foldersByAccount[folderById(props.here)?.accountId ?? -1]?.find((f) => f.role === 'inbox');
+    return checkFolders([...new Set([props.here, inbox?.id ?? props.here])], () => scrollEl.isConnected);
+  };
+
   let chatEl!: HTMLDivElement;
   onMount(() => onCleanup(onFileDropOn(chatEl, '.chat-box', setDropping, addFiles)));
 
   return (
     <div class="chat" classList={{ dropping: dropping() }} ref={chatEl} data-drop={t('composer.dropFiles')}>
+      <Show when={phone()}>
+        <PullRefresh list={() => scrollEl} refresh={checkChat} />
+      </Show>
       <div
         class="chat-scroll"
         ref={(el) => {
@@ -1387,6 +1397,10 @@ export function ChatView(props: {
           <For each={props.messages.slice(fromIdx(), bubblesFrom()).filter((m) => !hidden(m))}>{(m) => <Unseen m={m} unseen onText={(full) => setTexts(m.id, full)} />}</For>
         </div>
       </div>
+      {/* It opens at its newest, so it's pulled up from there too. */}
+      <Show when={phone()}>
+        <PullRefresh list={() => scrollEl} refresh={checkChat} end />
+      </Show>
       {/* React: a row of emoji over the bubble, + for the picker. */}
       <Show when={reacting()}>
         {(r) => (

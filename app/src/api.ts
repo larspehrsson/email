@@ -293,8 +293,8 @@ export const api = {
   getSyncStatus: (): Promise<SyncStatus[]> => call('get_sync_status', undefined),
   /** Check every account for new mail now (the refresh button, F5). */
   checkNow: (): Promise<void> => call('check_now', undefined),
-  /** Check one folder alone (pulled down on a phone): done once its new mail is here. Fails when
-   *  its server can't be reached. */
+  /** Check one folder (pulled down on a phone), and what was sent from another device: done once
+   *  its new mail is here. Fails when its server can't be reached. */
   checkFolder: (folderId: number): Promise<void> => call('check_folder', { folderId }),
   /** Android's status bar (the clock, the notifications' icons): there, or away while the phone is sideways. */
   showStatusBar: (shown: boolean): Promise<void> => call('show_status_bar', { shown }),
