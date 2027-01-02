@@ -412,6 +412,7 @@ async fn actions_reach_the_server_and_undo_stops_them() {
 struct Relay {
     port: u16,
     generation: Arc<std::sync::atomic::AtomicU64>,
+    accepting: tokio::task::AbortHandle,
 }
 
 impl Relay {
@@ -421,7 +422,7 @@ impl Relay {
         let port = listener.local_addr().unwrap().port();
         let generation = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let current = generation.clone();
-        tokio::spawn(async move {
+        let accepting = tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
                 let Ok(server) = tokio::net::TcpStream::connect((to.0.as_str(), to.1)).await else { continue };
                 let born = current.load(Ordering::SeqCst);
@@ -448,12 +449,19 @@ impl Relay {
                     });
                 }
             }
-        });
-        Relay { port, generation }
+        })
+        .abort_handle();
+        Relay { port, generation, accepting }
     }
 
     fn freeze(&self) {
         self.generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// No network: the open connections go quiet, and new ones are refused.
+    fn stop(&self) {
+        self.accepting.abort();
+        self.freeze();
     }
 }
 
@@ -1174,6 +1182,71 @@ async fn new_mail_being_handled_when_the_computer_sleeps_comes_on_a_new_connecti
     append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Dinner?", 3), None).await;
     until("the next mail by IDLE", 10, || a.subjects(FolderRole::Inbox).first().map(String::as_str) == Some("Dinner?")).await;
     eprintln!("both here {:?} after waking", woke.elapsed());
+}
+
+/// The list pulled down, on a phone: that folder alone is checked, also where nothing is pushed
+/// (a folder not on screen here), and after the network dropped the connections without a word.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_folder_checked_has_its_new_mail_and_leaves_the_others() {
+    let Some(mut s) = servers() else { return };
+    let user = new_user("one-folder");
+    let mut other = other_client(&s, &user).await;
+    for f in ["Projects", "Travel"] {
+        other.session.create(f).await.expect("CREATE");
+        append(&mut other, f, &raw_message("Jane Doe <jane@example.test>", &user, "Before", 1), None).await;
+    }
+    let relay = Relay::start(s.imap.clone()).await;
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    let folder = |name: &str| a.core.folders(a.account.id).unwrap().into_iter().find(|f| f.raw_name == name).map(|f| f.id);
+    until("both folders", 20, || folder("Projects").is_some() && folder("Travel").is_some()).await;
+    let (projects, travel, sent) = (folder("Projects").unwrap(), folder("Travel").unwrap(), a.folder(FolderRole::Sent).id);
+    let subjects = |id: i64| a.core.list_messages(id, 0, 10).unwrap().messages.into_iter().map(|m| m.subject).collect::<Vec<_>>();
+    until("what they have", 30, || [projects, travel].iter().all(|&id| subjects(id) == ["Before"])).await;
+    // Past the first pass: the next is ten minutes away.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    for f in ["Projects", "Travel"] {
+        append(&mut other, f, &raw_message("Jane Doe <jane@example.test>", &user, "After", 2), None).await;
+    }
+    append(&mut other, "Sent", &raw_message(&user, "Jane Doe <jane@example.test>", "Sent from my desk", 2), None).await;
+    a.core.check_folder(projects).await.unwrap();
+    assert_eq!(subjects(projects), ["After", "Before"], "here once it's been checked");
+    assert_eq!(subjects(sent), ["Sent from my desk"], "and so is what was sent from another device");
+    assert_eq!(subjects(travel), ["Before"], "not asked for");
+
+    // A message just deleted, its Undo still open: it doesn't come back, and can be undone until then.
+    let id = a.core.list_messages(projects, 0, 10).unwrap().messages[1].id;
+    a.core.apply_action(Action::Trash, &[id], projects).unwrap();
+    a.core.check_folder(projects).await.unwrap();
+    assert_eq!(subjects(projects), ["After"], "still deleted");
+
+    // The connections went quiet for good: a new one is made for it.
+    relay.freeze();
+    append(&mut other, "Projects", &raw_message("Jane Doe <jane@example.test>", &user, "Later", 3), None).await;
+    a.core.check_folder(projects).await.unwrap();
+    assert_eq!(subjects(projects), ["Later", "After"]);
+    assert_eq!(subjects(travel), ["Before"]);
+}
+
+/// Without a way to the server, whoever pulled the list down is told, and soon.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_cant_be_checked_says_so() {
+    let Some(mut s) = servers() else { return };
+    let user = new_user("cant-check");
+    let relay = Relay::start(s.imap.clone()).await;
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    let inbox = a.folder(FolderRole::Inbox).id;
+    until("the first check", 20, || a.core.sync_status().iter().any(|s| s.phase == mail_core::model::SyncPhase::Idle)).await;
+    a.core.check_folder(inbox).await.unwrap();
+    relay.stop();
+    let asked = Instant::now();
+    assert!(a.core.check_folder(inbox).await.is_err());
+    // (The old connection gets 10 s to answer.)
+    assert!(asked.elapsed() < Duration::from_secs(15), "told after {:?}", asked.elapsed());
+    eprintln!("told after {:?}", asked.elapsed());
 }
 
 #[tokio::test(flavor = "multi_thread")]

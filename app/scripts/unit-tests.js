@@ -24,7 +24,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
 import { translator } from '../src/lib/i18n.ts';
 import { highlightRegex, parseQuery, parseTree, positive } from '../src/lib/query.ts';
-import { newSwipe, swipeActsOnLift, swipeOffset, swipePast, swipeSpeed, swipeProgress, swipeSide, swipeStep, swipeWait, wheelPixels, webkitGtkPace } from '../src/lib/swipe.ts';
+import { computerSwipe, newSwipe, PHONE_SWIPE_ACTIONS, savedSwipe, SWIPE_ACTIONS, swipeActsOnLift, swipeOffset, swipePast, swipeSpeed, swipeProgress, swipeSide, swipeStep, swipeWait, wheelPixels, webkitGtkPace } from '../src/lib/swipe.ts';
 import { en } from '../src/locales/en.ts';
 import { da } from '../src/locales/da.ts';
 import { de } from '../src/locales/de.ts';
@@ -686,6 +686,16 @@ test('a swipe is sideways scrolling, and the row follows it', () => {
   assert.ok(swipeOffset(s, 400) < 0, 'the row follows to the left');
   assert.equal(swipeSide(wheel(newSwipe(), 12, -10, 0)), 'right');
   assert.ok(Math.abs(swipeOffset(wheel(newSwipe(), 80, 20, 0), 400) + 200) < 1e-6, 'and goes no further than where the bar is full (half the row)');
+});
+
+test('what a swipe does is one choice for a phone and a computer', () => {
+  for (const a of PHONE_SWIPE_ACTIONS) assert.equal(savedSwipe(a), a);
+  for (const a of SWIPE_ACTIONS) assert.equal(computerSwipe(savedSwipe(a), 'read'), a, 'a phone has all of a computer’s');
+  // What only a phone does, on a computer: its own to begin with, and never another.
+  for (const a of ['move', 'snooze', 'spam']) assert.equal(computerSwipe(savedSwipe(a), 'read'), 'read');
+  assert.equal(savedSwipe('delete'), 'trash', 'as the phone apps saved it');
+  assert.equal(savedSwipe('unread'), 'read');
+  for (const a of [null, 'pin', 3]) assert.equal(savedSwipe(a), null);
 });
 
 test('scrolling up and down, even with a little sideways, is not a swipe', () => {

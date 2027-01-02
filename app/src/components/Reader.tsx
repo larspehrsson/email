@@ -9,7 +9,10 @@ import { AttachmentChips } from './Attachments';
 export { AttachmentChips };
 import { analyzePlain, collapseHtmlQuotes, QUOTE_FRAME_CSS, type QNode } from '../lib/quotes';
 import { cacheClear, cacheGet, cacheMarkRemoteAllowed, cachePut, onMessageReady, readyAt } from '../lib/body';
-import { linkify, longDate } from '../lib/format';
+import { linkify, longDate, shortDate } from '../lib/format';
+import { phone } from '../lib/phone';
+import { watchBand } from '../lib/headAway';
+import { watchPinch } from '../lib/pinch';
 import { domainRules } from '../lib/privacy';
 import { watchPlainMarks } from '../lib/bodyMarks';
 import { noteBodyShown } from '../lib/findInMessage';
@@ -18,7 +21,7 @@ import { HeaderActions, type ActionTarget } from './Actions';
 import { pendingSnooze } from './Snooze';
 import { searchTag, TagChips } from './Tags';
 import { runAction } from '../lib/actions';
-import { ForwardIcon, ImageIcon, MailIcon, PaperclipIcon, ReplyIcon } from './Icons';
+import { ChevronIcon, ForwardIcon, ImageIcon, MailIcon, PaperclipIcon, ReplyIcon } from './Icons';
 import { InviteCard } from './InviteCard';
 import { ScheduledBanner, UnsentBanner } from './Unsent';
 import { SettingsBanner, SETTINGS_ATTACHMENT } from './SettingsImport';
@@ -130,10 +133,11 @@ import { Avatar } from './Avatar';
  *  so the sender never stands alone. */
 export function Recipients(props: { to: Addr[]; cc: Addr[]; bcc?: Addr[]; known: boolean }) {
   const none = () => props.known && props.to.length === 0 && props.cc.length === 0;
-  return (
+  const [open, setOpen] = createSignal(false);
+  const all = () => (
     <>
-      <AddrList label={t('messageReader.to')} list={props.to} />
-      <AddrList label={t('messageReader.cc')} list={props.cc} />
+      <AddrList label={t('messageReader.to')} list={props.to} addresses={phone()} />
+      <AddrList label={t('messageReader.cc')} list={props.cc} addresses={phone()} />
       <Show when={none()}>
         <Show
           when={(props.bcc ?? []).length > 0}
@@ -144,10 +148,60 @@ export function Recipients(props: { to: Addr[]; cc: Addr[]; bcc?: Addr[]; known:
             </div>
           }
         >
-          <AddrList label={t('messageReader.bcc')} list={props.bcc!} />
+          <AddrList label={t('messageReader.bcc')} list={props.bcc!} addresses={phone()} />
         </Show>
       </Show>
     </>
+  );
+  if (!phone()) return all();
+  // On a phone their names, on one line; a tap shows them all with their addresses, and another the
+  // line again.
+  const lists = () =>
+    [
+      { label: t('messageReader.to'), list: props.to },
+      { label: t('messageReader.cc'), list: props.cc },
+      { label: t('messageReader.bcc'), list: none() ? (props.bcc ?? []) : [] },
+    ].filter((x) => x.list.length > 0);
+  // (In a conversation card, a tap on the header collapses the message: not this one.)
+  const toggle = (e: Event) => {
+    e.stopPropagation();
+    setOpen(!open());
+  };
+  return (
+    <Show when={lists().length > 0} fallback={all()}>
+      <div
+        class="recips-phone"
+        classList={{ open: open() }}
+        role="button"
+        tabIndex={0}
+        aria-expanded={open()}
+        onClick={toggle}
+        onKeyDown={(e) => {
+          if ((e.key !== 'Enter' && e.key !== ' ') || e.target !== e.currentTarget) return;
+          e.preventDefault();
+          toggle(e);
+        }}
+      >
+        <Show
+          when={open()}
+          fallback={
+            <span class="recips-names">
+              <For each={lists()}>
+                {(x, i) => (
+                  <>
+                    <span class="recips-label" classList={{ next: i() > 0 }}>{x.label}</span>
+                    {x.list.map((a) => a.name || a.addr).join(', ')}
+                  </>
+                )}
+              </For>
+            </span>
+          }
+        >
+          <div class="recips-all">{all()}</div>
+        </Show>
+        <ChevronIcon size={12} class="icon recips-chevron" />
+      </div>
+    </Show>
   );
 }
 
@@ -155,7 +209,8 @@ export function Recipients(props: { to: Addr[]; cc: Addr[]; bcc?: Addr[]; known:
 const ADDR_FOLD = 5;
 const ADDR_SHOWN = 3;
 
-export function AddrList(props: { label: string; list: Addr[] }) {
+/** `addresses`: each with its address, whatever Settings › Addresses says. */
+export function AddrList(props: { label: string; list: Addr[]; addresses?: boolean }) {
   const [open, setOpen] = createSignal(false);
   const folds = () => props.list.length > ADDR_FOLD;
   const shown = () => (folds() && !open() ? props.list.slice(0, ADDR_SHOWN) : props.list);
@@ -174,7 +229,7 @@ export function AddrList(props: { label: string; list: Addr[] }) {
               <span class="recip" title={a.addr} onContextMenu={(e) => addressMenu(e, a)}>
                 {a.name || a.addr}
                 {/* With Settings › Addresses on: the address after the name, grey as the sender's. */}
-                <Show when={a.name && showRecipientAddresses()}>
+                <Show when={a.name && (props.addresses || showRecipientAddresses())}>
                   {' '}
                   <span class="recip-addr">&lt;{a.addr}&gt;</span>
                 </Show>
@@ -236,6 +291,23 @@ function QuoteNodes(props: { nodes: QNode[] }) {
   );
 }
 
+/** On a phone, two fingers on a plain message make its text larger; it wraps at the screen's width. */
+function pinchText(el: HTMLElement): void {
+  let zoom = 1;
+  let start = { zoom, at: 0 };
+  /** How far down the text `y` is, in parts of all of it. */
+  const down = (y: number) => (y - el.getBoundingClientRect().top) / el.offsetHeight;
+  watchPinch(el, {
+    start: (_, y) => (start = { zoom, at: down(y) }),
+    move: (factor, _, y) => {
+      zoom = Math.min(3, Math.max(1, start.zoom * factor));
+      el.style.fontSize = zoom === 1 ? '' : `${14 * zoom}px`;
+      const pane = el.closest('.conv-scroll, .reader-scroll');
+      if (pane) pane.scrollTop += (start.at - down(y)) * el.offsetHeight;
+    },
+  });
+}
+
 export function PlainBody(props: { text: string; sender?: string; messageId?: number }) {
   const res = createMemo(() => analyzePlain(props.text));
   return (
@@ -244,6 +316,7 @@ export function PlainBody(props: { text: string; sender?: string; messageId?: nu
         // The search's words, painted over the text while searching.
         const stop = watchPlainMarks(el);
         onCleanup(stop);
+        if (phone()) pinchText(el);
         // Find in the message looks again (once it's in the page).
         queueMicrotask(noteBodyShown);
       }}
@@ -496,7 +569,7 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
         {(h) => (
           <>
             {/* Fixed-height band: lines up with the message list's header border. */}
-            <header class="reader-band" data-tauri-drag-region={DRAG}>
+            <header class="reader-band" data-tauri-drag-region={DRAG} ref={watchBand}>
               <div class="band-title">
                 <h1 class="reader-subject" title={h().subject || t('common.noSubject')}>
                   {h().subject || t('common.noSubject')}
@@ -504,7 +577,7 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
                 <SenderCheckMark check={ready()?.d.senderCheck} spam={ready()?.d.spam} />
               </div>
               <div class="band-meta" data-tauri-drag-region={DRAG}>
-                <time dateTime={new Date(h().date * 1000).toISOString()}>{longDate(h().date)}</time>
+                <time dateTime={new Date(h().date * 1000).toISOString()}>{(phone() ? shortDate : longDate)(h().date)}</time>
                 {/* Icon only (title says which): the band's date mustn't be squeezed. */}
                 <Show when={selectedSummary()?.id === readerMessageId() && selectedSummary()?.answered}>
                   <span class="dot-sep">·</span>

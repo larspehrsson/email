@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, type JSX, onMount, Show } from 'solid-js';
 import { monthGrid, parseTime, stepTime } from '../lib/clock';
 import { Portal } from 'solid-js/web';
-import { placeNear, useDismiss } from './Actions';
+import { BehindPicker, placeNear, useDismiss } from './Actions';
 import { clock } from '../lib/format';
 import { intlLocale, t } from '../locales';
 
@@ -318,6 +318,7 @@ function TimeMenu(props: {
   );
   return (
     <Portal>
+      <BehindPicker close={() => props.onClose(false)} />
       <div
         ref={el}
         class="view-menu snooze-menu"

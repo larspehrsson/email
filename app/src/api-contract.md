@@ -200,8 +200,8 @@ interface SyncStatus {
 | `app_version` | – | `string` — e.g. "0.1.44 (8ec2f26)": major.minor, commit count, commit |
 | `reveal_path` | `{ path }` | `void` — show the file in the system file manager |
 | `get_sync_status` | – | `SyncStatus[]` |
-| `default_mail_status` | – | `{ supported, isDefault }` — whether Email opens `mailto:` links here (Linux: xdg-mime; macOS: Launch Services) |
-| `make_default_mail` | – | `void` — makes it so (macOS may ask the user to confirm) |
+| `default_mail_status` | – | `{ supported, isDefault }` — whether Email opens `mailto:` links here (Linux: xdg-mime; macOS: Launch Services; Android: its package manager, with `asks: { other }`, as the user chooses there) |
+| `make_default_mail` | – | `void` — makes it so (macOS may ask the user to confirm; Android opens its question, or the settings of the app chosen now) |
 | `enable_graph` | `{ accountId }` | `void` — Microsoft accounts: tags (as Outlook categories) and snooze through Microsoft Graph; a browser sign-in asking for it, checked; rejects when refused (e.g. a work account needing an administrator's consent) |
 | `set_mail_graph` | `{ accountId, on }` | `void` — a Microsoft account's mail through Microsoft Graph (`on`) or IMAP, its shared mailboxes' with it; Graph's sign-in first if it isn't allowed yet or there are shared mailboxes to move (it then asks for shared mail too); its folders are listed again, its messages kept; one shared mailbox Graph won't open stays on IMAP and the rejection names it (the rest moved); called again with `on` while the account is on Graph, moves shared mailboxes left on IMAP; rejects while changes are still on their way |
 | `disable_graph` | `{ accountId }` | `void` — back to no tags or snooze on that account (the categories stay in Outlook) |

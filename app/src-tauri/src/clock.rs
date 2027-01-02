@@ -1,8 +1,9 @@
 //! The system's clock, 24-hour or 12-hour, for the frontend's times of day. The webview's
 //! `Intl` goes by the language and region alone ("en-AU": 2:05 pm) and doesn't follow macOS's
-//! own setting (System Settings › General › Date & Time › 24-hour time); this asks the system
-//! and hands the answer to every window before its scripts run (`window.__MAIL_HOUR_CYCLE__`,
-//! read by `lib/format.ts`). Elsewhere it's left to the language (None).
+//! own setting (System Settings › General › Date & Time › 24-hour time), nor a phone's; this
+//! asks the system and hands the answer to every window before its scripts run
+//! (`window.__MAIL_HOUR_CYCLE__`, read by `lib/format.ts`). Android is asked once the app runs
+//! (`phone::is_24_hour`). Elsewhere it's left to the language (None).
 
 /// The hour cycle as `Intl` names it: "h23" (0–23) or "h12" (1–12 with am/pm).
 pub fn hour_cycle() -> Option<&'static str> {
@@ -26,13 +27,23 @@ fn cycle_of(pattern: &str) -> Option<&'static str> {
 
 /// The script every window runs first.
 pub fn init_script() -> String {
-    match hour_cycle() {
+    script(hour_cycle())
+}
+
+/// The same from Android's answer, for its one window.
+#[cfg(any(target_os = "android", test))]
+pub fn script_for(is_24_hour: bool) -> String {
+    script(Some(if is_24_hour { "h23" } else { "h12" }))
+}
+
+fn script(cycle: Option<&str>) -> String {
+    match cycle {
         Some(c) => format!("window.__MAIL_HOUR_CYCLE__ = '{c}';"),
         None => String::new(),
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod imp {
     use core_foundation::base::TCFType;
     use core_foundation::string::{CFString, CFStringRef};
@@ -63,7 +74,7 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod imp {
     pub fn hour_pattern() -> Option<String> {
         None
@@ -82,6 +93,13 @@ mod tests {
         assert_eq!(cycle_of("'h'H"), Some("h23"), "quoted text isn't the field");
         assert_eq!(cycle_of("K a"), Some("h12"));
         assert_eq!(cycle_of(""), None);
+    }
+
+    #[test]
+    fn a_phones_answer_as_the_page_reads_it() {
+        assert_eq!(script_for(true), "window.__MAIL_HOUR_CYCLE__ = 'h23';");
+        assert_eq!(script_for(false), "window.__MAIL_HOUR_CYCLE__ = 'h12';");
+        assert_eq!(script(None), "", "the language's own");
     }
 
     /// What this machine says: `cargo test -p mail-app clock -- --nocapture`.

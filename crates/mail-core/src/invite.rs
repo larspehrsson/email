@@ -84,6 +84,12 @@ pub struct Invite {
     pub answerable: bool,
     /// What the user answered (from the reply in Sent).
     pub answered: Option<InviteAnswer>,
+    /// What the organizer wrote about it, and how it repeats as written (`RRULE`): for a phone's
+    /// calendar (`phone.rs`), not the card.
+    #[serde(skip)]
+    pub description: Option<String>,
+    #[serde(skip)]
+    pub rule: Option<String>,
     #[serde(skip)]
     source: Source,
 }
@@ -459,6 +465,8 @@ pub fn parse(ics: &str) -> Option<Invite> {
         repeats,
         one_of_series: get("RECURRENCE-ID").is_some(),
         answered: None,
+        description: words("DESCRIPTION"),
+        rule: get("RRULE").map(|l| l.value.trim().to_string()).filter(|v| !v.is_empty()),
     })
 }
 
@@ -577,6 +585,7 @@ LOCATION:Room 4\\; upstairs\r\nSEQUENCE:3\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nBEGIN:
         assert_eq!(i.guests[1], Guest { name: Some("Doe, Jim: Sales".into()), addr: "jim@example.com".into(), answer: Some(InviteAnswer::Accepted), optional: true });
         assert_eq!(i.guests[0].answer, None);
         assert_eq!(i.repeats.as_deref(), Some("weekly"));
+        assert_eq!((i.rule.as_deref(), i.description.as_deref()), (Some("FREQ=WEEKLY;COUNT=4"), None), "its own rule, not its zone's");
         assert_eq!(i.start.unwrap().at, Some(at("2026-12-24T10:00:00-05:00")));
         assert_eq!(i.end.unwrap().at, Some(at("2026-12-24T11:00:00-05:00")));
         assert!(parse("Hello").is_none() && parse("BEGIN:VCALENDAR\nBEGIN:VTODO\nEND:VTODO\nEND:VCALENDAR").is_none());
@@ -602,6 +611,12 @@ LOCATION:Room 4\\; upstairs\r\nSEQUENCE:3\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nBEGIN:
         // A zone it names but doesn't explain, and none at all: as written.
         let bare = start("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;TZID=Europe/Berlin:20261030T090000\nEND:VEVENT\nEND:VCALENDAR".into());
         assert_eq!((bare.at, bare.local.as_deref(), bare.zone.as_deref()), (None, Some("2026-10-30T09:00"), Some("Europe/Berlin")));
+    }
+
+    #[test]
+    fn what_the_organizer_wrote_about_it() {
+        let i = parse("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:1\nDTSTART:20261224T150000Z\nDESCRIPTION:Bring:\\n- keys\\, two\nEND:VEVENT\nEND:VCALENDAR").unwrap();
+        assert_eq!((i.description.as_deref(), i.rule), (Some("Bring:\n- keys, two"), None));
     }
 
     #[test]

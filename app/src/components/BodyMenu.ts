@@ -18,6 +18,21 @@ import { messageLinkItems } from '../lib/messageLink';
 // Save message as…, Copy message ID while MCP is on, and Show source. An HTML body is a frame of its own, whose events don't reach the page: its menu is
 // opened from inside it, at the same spot in the window.
 
+/** What's selected in `doc`, unless only spaces. */
+const selectedIn = (doc: Document): string => {
+  const s = doc.getSelection()?.toString() ?? '';
+  return s.trim() ? s : '';
+};
+
+/** On a phone, a long press on text selects a word, and Android shows its handles to select more
+ *  by and its own Copy, which a menu of ours would lie over and replace: left to it. Not on a link
+ *  or a picture, whose items only ours has. (A chat's bubble has its menu on its ⋯ as well.) */
+export function leftToPhone(doc: Document, target: EventTarget | null): boolean {
+  if (!phone() || !selectedIn(doc) || pictureAt(target)) return false;
+  const el = target && (target as Node).nodeType === Node.ELEMENT_NODE ? (target as Element) : null;
+  return !el?.closest('a[href]');
+}
+
 function copy(text: string, doc: Document) {
   void navigator.clipboard.writeText(text).catch(() => doc.execCommand('copy'));
 }
@@ -118,9 +133,8 @@ function pictureAt(target: EventTarget | null): HTMLImageElement | null {
  *  a link's or an address's items, a picture's. Not the message's own (`messageItems`). */
 export function pointItems(doc: Document, target: EventTarget | null, whole?: string): MenuItem[] {
   const list: MenuItem[] = [];
-  const selected = doc.getSelection()?.toString() ?? '';
   // The selection; or, given (a chat's bubble), the whole text.
-  const text = selected.trim() ? selected : whole?.trim() ? whole : '';
+  const text = selectedIn(doc) || (whole?.trim() ? whole : '');
   if (text) list.push({ label: t('messageMenu.copy'), run: () => copy(text, doc) });
   // (A frame's nodes are of its own window's Element: `instanceof` here would never match.)
   const el = target && (target as Node).nodeType === Node.ELEMENT_NODE ? (target as Element) : null;
@@ -164,10 +178,12 @@ export function watchFrameMenu(frame: HTMLIFrameElement, messageId: number | nul
   const doc = frame.contentDocument;
   if (!doc) return;
   doc.addEventListener('contextmenu', (e) => {
+    if (leftToPhone(doc, e.target)) return;
     const r = frame.getBoundingClientRect();
+    const scale = r.width / frame.offsetWidth; // shown smaller, on a phone
     e.preventDefault();
     const list = items(messageId, doc, e.target);
-    if (list.length) openContextMenu(new MouseEvent('contextmenu', { clientX: r.left + e.clientX, clientY: r.top + e.clientY }), list);
+    if (list.length) openContextMenu(new MouseEvent('contextmenu', { clientX: r.left + e.clientX * scale, clientY: r.top + e.clientY * scale }), list);
   });
 }
 
@@ -175,6 +191,7 @@ export function watchFrameMenu(frame: HTMLIFrameElement, messageId: number | nul
  *  copies that when nothing is selected. `first`: items of the caller's over the rest (a chat's
  *  Reply). */
 export function bodyMenu(e: MouseEvent, messageId: number, whole?: string, first: MenuItem[] = []): void {
+  if (leftToPhone(document, e.target)) return;
   const rest = items(messageId, document, e.target, whole);
   if (first.length && rest.length) rest[0] = { ...rest[0]!, separatorBefore: true };
   openContextMenu(e, [...first, ...rest]);

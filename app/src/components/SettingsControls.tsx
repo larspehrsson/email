@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, Show } from 'solid-js';
+import { createResource, createSignal, For, onCleanup, Show } from 'solid-js';
 import { api, errorMessage } from '../api';
 import { t } from '../locales';
 import { platform } from '../lib/platform';
@@ -116,7 +116,8 @@ export function StartAtLogin() {
 }
 
 /** Whether Email opens email links (mailto:), and the button that makes it the one that does
- *  (or where to set it, where the app can't). Why it couldn't shows under it. */
+ *  (or where to set it, where the app can't). Why it couldn't shows under it. On Android the
+ *  button opens where the user chooses it, and what to do there is said first. */
 export function DefaultMailApp() {
   const [status, { refetch }] = createResource(() => api.defaultMailStatus().catch(() => null));
   const [msg, setMsg] = createSignal<string | null>(null);
@@ -129,6 +130,15 @@ export function DefaultMailApp() {
     }
     await refetch();
   };
+  // Chosen outside the app (Android's question, the system's settings): looked at again on the way back.
+  const again = () => void refetch();
+  window.addEventListener('focus', again);
+  document.addEventListener('visibilitychange', again);
+  onCleanup(() => {
+    window.removeEventListener('focus', again);
+    document.removeEventListener('visibilitychange', again);
+  });
+  const other = () => status()?.asks?.other;
   return (
     <div class="st-stack">
       <div class="st-default-mail">
@@ -139,9 +149,19 @@ export function DefaultMailApp() {
                 when={s().isDefault}
                 fallback={
                   <>
-                    <span class="st-muted">{t('settings.general.notDefault')}</span>
+                    <span class="st-muted">
+                      {other()
+                        ? t('settings.general.otherDefault', { app: other()! })
+                        : t(
+                            s().asks?.stuck
+                              ? 'settings.general.stuckDefault'
+                              : s().asks
+                                ? 'settings.general.asksDefault'
+                                : 'settings.general.notDefault',
+                          )}
+                    </span>
                     <button class="btn secondary st-field-action" onClick={() => void make()}>
-                      {t('settings.general.makeDefault')}
+                      {other() ? t('settings.general.otherSettings', { app: other()! }) : t('settings.general.makeDefault')}
                     </button>
                   </>
                 }

@@ -115,10 +115,11 @@ function show(h: Hit) {
   let rect: DOMRect;
   if ('mark' in h) {
     rect = h.mark.getBoundingClientRect();
-    const frame = h.mark.ownerDocument.defaultView?.frameElement;
+    const frame = h.mark.ownerDocument.defaultView?.frameElement as HTMLElement | null | undefined;
     if (frame) {
       const fr = frame.getBoundingClientRect();
-      rect = new DOMRect(rect.left + fr.left, rect.top + fr.top, rect.width, rect.height);
+      const scale = fr.width / frame.offsetWidth; // shown smaller, on a phone
+      rect = new DOMRect(fr.left + rect.left * scale, fr.top + rect.top * scale, rect.width * scale, rect.height * scale);
     }
   } else rect = h.range.getBoundingClientRect();
   const scroller = pane()?.querySelector<HTMLElement>('.reader-scroll, .conv-scroll');

@@ -8,18 +8,20 @@ import { chatEnter, chatSends, GMAIL_LIMIT, QUOTE_STYLE, draftAgain, editDraft, 
 import { MOD } from '../lib/shortcuts';
 import { onFileDropOn, pickFiles } from '../lib/windows';
 import { pastedPictures, scalePicture } from '../lib/pictures';
+import { phone } from '../lib/phone';
 import { dayLabel, fmtSize } from '../lib/format';
-import { accountMark, accounts, accountTitle, folderById } from '../state';
+import { accountMark, accounts, accountTitle, folderById, foldersByAccount } from '../state';
 import { accountLogo } from '../lib/accountLogos';
 import { t } from '../locales';
 import { showToast } from './Toast';
-import { ArrowUpIcon, CloseIcon, PaperclipIcon, SmileIcon } from './Icons';
+import { ArrowUpIcon, CloseIcon, ImageIcon, PaperclipIcon, SmileIcon } from './Icons';
 import { EmojiPicker } from './EmojiPicker';
 import { createEmojiSuggest } from './EmojiSuggest';
 import { namedEmoji, rememberEmoji } from '../lib/emoji';
 import { confirmDialog, useRowMenu, type ActionTarget } from './Actions';
 import { htmlText, PictureView } from './ChatText';
 import { Bubble, DraftBubble, Unseen, type Where } from './ChatBubble';
+import { checkFolders, PullRefresh } from './PullRefresh';
 
 // A conversation as a chat (#131): the same messages, drawn as bubbles with only what each one
 // adds, and a box at the bottom that sends an ordinary reply. Nothing about the mail changes:
@@ -599,21 +601,26 @@ export function ChatView(props: {
   };
   const filesBytes = () => files().reduce((n, f) => n + f.size, 0);
   const tooLarge = () => filesBytes() > GMAIL_LIMIT;
-  // Pictures pasted into the box (a screenshot, a picture copied from a page): in the reply under
-  // its text, as the compose window puts a pasted one in the message (not attached).
+  // Pictures pasted into the box (a screenshot, a picture copied from a page), or on a phone chosen
+  // with its button: in the reply under its text, as the compose window puts a pasted one in the
+  // message (not attached).
   const [pics, setPics] = createSignal<{ src: string; width: number; height: number }[]>([]);
+  const addPictures = (found: File[], unreadable: string) => {
+    for (const f of found) {
+      scalePicture(f, { max: 1600, budget: 900_000, showMax: 480 }).then(
+        (p) => setPics((cur) => [...cur, p]),
+        () => showToast({ kind: 'error', text: unreadable }),
+      );
+    }
+  };
   const onPaste = (e: ClipboardEvent) => {
     const found = pastedPictures(e.clipboardData);
     // (An edit is text only, #149.)
     if (!found.length || editing()) return;
     e.preventDefault();
-    for (const f of found) {
-      scalePicture(f, { max: 1600, budget: 900_000, showMax: 480 }).then(
-        (p) => setPics((cur) => [...cur, p]),
-        () => showToast({ kind: 'error', text: t('pictures.unreadable') }),
-      );
-    }
+    addPictures(found, t('pictures.unreadable'));
   };
+  let pictureInput!: HTMLInputElement;
   // Held from the first thing written to the box until it's empty again (sent, or cleared); a
   // draft put back brings back the one it held.
   const writing = () => !!draft().trim() || files().length > 0 || pics().length > 0;
@@ -1288,11 +1295,20 @@ export function ChatView(props: {
    *  as a row's menu in the list has them. One for all the bubbles, with its pickers. */
   const bubbleMenu = useRowMenu();
 
+  /** Pulled, on a phone: where it was opened from, and the Inbox, where the answers come. */
+  const checkChat = () => {
+    const inbox = foldersByAccount[folderById(props.here)?.accountId ?? -1]?.find((f) => f.role === 'inbox');
+    return checkFolders([...new Set([props.here, inbox?.id ?? props.here])], () => scrollEl.isConnected);
+  };
+
   let chatEl!: HTMLDivElement;
   onMount(() => onCleanup(onFileDropOn(chatEl, '.chat-box', setDropping, addFiles)));
 
   return (
     <div class="chat" classList={{ dropping: dropping() }} ref={chatEl} data-drop={t('composer.dropFiles')}>
+      <Show when={phone()}>
+        <PullRefresh list={() => scrollEl} refresh={checkChat} />
+      </Show>
       <div
         class="chat-scroll"
         ref={(el) => {
@@ -1381,6 +1397,10 @@ export function ChatView(props: {
           <For each={props.messages.slice(fromIdx(), bubblesFrom()).filter((m) => !hidden(m))}>{(m) => <Unseen m={m} unseen onText={(full) => setTexts(m.id, full)} />}</For>
         </div>
       </div>
+      {/* It opens at its newest, so it's pulled up from there too. */}
+      <Show when={phone()}>
+        <PullRefresh list={() => scrollEl} refresh={checkChat} end />
+      </Show>
       {/* React: a row of emoji over the bubble, + for the picker. */}
       <Show when={reacting()}>
         {(r) => (
@@ -1552,6 +1572,32 @@ export function ChatView(props: {
           />
           <suggest.List />
           <span class="chat-tools">
+            {/* (On a computer they're pasted. An edit is text only.) */}
+            <Show when={phone() && !editing()}>
+              <button
+                type="button"
+                class="chat-emoji-btn chat-attach-btn chat-pic-btn"
+                title={t('chat.insertPicture')}
+                aria-label={t('chat.insertPicture')}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pictureInput.click()}
+              >
+                <ImageIcon size={17} />
+              </button>
+              <input
+                ref={pictureInput}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={(e) => {
+                  const chosen = [...(e.currentTarget.files ?? [])];
+                  // (Emptied, so the same one can be chosen again.)
+                  e.currentTarget.value = '';
+                  addPictures(chosen, t('addressBook.photoUnreadable'));
+                }}
+              />
+            </Show>
             <button
               type="button"
               class="chat-emoji-btn chat-attach-btn"

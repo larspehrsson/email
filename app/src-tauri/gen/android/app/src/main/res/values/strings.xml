@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">"Email"</string>
+    <string name="main_activity_title">"Email"</string>
+    <string name="new_mail">New mail</string>
+    <string name="new_mail_silent">New mail, without a sound</string>
+    <string name="watching">Watching for new mail</string>
+</resources>

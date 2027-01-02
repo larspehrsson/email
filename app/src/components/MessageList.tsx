@@ -5,6 +5,8 @@ import { createPagedList } from '../lib/messageList';
 import { readAhead } from '../lib/body';
 import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
+import { checkFolders, PullRefresh } from './PullRefresh';
+import { useRowSwipe } from './RowSwipe';
 import { fmtWake } from './Snooze';
 import { clock, dayStart, fmtNum, fmtSendAt, fmtSize, longDate, rowDate } from '../lib/format';
 import {
@@ -40,6 +42,7 @@ import {
   searchQuery,
   setSearchQuery,
   selectedMessageId,
+  selectedFolderId,
   selectedThreadId,
   selectMessage,
   selectThread,
@@ -66,6 +69,8 @@ import {
   type QuickFilter,
 } from '../state';
 import { platform } from '../lib/platform';
+import { phone } from '../lib/phone';
+import { showListFoot, sideways } from '../lib/headAway';
 import { ArchiveIcon, ChevronIcon, ClockIcon, DeleteForeverIcon, ForwardIcon, PaperclipIcon, ReadIcon, ReplyIcon, ShieldAlertIcon, StarFilledIcon, StarIcon, TrashIcon, UnreadIcon } from './Icons';
 import { confirmDialog, useRowMenu, type ActionTarget } from './Actions';
 import { pickedInfo, pickedTarget, pickedTargetShown, type Picked, type PickedRows } from './MultiPane';
@@ -108,7 +113,7 @@ import { TagDots } from './Tags';
 import { AccountDot, climbToParent, FolderCrumbs, folderPathLabel } from './FolderSwitcher';
 import { registerListNav, runAction, runShortcut } from '../lib/actions';
 import { startMessageDrag } from '../lib/messageDrag';
-import { newSwipe, swipeActsOnLift, swipeOffset, swipePast, swipeProgress, swipeSide, swipeStep, wheelPixels, swipeWait, SWIPE_LIFT_HOLD_MS, webkitGtkPace, type Swipe, type SwipeAction } from '../lib/swipe';
+import { newSwipe, swipeActsOnLift, swipeOffset, swipePast, swipeProgress, swipeSide, swipeStep, wheelPixels, swipeWait, SWIPE_LIFT_HOLD_MS, webkitGtkPace, type PhoneSwipeAction, type Swipe, type SwipeAction } from '../lib/swipe';
 import { swipeFlip, swipeLeft, swipeOn, swipeRight } from '../lib/swipeActions';
 import { commandFor, hint } from '../lib/shortcuts';
 import { hideToast, showToast } from './Toast';
@@ -533,7 +538,7 @@ export function MessageList(props: {
     // The header clicked stays where it is: in its place, or at the list's top with its group's
     // rows gone by (or pushed out by the next header, as much as it was).
     const y = headTop(g) - scrollEl.scrollTop;
-    const shown = Math.max(y, Math.min(0, y + groupHeight(g) - GROUP_HEAD));
+    const shown = Math.max(y, Math.min(-under().top, y + groupHeight(g) - GROUP_HEAD));
     const next = new Set(collapsed());
     const close = !next.has(g.label);
     for (const x of all ? groups() : [g]) {
@@ -591,16 +596,25 @@ export function MessageList(props: {
     for (let g = collapsedAt(j); g; g = collapsedAt(j)) j = dir > 0 ? g.start + g.count : g.start - 1;
     return Math.max(0, Math.min(count() - 1, j)) === j ? j : i;
   }
+  /** On a phone held sideways, what's around the list lies over its ends (lib/headAway.ts): how much
+   *  of them, which is left free in what scrolls. */
+  const under = () => {
+    if (!sideways()) return { top: 0, both: 0 };
+    const s = getComputedStyle(scrollEl);
+    return { top: parseFloat(s.paddingTop), both: parseFloat(s.paddingTop) + parseFloat(s.paddingBottom) };
+  };
   function scrollToRow(i: number, opts: { align: 'auto' | 'center' }) {
     // Up to it: to below its group's header, which is over it (its own, or the one staying at the top).
     const top = rowTop(i) - GROUP_HEAD - LIST_PAD;
+    const foot = rowTop(i) + ROW_HEIGHT + LIST_PAD - (scrollEl.clientHeight - under().both);
     if (opts.align === 'auto' && top < scrollEl.scrollTop) virt.scrollToOffset(top);
+    else if (opts.align === 'auto' && sideways()) virt.scrollToOffset(Math.max(scrollEl.scrollTop, foot));
     else virt.scrollToIndex(modelToView(i), opts);
   }
   /** Is any of row `i` out of sight, or under the header at the list's top? */
   const rowHidden = (i: number) => {
     const top = rowTop(i);
-    return top - GROUP_HEAD < scrollEl.scrollTop || top + ROW_HEIGHT > scrollEl.scrollTop + scrollEl.clientHeight;
+    return top - GROUP_HEAD < scrollEl.scrollTop || top + ROW_HEIGHT > scrollEl.scrollTop + scrollEl.clientHeight - under().both;
   };
   /** Top of row `i`'s own content (below its group's header, if it starts one). */
   const rowTop = (i: number) => {
@@ -833,6 +847,7 @@ export function MessageList(props: {
     return a && b && b.index > a.index + 1 ? a.index : -1;
   });
 
+  showListFoot();
   {
     refreshGroups();
     // Periods move on at midnight.
@@ -889,6 +904,13 @@ export function MessageList(props: {
     e.preventDefault();
     e.stopPropagation();
     const several = multiPicked() && picked().has(it.id);
+    const { id, shown, ready } = rowTarget(it, several);
+    rowMenu.open(e, el, shown, messageItems(id, threaded && !props.search && !several ? (it as ThreadSummary) : null, !several), ready);
+    setMenuRow(it.id);
+  }
+  /** What an action chosen for a row (or, `several`, all those picked) is done to: `shown` at
+   *  once, for what the menu says; `ready` once its messages are in (none: they all are). */
+  function rowTarget(it: MessageSummary | ThreadSummary, several: boolean) {
     const items = several ? [...picked()] : [it.id];
     const id = threaded ? (it as ThreadSummary).latestMessageId : it.id;
     const toTarget = (i: Picked): ActionTarget => {
@@ -930,9 +952,93 @@ export function MessageList(props: {
       snoozedUntil: null,
       ...(several ? { forwardAll: () => {} } : {}),
     };
-    rowMenu.open(e, el, shown, messageItems(id, threaded && !props.search && !several ? (it as ThreadSummary) : null, !several), ready);
-    setMenuRow(it.id);
+    return { id, shown, ready };
   }
+
+  // ---- a row swiped, on a phone
+
+  const folderOf = (it: Item) => (search ? folderById((it as MessageSummary).folderId) : props.folder);
+  const rowOf = (id: number) => model.row(model.indexOfId(id));
+  let swipedRow: ReturnType<typeof rowTarget> | null = null;
+  const swipe = useRowSwipe({
+    list: () => scrollEl,
+    can(does, id) {
+      const it = rowOf(id);
+      const role = it && folderOf(it)?.role;
+      return !!it && !multiPicked() && !(does === 'archive' && (role === 'archive' || role === 'all'));
+    },
+    starts(id) {
+      swipedRow = rowTarget(rowOf(id)!, false);
+    },
+    // (Results stay where they are, as they still match, and so does what's asked about first.)
+    leaves(does, id) {
+      const it = rowOf(id);
+      const role = it && folderOf(it)?.role;
+      return !!it && !search && (does === 'archive' || does === 'spam' || (does === 'trash' && role !== 'trash' && role !== 'junk'));
+    },
+    closeGap(row) {
+      const held: Animation[] = [];
+      const closed = closeGap(row, held);
+      return { closed, now: () => held.forEach((a) => a.finish()), letGo: () => held.forEach((a) => a.cancel()) };
+    },
+    async done(does, id, el, left) {
+      if (!swipedRow?.ready) return;
+      const { shown, ready } = swipedRow;
+      const command = does === 'trash' ? 'delete' : does === 'read' ? 'unread' : does;
+      // Another isn't opened in its place: it wasn't being read.
+      const run = () => rowMenu.run(command, el, shown, ready!.then((x) => x && { ...x, advance: false }));
+      if (!left) return void run();
+      // Done once it's out and the ones below have moved up (sooner, the days' headers would
+      // move too soon, with the new counts); what's read of the list until the core has it off
+      // is old.
+      const letGo = await left;
+      const release = model.hold();
+      try {
+        dropRow(id);
+        letGo();
+        await run();
+      } finally {
+        release();
+        model.invalidate(); // (back, if it couldn't be done)
+      }
+    },
+  });
+  /** Take a row off the list, whatever is open: nothing else is opened. */
+  function dropRow(id: number) {
+    const k = model.indexOfId(id);
+    if (k < 0) return;
+    const at = selIndex();
+    const open = untrack(selectedId) === id;
+    batch(() => {
+      if (model.remove(new Set([id])) > 0) setGroups(removeRows(groups(), [k]));
+      anchorIdx = -1;
+      if (open) {
+        threaded ? selectThread(null) : selectMessage(null);
+        setSelIndex(-1);
+      } else if (k < at) setSelIndex(at - 1);
+    });
+  }
+  const swipeLabel = (it: Item) => (does: PhoneSwipeAction) => {
+    const role = folderOf(it)?.role;
+    switch (does) {
+      case 'trash':
+        return role === 'trash' || role === 'junk' ? t('actions.deleteForever') : t('actions.delete');
+      case 'archive':
+        return t('actions.archive');
+      case 'move':
+        return t('actions.move');
+      case 'read':
+        return it.unread ? t('actions.markRead') : t('actions.markUnread');
+      case 'star':
+        return it.flagged ? t('actions.unstar') : t('actions.star');
+      case 'snooze':
+        return t('actions.snoozeMenu');
+      case 'spam':
+        return role === 'junk' ? t('actions.notSpam') : t('actions.spam');
+      default:
+        return '';
+    }
+  };
   /** Shown as selected: the rows picked together, or else the open one. */
   const shownSelected = (id: number) => (multiPicked() ? picked().has(id) : isSelected(id));
   const shownAt = (i: number) => {
@@ -1573,20 +1679,24 @@ export function MessageList(props: {
   }
   /** The rows below `gone` (which has slid off) slide up by its height, and its bar closes to nothing, and they stay so until
    *  the returned animations are canceled. The list places a row by `translateY`. Resolves
-   *  when they have arrived. */
-  function closeGap(gone: HTMLElement): Promise<Animation[]> {
+   *  when they have arrived. The groups' headers below go along; the last message of a group
+   *  takes its header with it, so they close over that too. */
+  function closeGap(gone: HTMLElement, held: Animation[] = []): Promise<Animation[]> {
     const place = (el: HTMLElement) => Number(/translateY\(([-\d.]+)px\)/.exec(el.style.transform)?.[1] ?? NaN);
     const top = place(gone);
     const h = gone.getBoundingClientRect().height;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches || Number.isNaN(top) || !h) return Promise.resolve([]);
-    const held: Animation[] = [];
-    for (const el of scrollEl.querySelectorAll<HTMLElement>('.row[data-id]')) {
-      const y = place(el);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || Number.isNaN(top) || !h) return Promise.resolve(held);
+    const i = model.indexOfId(Number(gone.dataset.id));
+    const by = h + (startsGroup(groups(), i)?.count === 1 ? GROUP_HEAD : 0);
+    for (const el of scrollEl.querySelectorAll<HTMLElement>('.row[data-id], .group-box')) {
+      const row = el.classList.contains('row');
+      const y = row ? place(el) : parseFloat(el.style.top);
       if (el === gone || !(y > top)) continue;
-      held.push(el.animate([{ transform: `translateY(${y}px)` }, { transform: `translateY(${y - h}px)` }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }));
+      const from = row ? y : 0;
+      held.push(el.animate([{ transform: `translateY(${from}px)` }, { transform: `translateY(${from - by}px)` }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }));
     }
     // The red bar the row left over closes with the gap: its height shrinks away as the rows rise.
-    const bar = gone.querySelector<HTMLElement>('.swipe-bar');
+    const bar = gone.querySelector<HTMLElement>('.swipe-bar, .swipe');
     if (bar) held.push(bar.animate([{ bottom: '1px' }, { bottom: `${h}px` }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }));
     return Promise.all(held.map((a) => a.finished.catch(() => {}))).then(() => held);
   }
@@ -1759,6 +1869,12 @@ export function MessageList(props: {
   });
 
 
+  /** The list pulled down, on a phone. */
+  const checkThisFolder = () => {
+    const id = props.folder.id;
+    return checkFolders([id], () => selectedFolderId() === id);
+  };
+
   return (
     <section class="list" aria-label={search ? t('messageList.searchLabel') : t('messageList.label')}>
       <Show when={props.search}>
@@ -1838,7 +1954,7 @@ export function MessageList(props: {
             {/* The counts are the quick filter's shortcuts: unread shows only unread (again: all),
                 the others show everything. */}
             <Show when={threaded}>
-              <button class="count-btn" title={t('messageList.showAllMessages')} onClick={() => setListFilter(NO_FILTER)}>
+              <button class="count-btn count-all" title={t('messageList.showAllMessages')} onClick={() => setListFilter(NO_FILTER)}>
                 {t('messageList.messages', { count: props.folder.syncedCount })}
               </button>
               <span class="dot-sep">·</span>
@@ -1872,6 +1988,9 @@ export function MessageList(props: {
           </button>
         </div>
       </Show>
+      </Show>
+      <Show when={phone() && !search}>
+        <PullRefresh list={() => scrollEl} refresh={checkThisFolder} />
       </Show>
       <div
         class="list-scroll"
@@ -2022,6 +2141,7 @@ export function MessageList(props: {
                     unread: !!m()?.unread,
                     // the next group's header follows: it's the divider
                     'before-group': !!startsGroup(groups(), mi() + 1),
+                    ...swipe.cls(m()?.id),
                   }}
                   aria-selected={!!m() && shownSelected(m()!.id)}
                   style={{
@@ -2029,6 +2149,7 @@ export function MessageList(props: {
                     ...selectedRowVars(!!m() && shownSelected(m()!.id), listFocused(), !windowActive()),
                     ...rowRadius(mi()),
                     ...rowHead(mi()),
+                    ...swipe.style(m()?.id),
                   }}
                   onMouseDown={(e) => {
                     if (e.button !== 0) return;
@@ -2070,12 +2191,20 @@ export function MessageList(props: {
                       });
                     }
                   }}
+                  // A phone: a tap opens it over the list (chosen as it was pressed, above).
+                  onClick={(e) => {
+                    if (phone() && !e.shiftKey && !modKey(e)) props.onOpen();
+                  }}
                   onDblClick={() => props.onOpen()}
                   onContextMenu={(e) => {
                     const it = m();
                     if (it) void openRowMenu(e, e.currentTarget, it);
                   }}
                 >
+                  {swipe.under(
+                    () => m()?.id,
+                    (does) => swipeLabel(m()!)(does),
+                  )}
                   <Show when={swipeBar()?.id === m()?.id ? swipeBar() : null}>
                     {(b) => (
                       <div class="swipe-bar" data-side={b().side} data-kind={b().kind} role="presentation">

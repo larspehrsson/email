@@ -5,8 +5,8 @@ import { intlLocale, t } from '../locales';
 // ------------------------------------------------------------- the clock
 
 /** The system's clock, 24-hour or 12-hour, as the app found it at start (`src-tauri/src/
- *  clock.rs`: macOS's own setting, which the webview's Intl doesn't follow: it goes by the
- *  language and region alone); undefined: the language's own (the browser preview, Linux). */
+ *  clock.rs`: macOS's or a phone's own setting, which the webview's Intl doesn't follow: it goes
+ *  by the language and region alone); undefined: the language's own (the browser preview, Linux). */
 export const HOUR_CYCLE: 'h12' | 'h23' | undefined = (() => {
   const v = (globalThis as { __MAIL_HOUR_CYCLE__?: unknown }).__MAIL_HOUR_CYCLE__;
   return v === 'h12' || v === 'h23' ? v : undefined;
@@ -77,6 +77,17 @@ export function smartDate(ts: number): string {
 export function rowDate(ts: number): string {
   const today = dayStart(); // tracked
   return ts < today && ts >= today - 6 * 86400 ? dayTimeFmt.format(new Date(ts * 1000)) : smartDate(ts);
+}
+
+const shortFmt = new Intl.DateTimeFormat(intlLocale, clock({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
+const shortYearFmt = new Intl.DateTimeFormat(intlLocale, clock({ month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }));
+/** When a message came, over it on a phone, where there's no room for `longDate`: as in the list
+ *  ("9:41 AM", "Thu 2:05 PM"), and an older one's day has its time as well. */
+export function shortDate(ts: number): string {
+  const today = dayStart(); // tracked
+  if (ts >= today - 6 * 86400) return rowDate(ts);
+  const d = new Date(ts * 1000);
+  return (d.getFullYear() === new Date(today * 1000).getFullYear() ? shortFmt : shortYearFmt).format(d);
 }
 
 /** When a message goes out, in full: "Fri, Oct 16 at 8:00 AM". */

@@ -1,0 +1,7 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme. -->
+    <style name="Theme.mail_app" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Behind the page: seen under the status bar, and while the page loads. -->
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+</resources>

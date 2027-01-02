@@ -62,6 +62,7 @@ export const en = {
   settings: {
     title: 'Settings',
     sectionsLabel: 'Settings sections',
+    backToSections: 'Back to Settings',
     sections: {
       general: 'General',
       accounts: 'Accounts',
@@ -292,6 +293,8 @@ export const en = {
       notifyDetailsNote: 'Off: notifications only say there’s new mail, for screens others can see.',
       updates: 'Updates',
       lookForUpdates: 'Look for new versions and download them',
+      /** On a phone, where a new version is downloaded once the user says so. */
+      lookOnly: 'Look for new versions',
       updatesNote: 'Each look asks GitHub, where Email’s releases are published, which tells it your IP address.',
       sending: 'Sending',
       undoSend: 'Undo send',
@@ -304,12 +307,20 @@ export const en = {
       chatEnterSendNote: 'Shift+Enter starts a new line.',
       /** {keys}: ⌘↵ (Ctrl+Enter elsewhere). */
       chatEnterLineNote: '{keys} sends the message, as in the compose window.',
+      /** On a phone: what a message swiped sideways in the list does. */
+      swiping: 'Swiping a message',
+      swipeNote: 'In the list of messages. Let go early, or slide it back, and nothing happens.',
       emailLinks: 'Email links',
       defaultApp: 'Default mail app',
       inSystemSettings: 'Set it in your system’s settings.',
       notDefault: 'Email links (mailto:) open another program.',
       makeDefault: 'Make Email the default',
       isDefault: 'Email opens email links (mailto:).',
+      /** Android: the user chooses. {app}: the one chosen now. */
+      asksDefault: 'Android asks which app opens email links (mailto:). When it does, choose Email, then Always.',
+      stuckDefault: 'Android offers Always only for the app it suggests first. Choose that one, then Always, and come back here to undo it.',
+      otherDefault: 'Email links (mailto:) open {app}. In its settings, clear what it opens by default, then come back here.',
+      otherSettings: 'Open {app}’s settings',
       anotherComputer: 'Another computer',
       settings: 'Settings',
       setupQuestions: 'Setup questions',
@@ -339,16 +350,25 @@ export const en = {
       flatpak: 'This copy is a Flatpak: Flatpak updates it (flatpak update, or your software center), not the app itself.',
       checkNow: 'Check now',
       restart: 'Restart to update',
+      install: 'Install…',
       update: {
         checking: 'Looking for a new version…',
         ready: 'Version {version} is downloaded. It’s used once Email restarts.',
+        offered: 'Version {version} is out.',
+        downloading: 'Downloading version {version}: {percent}%',
         error: 'Couldn’t look for a new version: {error}',
         upToDate: 'Up to date (looked {when}).',
         schedule: 'Looks shortly after Email starts, then every six hours.',
+        scheduleOnPhone: 'Looks shortly after Email starts, and when you come back to it.',
       },
       log: 'App log',
       logNote: 'Connections, sync, sending: what to look at when something misbehaves.',
       showFile: 'Show file',
+      /** On a phone, after Save to Downloads: a new message with the log attached; its subject and text. */
+      mailLog: 'Send by email…',
+      mailLogSubject: 'Email app log',
+      mailLogText: 'The log of Email {version} on {system} is attached.',
+      mailLogNoAccount: 'Add an account first: the log is sent from it.',
       dataFolder: 'Data folder',
       dataFolderNote: 'Where mail is stored on this computer.',
       showFolder: 'Show folder',
@@ -422,6 +442,10 @@ export const en = {
     version: 'Email {version}',
     updateReady: 'Email {version} is downloaded: restart to use it',
     restart: 'Restart to update',
+    /** On a phone: the version is downloaded first, then Android asks. */
+    updateOffered: 'Email {version} is out: download it and install it',
+    update: 'Update to {version}',
+    updateDownloading: 'Downloading: {percent}%',
     checkMail: 'Check for new mail',
     /** With Google or Outlook contacts connected. */
     syncContacts: 'Sync all contacts',
@@ -639,6 +663,8 @@ export const en = {
     try: 'Try {from}, {to}, {subject}, {phrase} or {exclude}, {tag}',
     phrase: '"exact phrase"',
     exclude: '-exclude',
+    /** A folder pulled down on a phone, to be checked. */
+    checkFailed: 'Couldn’t check for new mail. The phone may be offline, the mail server may not be answering, or the account may need you to sign in again.',
     loadFailed: 'Couldn’t load messages',
     /** Under `loadFailed`, when no reason is given. */
     couldNotLoad: 'Could not load messages',
@@ -1345,6 +1371,8 @@ export const en = {
     subjectIs: 'Subject: {subject}',
     /** A picture in a chat, shown over the window (for screen readers). */
     picture: 'Picture',
+    /** The button in a chat's box, on a phone: it goes in the message, not attached. */
+    insertPicture: 'Insert a picture',
     /** Before the newest message in a chat's row: who wrote it. */
     lastFrom: '{name}:',
     noChats: 'No chats here. Turn on Chat in a conversation to find it here too: it stays where it is.',
@@ -1372,6 +1400,10 @@ export const en = {
     saved: 'Saved {name} to Downloads',
     savedAs: 'Saved {name}',
     savedAll: { one: 'Saved {count} attachment to Downloads', other: 'Saved {count} attachments to Downloads' },
+    // iOS, which has no Downloads folder that apps share
+    saveToFiles: 'Save to Files',
+    savedToFiles: 'Saved {name} to Files › Email',
+    savedAllToFiles: { one: 'Saved {count} attachment to Files › Email', other: 'Saved {count} attachments to Files › Email' },
     /** A chip's tooltip, line by line. */
     tipOpen: 'Click to open · ▾ to save',
     tipSave: "Click to save: this file type can't be opened directly",
@@ -1966,6 +1998,11 @@ export const en = {
     /** The toast when it's done. */
     gaveBack: 'Gave back {size} of disk space',
     nothingBack: 'Compacted: there was no space to give back',
+  },
+  /** The one-pane layout of a phone (lib/phone.ts). */
+  phone: {
+    back: 'Back',
+    views: 'Views',
   },
   /** The window's frame: the panes' resize handles, toasts, the system's file picker. */
   frame: {

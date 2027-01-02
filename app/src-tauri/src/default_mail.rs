@@ -9,6 +9,20 @@ pub struct DefaultMail {
     /// It can be set from here on this system.
     pub supported: bool,
     pub is_default: bool,
+    /// Android: the user chooses it, in what making it the default opens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asks: Option<Asks>,
+}
+
+/// Where the user chooses it: an app can't make itself the default on Android.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Asks {
+    /// The app chosen now, whose settings are where that's undone. None: Android asks at each
+    /// link, and takes the answer there.
+    pub other: Option<String>,
+    /// Asking, Android offers Always only for another app: to be chosen first, then undone.
+    pub stuck: bool,
 }
 
 pub fn status(app: &tauri::AppHandle) -> DefaultMail {
@@ -16,14 +30,22 @@ pub fn status(app: &tauri::AppHandle) -> DefaultMail {
     // program is outside it. Its desktop entry handles mailto:, so the system's own settings
     // offer it.
     if crate::updater::in_flatpak() {
-        return DefaultMail { supported: false, is_default: false };
+        return DefaultMail { supported: false, is_default: false, asks: None };
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    return DefaultMail { supported: true, is_default: imp::is_default(app) };
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    return DefaultMail { supported: true, is_default: imp::is_default(app), asks: None };
+    #[cfg(target_os = "android")]
+    return match crate::phone::default_mail(app) {
+        Ok(d) => DefaultMail { supported: true, is_default: d.is_default, asks: Some(Asks { other: d.other, stuck: d.stuck }) },
+        Err(e) => {
+            tracing::warn!("asking which app opens email links: {e}");
+            DefaultMail { supported: false, is_default: false, asks: None }
+        }
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "android")))]
     {
         let _ = app;
-        DefaultMail { supported: false, is_default: false }
+        DefaultMail { supported: false, is_default: false, asks: None }
     }
 }
 
@@ -33,7 +55,9 @@ pub fn make_default(app: &tauri::AppHandle) -> Result<(), String> {
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     return imp::make_default(app);
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    return crate::phone::make_default_mail(app);
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "android")))]
     {
         let _ = app;
         Err("not supported on this system".into())

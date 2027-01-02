@@ -293,6 +293,11 @@ export const api = {
   getSyncStatus: (): Promise<SyncStatus[]> => call('get_sync_status', undefined),
   /** Check every account for new mail now (the refresh button, F5). */
   checkNow: (): Promise<void> => call('check_now', undefined),
+  /** Check one folder (pulled down on a phone), and what was sent from another device: done once
+   *  its new mail is here. Fails when its server can't be reached. */
+  checkFolder: (folderId: number): Promise<void> => call('check_folder', { folderId }),
+  /** Android's status bar (the clock, the notifications' icons): there, or away while the phone is sideways. */
+  showStatusBar: (shown: boolean): Promise<void> => call('show_status_bar', { shown }),
   /** Is message `id` still in `folderId` (null = still exists at all)? */
   /** Row index of a message / conversation in the folder's list (null = not in it). */
   indexOf: (folderId: number, id: number, threaded: boolean, sort: ListSort = 'received', filter?: ListFilter): Promise<number | null> =>
@@ -359,6 +364,10 @@ export const api = {
   editScheduled: (id: number): Promise<TakenBack> => call('edit_scheduled', { id }),
   /** Reveal the app's log file in the file manager. */
   showLog: (): Promise<void> => call('show_log', undefined),
+  /** A copy of the log where saved attachments go (a phone's): its path. */
+  saveLog: (): Promise<string> => call('save_log', undefined),
+  /** A copy of the log to attach to a message: its path. */
+  logToSend: (): Promise<string> => call('log_to_send', undefined),
   messageInFolder: (id: number, folderId: number | null): Promise<boolean> =>
     call('message_in_folder', { id, folderId }),
   openAttachment: (messageId: number, index: number): Promise<void> =>

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, type JSX } from 'solid-js';
 import { setShowRecipientAddresses, setShowSenderAddress, showRecipientAddresses, showSenderAddress } from '../lib/addresses';
 import { Portal } from 'solid-js/web';
 import { AiAppsSection } from './AiApps';
@@ -10,8 +10,8 @@ import { BrowserSignIn, SwitchToGoogle } from './AccountSignIn';
 import { attachmentSearch, httpPictures, setAttachmentSearch, setHttpPictures } from '../lib/privacy';
 import { chatEnter, setChatEnter, setUndoSeconds, undoSeconds, UNDO_SECONDS, type ChatEnter } from '../lib/compose';
 import { pinFavorites, setPinFavorites } from '../lib/favorites';
-import { SWIPE_ACTIONS, type SwipeAction } from '../lib/swipe';
-import { setSwipeFlip, setSwipeLeft, setSwipeOn, setSwipeRight, swipeFlip, swipeLeft, swipeOn, swipeRight } from '../lib/swipeActions';
+import { PHONE_SWIPE_ACTIONS, SWIPE_ACTIONS, type PhoneSwipeAction, type SwipeAction } from '../lib/swipe';
+import { phoneSwipeLeft, phoneSwipeRight, setSwipeFlip, setSwipeLeft, setSwipeOn, setSwipeRight, swipeFlip, swipeLeft, swipeOn, swipeRight } from '../lib/swipeActions';
 import { SendSettings } from './SettingsImport';
 import { accountLogo, logoFromFile, setAccountLogo } from '../lib/accountLogos';
 import {
@@ -41,10 +41,11 @@ import { fmtSize, loadPref, savePref, smartDate } from '../lib/format';
 import { AccountDot } from './FolderSwitcher';
 import { SignaturesSection } from './SignatureSettings';
 import { SendAsGroup } from './SendAs';
-import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateStatus, watchUpdateStatus } from '../lib/updates';
+import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateAsks, updateStatus, updateWaiting, watchUpdateStatus } from '../lib/updates';
 import { AiSection } from './AiSettings';
-import { ios, platform } from '../lib/platform';
-import { phone } from '../lib/phone';
+import { android, ios, platform } from '../lib/platform';
+import { mailLog, saveLog } from '../lib/logFile';
+import { backCloses, phone } from '../lib/phone';
 import { Modal } from './Modal';
 import { askAgain, askNewAccounts, setAskNewAccounts } from '../lib/onboarding';
 import { Choice, DefaultMailApp, PictureLevels, StartAtLogin, ThemePicker } from './SettingsControls';
@@ -84,6 +85,9 @@ const setSection = (s: SettingsSection) => {
   savePref('ui.settingsSection', s);
 };
 let returnFocus: HTMLElement | null = null;
+/** On a phone there's room for one of the two: the list of sections, or the page of the one
+ *  chosen, over it. Back goes from the page to the list, and from there out of Settings. */
+const [onPage, setOnPage] = createSignal(false);
 /** Settings › Accounts: the account whose page is shown (each has one, listed under Accounts
  *  in the sidebar); null: the list of them. Opening Settings starts at the account viewed. */
 const [accountPage, setAccountPage] = createSignal<number | null>(null);
@@ -122,6 +126,7 @@ export function openSettings(at?: SettingsSection): void {
     return;
   }
   if (at) setSection(at);
+  setOnPage(at != null);
   if (open()) return;
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   setAccountPage(folderById(selectedFolderId())?.accountId ?? (accounts()?.length === 1 ? accounts()![0]!.id : null));
@@ -1362,6 +1367,17 @@ const UNDO_OPTIONS = UNDO_SECONDS.map((n) => ({
   label: n === 0 ? t('settings.general.undoOff') : t('settings.general.undoSeconds', { n }),
 }));
 
+/** On a phone: what a finger's can. */
+const PHONE_SWIPE_LABELS: Record<Exclude<PhoneSwipeAction, SwipeAction>, string> = {
+  move: t('actions.move'),
+  snooze: t('actions.snoozeMenu'),
+  spam: t('shortcuts.spam'),
+};
+const PHONE_SWIPE_OPTIONS = PHONE_SWIPE_ACTIONS.map((value) => ({
+  value,
+  label: value in PHONE_SWIPE_LABELS ? PHONE_SWIPE_LABELS[value as keyof typeof PHONE_SWIPE_LABELS] : t(`settings.trackpad.actions.${value as SwipeAction}`),
+}));
+
 const CHAT_ENTER_OPTIONS: { value: ChatEnter; label: string }[] = [
   { value: 'send', label: t('settings.general.chatEnterSend') },
   { value: 'newline', label: t('settings.general.chatEnterLine') },
@@ -1436,6 +1452,19 @@ function GeneralSection() {
           </label>
         </Field>
       </SettingsGroup>
+      <Show when={phone()}>
+        <SettingsGroup title={t('settings.general.swiping')}>
+          <Field label={t('settings.trackpad.left')}>
+            <Select value={phoneSwipeLeft()} options={PHONE_SWIPE_OPTIONS} onChange={setSwipeLeft} label={t('settings.trackpad.left')} class="st-swipe" />
+          </Field>
+          <Field label={t('settings.trackpad.right')} class="st-field-top">
+            <div class="st-stack">
+              <Select value={phoneSwipeRight()} options={PHONE_SWIPE_OPTIONS} onChange={setSwipeRight} label={t('settings.trackpad.right')} class="st-swipe" />
+              <span class="st-muted st-field-note">{t('settings.general.swipeNote')}</span>
+            </div>
+          </Field>
+        </SettingsGroup>
+      </Show>
       <SettingsGroup title={t('settings.general.privacy')}>
         {/* How far pictures may be looked up: each level contacts more senders' websites. View
             options switches between Off and the level chosen here. */}
@@ -1473,7 +1502,7 @@ function GeneralSection() {
             <Choice
               checked={autoUpdates()}
               onChange={setAutoUpdates}
-              label={t('settings.general.lookForUpdates')}
+              label={t(updateAsks() ? 'settings.general.lookOnly' : 'settings.general.lookForUpdates')}
               note={t('settings.general.updatesNote')}
             />
           </Field>
@@ -1509,7 +1538,7 @@ function GeneralSection() {
           </div>
         </Field>
       </SettingsGroup>
-      <Show when={!phone()}>
+      <Show when={!phone() || android}>
         <SettingsGroup title={t('settings.general.emailLinks')}>
           <Field label={t('settings.general.defaultApp')}>
             <DefaultMailApp />
@@ -1591,16 +1620,18 @@ function updateText(): string {
   const s = updateStatus();
   if (!s) return '';
   if (s.checking) return t('settings.troubleshooting.update.checking');
+  if (s.downloading != null) return t('settings.troubleshooting.update.downloading', { version: s.offered ?? '', percent: s.downloading });
   if (s.ready) return t('settings.troubleshooting.update.ready', { version: s.ready });
+  if (s.offered) return t('settings.troubleshooting.update.offered', { version: s.offered });
   if (s.error) return t('settings.troubleshooting.update.error', { error: s.error });
   if (s.checked) return t('settings.troubleshooting.update.upToDate', { when: smartDate(s.checked) });
-  return t('settings.troubleshooting.update.schedule');
+  return t(updateAsks() ? 'settings.troubleshooting.update.scheduleOnPhone' : 'settings.troubleshooting.update.schedule');
 }
 
 function TroubleshootingSection() {
   const [version] = createResource(() => api.appVersion().catch(() => ''));
   const [msg, setMsg] = createSignal<string | null>(null);
-  const act = (f: () => Promise<void>) => () => void f().catch((e) => setMsg(errorMessage(e)));
+  const act = (f: () => Promise<void>) => () => void f().then(() => setMsg(null), (e) => setMsg(errorMessage(e)));
   return (
     <div class="st-body">
       <Field label={t('settings.troubleshooting.version')}>{version() ?? ''}</Field>
@@ -1615,7 +1646,7 @@ function TroubleshootingSection() {
         >
           <label class="st-check">
             <input type="checkbox" checked={autoUpdates()} onChange={(e) => setAutoUpdates(e.currentTarget.checked)} />
-            {t('settings.general.lookForUpdates')}
+            {t(updateAsks() ? 'settings.general.lookOnly' : 'settings.general.lookForUpdates')}
           </label>
         </Show>
       </Field>
@@ -1623,40 +1654,56 @@ function TroubleshootingSection() {
         <Field label="">
           <span class="st-muted st-update-state">{updateText()}</span>
           <Show
-            when={updateStatus()?.ready}
+            when={updateWaiting()}
             fallback={
               <button class="link-btn st-field-action" disabled={!!updateStatus()?.checking} onClick={() => void checkForUpdate()}>
                 {t('settings.troubleshooting.checkNow')}
               </button>
             }
           >
-            <button class="link-btn st-field-action" onClick={act(() => restartToUpdate())}>
-              {t('settings.troubleshooting.restart')}
+            <button class="link-btn st-field-action" disabled={updateStatus()?.downloading != null} onClick={act(() => restartToUpdate())}>
+              {t(updateAsks() ? 'settings.troubleshooting.install' : 'settings.troubleshooting.restart')}
             </button>
           </Show>
         </Field>
       </Show>
       <Field label={t('settings.troubleshooting.log')}>
         <span class="st-muted">{t('settings.troubleshooting.logNote')}</span>
-        <button class="link-btn st-field-action" onClick={act(() => api.showLog())}>
-          {t('settings.troubleshooting.showFile')}
-        </button>
+        <Show
+          when={phone()}
+          fallback={
+            <button class="link-btn st-field-action" onClick={act(() => api.showLog())}>
+              {t('settings.troubleshooting.showFile')}
+            </button>
+          }
+        >
+          <button class="link-btn st-field-action" onClick={act(saveLog)}>
+            {t(ios ? 'attachmentChips.saveToFiles' : 'attachmentChips.saveToDownloads')}
+          </button>
+          <button class="link-btn st-field-action" onClick={act(mailLog)}>
+            {t('settings.troubleshooting.mailLog')}
+          </button>
+        </Show>
       </Field>
-      <Field label={t('settings.troubleshooting.dataFolder')}>
-        <span class="st-muted">{t('settings.troubleshooting.dataFolderNote')}</span>
-        <button class="link-btn st-field-action" onClick={act(() => api.showDataDir())}>
-          {t('settings.troubleshooting.showFolder')}
-        </button>
-      </Field>
-      <Field label={t('settings.troubleshooting.devtools')}>
-        <span class="st-muted">{t('settings.troubleshooting.devtoolsNote')}</span>
-        <button class="link-btn st-field-action" onClick={act(() => api.openDevtools(true))}>
-          {t('settings.troubleshooting.devtoolsMain')}
-        </button>
-        <button class="link-btn st-field-action" onClick={act(() => api.openDevtools(false))}>
-          {t('settings.troubleshooting.devtoolsSettings')}
-        </button>
-      </Field>
+      {/* Not on a phone: no other app sees into this one's folder, and it has no web inspector of
+          its own. */}
+      <Show when={!phone()}>
+        <Field label={t('settings.troubleshooting.dataFolder')}>
+          <span class="st-muted">{t('settings.troubleshooting.dataFolderNote')}</span>
+          <button class="link-btn st-field-action" onClick={act(() => api.showDataDir())}>
+            {t('settings.troubleshooting.showFolder')}
+          </button>
+        </Field>
+        <Field label={t('settings.troubleshooting.devtools')}>
+          <span class="st-muted">{t('settings.troubleshooting.devtoolsNote')}</span>
+          <button class="link-btn st-field-action" onClick={act(() => api.openDevtools(true))}>
+            {t('settings.troubleshooting.devtoolsMain')}
+          </button>
+          <button class="link-btn st-field-action" onClick={act(() => api.openDevtools(false))}>
+            {t('settings.troubleshooting.devtoolsSettings')}
+          </button>
+        </Field>
+      </Show>
       <Show when={msg()}>
         <p class="st-acct-msg error">{msg()}</p>
       </Show>
@@ -1679,6 +1726,7 @@ function escapeInside(e: KeyboardEvent): boolean | null {
   else if (section() === 'keyboard' && keySearch()) setKeySearch('');
   // Remote images' page: its search empties, then back to General.
   else if (section() === 'general' && sendersPage()) sendersPageEscape();
+  else if (phone() && onPage()) setOnPage(false);
   else return null;
   return true;
 }
@@ -1722,24 +1770,45 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
   const sharedOf = (id: number) => (accounts() ?? []).filter((a) => a.sharedOf === id);
   const [collapsed, setCollapsed] = createSignal<number[]>([]);
   const title = () => SECTIONS.find((s) => s.id === section())?.title ?? '';
+  // On a phone (`onPage`): Back closes the page, or one opened from it first.
+  backCloses(onPage, () => void setOnPage(false));
+  backCloses(sendersPage, leaveSendersPage);
+  let backBtn: HTMLButtonElement | undefined;
+  let chosen: HTMLElement | null = null;
+  const choose = (e: MouseEvent & { currentTarget: HTMLElement }) => {
+    chosen = e.currentTarget;
+    setOnPage(true);
+  };
+  createEffect(on(onPage, (there) => phone() && (there ? backBtn : chosen)?.focus({ preventScroll: true }), { defer: true }));
   return (
     <>
-      <nav class="st-nav" aria-label={t('settings.sectionsLabel')}>
-        <h2>{t('settings.title')}</h2>
+      <nav class="st-nav" aria-label={t('settings.sectionsLabel')} inert={phone() && onPage()}>
+        <Show when={phone()} fallback={<h2>{t('settings.title')}</h2>}>
+          <header class="st-nav-head">
+            <h2>{t('settings.title')}</h2>
+            <button class="icon-btn" onClick={() => props.onClose?.()} aria-label={t('common.close')}>
+              <CloseIcon />
+            </button>
+          </header>
+        </Show>
         <For each={SECTIONS.filter((s) => !phone() || !NOT_ON_PHONE.includes(s.id))}>
           {(s) => (
             <>
               <button
                 class="st-nav-item"
-                classList={{ on: section() === s.id && !(s.id === 'accounts' && accountShown()) }}
-                aria-current={section() === s.id && !(s.id === 'accounts' && accountShown()) ? 'page' : undefined}
-                onClick={() => {
+                classList={{ on: !phone() && section() === s.id && !(s.id === 'accounts' && accountShown()) }}
+                aria-current={!phone() && section() === s.id && !(s.id === 'accounts' && accountShown()) ? 'page' : undefined}
+                onClick={(e) => {
                   setRecording(null);
                   setSection(s.id);
                   if (s.id === 'accounts') setAccountPage(null);
+                  choose(e);
                 }}
               >
                 {s.title}
+                <Show when={phone()}>
+                  <ChevronIcon size={12} />
+                </Show>
               </button>
               {/* Each account has a page of its own, listed under Accounts. */}
               <Show when={s.id === 'accounts'}>
@@ -1748,21 +1817,25 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
                     const kids = () => sharedOf(a.id);
                     const open = () => !collapsed().includes(a.id) || kids().some((k) => k.id === accountShown()?.id);
                     const item = (x: Account, shared: boolean) => {
-                      const on = () => section() === 'accounts' && accountShown()?.id === x.id;
+                      const on = () => !phone() && section() === 'accounts' && accountShown()?.id === x.id;
                       return (
                         <button
                           class="st-nav-acct"
                           classList={{ on: on(), shared }}
                           aria-current={on() ? 'page' : undefined}
                           title={shared ? t('settings.nav.sharedTitle', { email: x.email, account: a.email }) : x.email}
-                          onClick={() => {
+                          onClick={(e) => {
                             setRecording(null);
                             setSection('accounts');
                             setAccountPage(x.id);
+                            choose(e);
                           }}
                         >
-                          <AccountDot account={x} size={14} />
+                          <AccountDot account={x} size={phone() ? 20 : 14} />
                           <span class="st-nav-acct-email">{accountName(x)}</span>
+                          <Show when={phone()}>
+                            <ChevronIcon size={12} />
+                          </Show>
                         </button>
                       );
                     };
@@ -1770,7 +1843,7 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
                       <>
                         <div class="st-nav-row">
                           {item(a, false)}
-                          <Show when={kids().length > 0}>
+                          <Show when={!phone() && kids().length > 0}>
                             <button
                               class="disclosure st-nav-fold"
                               classList={{ open: open() }}
@@ -1794,8 +1867,13 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
           )}
         </For>
       </nav>
-      <div class="st-pane">
+      <div class="st-pane" classList={{ shown: onPage() }} inert={phone() && !onPage()}>
         <header class="st-pane-head">
+          <Show when={phone() && !(section() === 'general' && sendersPage())}>
+            <button ref={backBtn} class="icon-btn st-back" onClick={() => setOnPage(false)} aria-label={t('settings.backToSections')}>
+              <ChevronIcon />
+            </button>
+          </Show>
           <Show when={section() === 'accounts' ? accountShown() : undefined} fallback={
             <Show when={section() === 'general' && sendersPage()} fallback={<h3>{title()}</h3>}>
               <h3 class="st-sub-title">
@@ -1822,8 +1900,9 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
             )}
           </Show>
           <div class="st-head-actions">
-            {/* In the title bar, not after the accounts: there without scrolling past them. */}
-            <Show when={section() === 'accounts'}>
+            {/* In the title bar, not after the accounts: there without scrolling past them. (On a
+                phone there's no room for it beside an account's name.) */}
+            <Show when={section() === 'accounts' && !(phone() && accountShown())}>
               <button
                 class="btn secondary"
                 onClick={() => {
@@ -1837,7 +1916,7 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
                 {t('settings.addAccount')}
               </button>
             </Show>
-            <Show when={props.onClose}>
+            <Show when={!phone() && props.onClose}>
               {(onClose) => (
                 <button class="icon-btn" onClick={onClose()} aria-label={t('common.close')}>
                   <CloseIcon />

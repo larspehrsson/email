@@ -81,7 +81,9 @@ pub fn init(app: &tauri::AppHandle) {
         // Without this, macOS attributes the notifications (and their clicks) to another app.
         let _ = notify_rust::set_application("dev.mailclient.desktop");
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "ios")]
+    mac::init(app);
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     let _ = app;
 }
 
@@ -222,6 +224,7 @@ fn chat_text(sender: &str, note: &ChatNote, details: bool) -> (String, String) {
 
 /// Show a notification on a thread of its own; a click opens `target` (or the folder). `sound`:
 /// it asks for one (the system's settings decide); false, silent (an account's Notifications tab).
+#[cfg(desktop)]
 fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, target: Option<i64>, category: &'static str, sound: bool) {
     #[cfg(target_os = "macos")]
     if mac::show(&summary, &body, folder_id, target, sound) {
@@ -231,7 +234,7 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
     std::thread::spawn(move || {
         let clickable = WAITING.fetch_add(1, Ordering::SeqCst) < MAX_WAITING;
         // Linux: sent and waited on here, to have the click's activation token (`activation`).
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
         match activation::notify(&summary, &body, category, clickable, sound) {
             Ok(click) => {
                 if let Some(token) = click {
@@ -245,7 +248,7 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
         }
         let mut n = notify_rust::Notification::new();
         n.appname("Email").summary(&summary).body(&body);
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
         {
             // A sound only when asked for (GNOME plays none otherwise), from the sound theme:
             // the system's per-app Sound setting then decides, as macOS's does there.
@@ -258,7 +261,7 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
                 n.hint(notify_rust::Hint::SuppressSound(true));
             }
         }
-        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        #[cfg(not(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios")))))]
         let _ = category;
         // Windows names a toast by its app's AppUserModelID: the installer gives the Start menu
         // shortcut the bundle identifier, so this says "Email" (otherwise PowerShell's). A toast
@@ -271,7 +274,7 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
                 n.sound_name(sound_names(category).1);
             }
         }
-        #[cfg(not(any(target_os = "windows", all(unix, not(target_os = "macos")))))]
+        #[cfg(not(any(target_os = "windows", all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))))]
         let _ = sound;
         if clickable {
             n.action("default", "Open");
@@ -287,6 +290,19 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
         }
         WAITING.fetch_sub(1, Ordering::SeqCst);
     });
+}
+
+/// Android (`phone`): on a thread of its own, as it waits for Android's answer.
+#[cfg(target_os = "android")]
+fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, target: Option<i64>, _category: &'static str, sound: bool) {
+    let app = app.clone();
+    std::thread::spawn(move || crate::phone::notify(&app, summary, body, folder_id, target, sound));
+}
+
+/// iOS: as on macOS.
+#[cfg(target_os = "ios")]
+fn show(_app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, target: Option<i64>, _category: &'static str, sound: bool) {
+    mac::show(&summary, &body, folder_id, target, sound);
 }
 
 fn subject(m: &NewMessage) -> &str {
@@ -324,8 +340,9 @@ fn senders(messages: &[NewMessage]) -> String {
     }
 }
 
-fn open(app: &tauri::AppHandle, folder_id: i64, id: Option<i64>) {
+pub fn open(app: &tauri::AppHandle, folder_id: i64, id: Option<i64>) {
     if let Some(w) = app.get_webview_window("main") {
+        #[cfg(desktop)]
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -368,7 +385,7 @@ fn open(app: &tauri::AppHandle, folder_id: i64, id: Option<i64>) {
 /// (`gdk_wayland_display_set_startup_notification_id`: the next present activates through
 /// xdg-activation). Without one (an older notification server, X11), the window comes up as
 /// before; without D-Bus, notify-rust shows it.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
 mod activation {
     use std::collections::HashMap;
 
@@ -487,6 +504,7 @@ mod activation {
     pub fn present(app: &tauri::AppHandle, token: Option<String>) {
         let Some(token) = token else { return };
         let Some(w) = app.get_webview_window("main") else { return };
+        #[cfg(desktop)]
         let _ = w.unminimize();
         let _ = w.show();
         let _ = app.run_on_main_thread(move || {
@@ -508,7 +526,7 @@ mod activation {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod mac {
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -683,7 +701,7 @@ mod tests {
         assert_eq!(shown(true, muted, true), None);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     #[test]
     fn a_click_finds_its_message() {
         use super::mac::{make_id, parse_id};

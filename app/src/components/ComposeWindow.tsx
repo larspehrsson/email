@@ -8,14 +8,15 @@ import { ToastHost } from './Toast';
 import { ConfirmHost } from './Actions';
 import { ContextMenuHost } from './ContextMenu';
 
-/** The whole page of a compose window: one draft, written and sent from here. */
-export function ComposeWindow() {
+/** The whole page of a compose window: one draft, written and sent from here. `here`: on a phone,
+ *  over the mail in the app's one window, which has the accounts, toasts and menus already. */
+export function ComposeWindow(props: { here?: boolean }) {
   const [error, setError] = createSignal<string | null>(null);
   /** Accounts and the draft are both in: the composer is drawn whole, as the outline goes. */
   const [ready, setReady] = createSignal(false);
   onMount(async () => {
     try {
-      await Promise.all([loadAccountsOnly(), loadDraft()]);
+      await Promise.all([props.here ? null : loadAccountsOnly(), loadDraft()]);
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -28,10 +29,12 @@ export function ComposeWindow() {
       <Show when={ready() && compose()?.key} keyed fallback={<p class="compose-error">{error() ?? ''}</p>}>
         {(_key) => <Composer />}
       </Show>
-      <ToastHost />
-      <ConfirmHost />
-      {/* Right-click menus (the quoted original's, with Save image as…). */}
-      <ContextMenuHost />
+      <Show when={!props.here}>
+        <ToastHost />
+        <ConfirmHost />
+        {/* Right-click menus (the quoted original's, with Save image as…). */}
+        <ContextMenuHost />
+      </Show>
     </div>
   );
 }

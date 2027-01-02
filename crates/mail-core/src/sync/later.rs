@@ -325,7 +325,7 @@ fn gone(shared: &Shared, id: &str) -> Result<()> {
 fn refresh(shared: &Shared, roles: &[FolderRole]) -> Result<()> {
     for &role in roles {
         if let Some(f) = role_folder(shared, role)? {
-            let _ = shared.urgent.send(Job::Refresh(f.id));
+            let _ = shared.urgent.send(Job::Refresh(f.id, None));
         }
     }
     Ok(())

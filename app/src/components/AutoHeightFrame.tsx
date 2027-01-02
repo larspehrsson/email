@@ -7,7 +7,16 @@ import { watchFrameLinks } from './LinkPeek';
 import { watchFrameMenu } from './BodyMenu';
 import { watchBodyMarks } from '../lib/bodyMarks';
 import { noteBodyShown } from '../lib/findInMessage';
+import { phone } from '../lib/phone';
+import { fingerMoved } from '../lib/headAway';
+import { watchPinch } from '../lib/pinch';
 import { t } from '../locales';
+
+/** On a phone a message wider than the screen is shown smaller, so all of its width is there: down
+ *  to this much of its size. Two fingers on it make it larger, up to this. What's wider than the
+ *  screen then scrolls sideways under the header, which stays. */
+const SMALLEST = 0.4;
+const LARGEST = 4;
 
 /**
  * Sandboxed HTML body that grows to its content height.
@@ -65,6 +74,65 @@ export function AutoHeightFrame(props: {
         wide = false;
       }
     };
+    // On a phone (and not for a part of a message, or the original under a reply), instead: how
+    // large it's shown, smaller to fit the screen (`fit`), times what two fingers made it (`zoom`),
+    // and the box of that size it's in.
+    const box = phone() && host.closest('.card-msg, .reader-page') ? document.createElement('div') : null;
+    if (box) box.className = 'card-frame-box';
+    let fit = 1;
+    let zoom = 1;
+    const show = () => {
+      const own = !f.style.width; // the pane's width, at its own size
+      f.style.transform = own ? '' : `scale(${fit * zoom})`;
+      box!.style.width = own ? '' : `${f.offsetWidth * fit * zoom}px`;
+      box!.style.height = own ? '' : `${Math.ceil(last * fit * zoom)}px`;
+    };
+    /** Laid out at the width it needs, and shown as much smaller as fits the screen (not with a
+     *  picture tapped to see it at its actual size). */
+    const shrink = (de: HTMLElement) => {
+      box!.style.width = '';
+      f.style.width = '';
+      fit = 1;
+      const room = de.clientWidth;
+      wide = de.scrollWidth > room + 1;
+      if (wide) {
+        // (With the page's own margin on the right, which what's too wide runs over.)
+        const need = de.scrollWidth + (parseFloat(getComputedStyle(de.querySelector('body')!).paddingRight) || 0);
+        f.style.width = `${need}px`;
+        // (Else it follows the frame's width, as above.)
+        wide = de.scrollWidth - de.clientWidth <= 1;
+        if (wide && !de.querySelector('img.mail-full')) fit = Math.max(SMALLEST, room / need);
+      }
+      if (!wide) f.style.width = zoom === 1 ? '' : `${room}px`;
+    };
+    /** Two fingers: what's between them stays there, as it gets larger or smaller. */
+    const pinch = (doc: Document) => {
+      let start = 1;
+      let at = { x: 0, y: 0 };
+      const place = () => f.getBoundingClientRect();
+      watchPinch(
+        doc,
+        {
+          start: (x, y) => {
+            const p = place();
+            start = zoom;
+            at = { x: (x - p.left) / (fit * zoom), y: (y - p.top) / (fit * zoom) };
+          },
+          move: (factor, x, y) => {
+            zoom = Math.min(LARGEST / fit, Math.max(1, start * factor));
+            if (!wide) f.style.width = zoom === 1 ? '' : `${host.clientWidth}px`;
+            show();
+            const p = place();
+            host.scrollLeft += p.left + at.x * fit * zoom - x;
+            if (pane) pane.scrollTop += p.top + at.y * fit * zoom - y;
+          },
+        },
+        (x, y) => {
+          const p = place();
+          return [p.left + x * fit * zoom, p.top + y * fit * zoom];
+        },
+      );
+    };
     let ro: ResizeObserver | undefined;
     let paneRo: ResizeObserver | undefined;
     let unmark: (() => void) | undefined;
@@ -79,11 +147,17 @@ export function AutoHeightFrame(props: {
       const margins = cs ? parseFloat(cs.marginTop) + parseFloat(cs.marginBottom) : 0;
       // The html box's own height shrinks with content (unlike scrollHeight, which is floored
       // at the viewport); body.scrollHeight catches overflowing children.
-      widen(de);
-      const h = Math.ceil(Math.max(de.getBoundingClientRect().height, body.scrollHeight + margins, settled ? 24 : floor));
+      const left = host.scrollLeft;
+      if (box) shrink(de);
+      else widen(de);
+      const h = Math.ceil(Math.max(de.getBoundingClientRect().height, body.scrollHeight + margins, settled ? 24 : floor / fit));
       if (Math.abs(h - last) > 1) {
         last = h;
         f.style.height = `${h}px`;
+      }
+      if (box) {
+        show();
+        host.scrollLeft = left; // (measuring took it back to its left edge)
       }
     };
     f.addEventListener('load', () => {
@@ -92,6 +166,10 @@ export function AutoHeightFrame(props: {
       forwardFrameKeys(f);
       watchFrameLinks(f, props.sender ?? null);
       watchFrameMenu(f, props.messageId ?? null);
+      if (box) {
+        pinch(doc);
+        doc.addEventListener('touchmove', fingerMoved, { passive: true });
+      }
       zoomableImages(doc, () => measure());
       if (props.remote && httpPictures()) rescueHttpImages(doc, mailImageUrl);
       unmark?.();
@@ -116,7 +194,10 @@ export function AutoHeightFrame(props: {
         paneRo = new ResizeObserver(() => {
           if (pane.clientWidth === paneW) return;
           paneW = pane.clientWidth;
-          if (wide) measure();
+          // (A phone turned: it fits the screen again.)
+          const zoomed = zoom !== 1;
+          zoom = 1;
+          if (wide || zoomed) measure();
         });
         paneRo.observe(pane);
       }
@@ -145,7 +226,8 @@ export function AutoHeightFrame(props: {
       else settleTimer = setTimeout(settle, 2500);
       void doc.fonts?.ready.then(measure);
     });
-    host.replaceChildren(f);
+    box?.append(f);
+    host.replaceChildren(box ?? f);
     onCleanup(() => {
       unmark?.();
       ro?.disconnect();

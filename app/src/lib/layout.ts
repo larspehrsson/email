@@ -1,5 +1,6 @@
 import { createMemo, createRoot, createSignal } from 'solid-js';
 import { loadPref, savePref } from './format';
+import { phone } from './phone';
 
 // Sidebar: "full" tree or a 48px "rail". Below RAIL_BELOW px the rail is automatic; a user
 // toggle overrides that until the window crosses the threshold again. In wide windows the
@@ -28,7 +29,7 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export const sidebarMode = createRoot(() => createMemo<SidebarMode>(() => override() ?? (narrow() ? 'rail' : pref())));
+export const sidebarMode = createRoot(() => createMemo<SidebarMode>(() => (phone() ? 'rail' : null) ?? override() ?? (narrow() ? 'rail' : pref())));
 
 export function toggleSidebar(): void {
   const next: SidebarMode = sidebarMode() === 'rail' ? 'full' : 'rail';

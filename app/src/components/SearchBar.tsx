@@ -5,8 +5,10 @@ import { openShortcuts } from './ShortcutsSheet';
 import { commandFor, hint } from '../lib/shortcuts';
 import { newMessage } from '../lib/compose';
 import { searchActive, searchQuery, setSearchQuery } from '../state';
-import { CloseIcon, ComposeIcon, HelpIcon, SearchIcon } from './Icons';
+import { CloseIcon, ComposeIcon, HelpIcon, MenuIcon, SearchIcon } from './Icons';
 import { DRAG } from '../lib/platform';
+import { phone } from '../lib/phone';
+import { flyout, setFlyout } from '../lib/layout';
 import { SearchOptions, searchPlaceholder } from './SearchOptions';
 import { attachmentSearch } from '../lib/privacy';
 import { t } from '../locales';
@@ -157,6 +159,12 @@ export function SearchBar() {
 
   return (
     <div class="search-bar" data-tauri-drag-region={DRAG}>
+      {/* A phone has no rail: the folders slide in from here. */}
+      <Show when={phone()}>
+        <button class="icon-btn phone-menu" aria-label={t('rail.allFolders')} aria-expanded={!!flyout()} onClick={() => setFlyout(flyout() ? false : 'click')}>
+          <MenuIcon size={20} />
+        </button>
+      </Show>
       <label class="search-field" ref={field} classList={{ filled: searchQuery() !== '' }}>
         <SearchIcon size={14} class="icon search-icon" />
         <input

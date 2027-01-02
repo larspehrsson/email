@@ -64,7 +64,7 @@ export function takeUiSettings(ui: Record<string, unknown>): void {
   }
 }
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** The message's text: what it is, what it holds (a copy filed away says so), how to use it. */
 export function settingsMessageHtml(sum: SettingsSaved['summary']): string {

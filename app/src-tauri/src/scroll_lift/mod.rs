@@ -28,12 +28,12 @@ mod macos;
 #[cfg(target_os = "macos")]
 use macos as platform;
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "linux")]
 mod linux;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "linux")]
 use linux as platform;
 
-#[cfg(not(unix))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod platform {
     pub fn watch(_app: tauri::AppHandle) -> bool {
         false
@@ -58,8 +58,8 @@ pub fn scroll_lift_available() -> bool {
 /// thread.)
 #[tauri::command]
 pub fn runs_on_x11() -> bool {
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "linux")]
     return gtk::gdk::Display::default().is_some_and(|d| gtk::gdk::prelude::DisplayExtManual::backend(&d).is_x11());
-    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    #[cfg(not(target_os = "linux"))]
     false
 }

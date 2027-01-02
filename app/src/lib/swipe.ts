@@ -16,6 +16,18 @@
 /** What a swipe can do to the row. */
 export type SwipeAction = 'none' | 'trash' | 'archive' | 'read' | 'star';
 export const SWIPE_ACTIONS: SwipeAction[] = ['trash', 'read', 'archive', 'star', 'none'];
+/** What a finger's can, on a phone (`RowSwipe`): these too. */
+export type PhoneSwipeAction = SwipeAction | 'move' | 'snooze' | 'spam';
+export const PHONE_SWIPE_ACTIONS: PhoneSwipeAction[] = ['trash', 'archive', 'move', 'read', 'star', 'snooze', 'spam', 'none'];
+/** A choice as it was saved: null for none, or one no version knows. (The phone apps had two
+ *  names of their own up to 0.2.179.) */
+export const savedSwipe = (raw: unknown): PhoneSwipeAction | null => {
+  const a = raw === 'delete' ? 'trash' : raw === 'unread' ? 'read' : raw;
+  return (PHONE_SWIPE_ACTIONS as unknown[]).includes(a) ? (a as PhoneSwipeAction) : null;
+};
+/** What that is on a computer: what only a phone can do is as if nothing was chosen. */
+export const computerSwipe = (saved: PhoneSwipeAction | null, otherwise: SwipeAction): SwipeAction =>
+  (SWIPE_ACTIONS as unknown[]).includes(saved) ? (saved as SwipeAction) : otherwise;
 
 /** How far across the row (a share of its width) the bar is full and the swipe acts. */
 export const SWIPE_AT = 0.5;

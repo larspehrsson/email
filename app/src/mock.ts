@@ -5,6 +5,7 @@
 // or `?limited` for a connection-limit refusal.
 
 import { joinName, splitName } from './lib/contactNames';
+import { android, ios, mobile } from './lib/platform';
 import type {
   ContactDetails,
   Addr,
@@ -2348,6 +2349,8 @@ export function createMockBackend(): Backend {
     error: null,
     // `?flatpak`: a Flatpak, which doesn't update itself.
     flatpak: typeof location !== 'undefined' && new URLSearchParams(location.search).has('flatpak'),
+    // Android: a new version is only offered, and downloaded when the user says so.
+    ...(mobile && !ios ? { offered: null, downloading: null } : {}),
   };
   // `?demo`: for screenshots (scripts/screenshots.js): no test samples, sync already done,
   // nothing arriving or changing on its own.
@@ -3881,7 +3884,8 @@ export function createMockBackend(): Backend {
       await sleep(3);
       return '0.1.0 (preview)';
     },
-    // `?updates`: a copy that updates itself, with 0.1.999 waiting.
+    // `?updates`: a copy that updates itself, with 0.1.999 waiting (`__updateOut`: another one;
+    // `__updateFails`: no answer).
     async update_status() {
       await sleep(3);
       return { ...mockUpdate };
@@ -3889,13 +3893,23 @@ export function createMockBackend(): Backend {
     async check_for_update() {
       if (!mockUpdate.supported) return { ...mockUpdate };
       await sleep(200);
-      Object.assign(mockUpdate, { ready: '0.1.999', checked: Math.floor(Date.now() / 1000), error: null });
+      const { __updateOut: out = '0.1.999', __updateFails: error = null } = window as unknown as { __updateOut?: string; __updateFails?: string };
+      Object.assign(mockUpdate, error ? {} : { [mockUpdate.offered === undefined ? 'ready' : 'offered']: out }, { checked: Math.floor(Date.now() / 1000), error });
       emit('update-status', { ...mockUpdate });
       return { ...mockUpdate };
     },
     async install_update() {
       await sleep(10);
-      (window as unknown as { __updateInstalled?: string }).__updateInstalled = mockUpdate.ready ?? '';
+      if (mockUpdate.offered) {
+        // (As the app: the newest there is now.)
+        mockUpdate.offered = (window as unknown as { __updateOut?: string }).__updateOut ?? mockUpdate.offered;
+        for (const downloading of [0, 42, 100, null]) {
+          mockUpdate.downloading = downloading;
+          emit('update-status', { ...mockUpdate });
+          await sleep(downloading === 42 ? 600 : 50);
+        }
+      }
+      (window as unknown as { __updateInstalled?: string }).__updateInstalled = mockUpdate.ready ?? mockUpdate.offered ?? '';
     },
     async reveal_path() {
       await sleep(5);
@@ -3938,6 +3952,8 @@ export function createMockBackend(): Backend {
     },
     async apply_action({ action, messageIds, folderId }) {
       await sleep(4);
+      const no = (window as unknown as { __failActions?: string }).__failActions;
+      if (no) throw no; // (a test's: the core couldn't do it)
       // A chat's mark on a message going to Trash or Spam: on the newest of the rest (as the core).
       const chats = ['trash', 'deleteForever', 'spam'].includes(action.kind)
         ? [...new Set(messageIds.filter((id) => chatMarks.has(id)).map((id) => threadOf(byId.get(id)!)))]
@@ -4367,6 +4383,16 @@ export function createMockBackend(): Backend {
     async show_log() {
       await sleep(3);
     },
+    async save_log() {
+      await sleep(3);
+      const refused = localStorage.getItem('mock.saveLogError');
+      if (refused) throw refused;
+      return 'Downloads/email-log.zip';
+    },
+    async log_to_send() {
+      await sleep(3);
+      return '/data/user/0/dev.mailclient.desktop/sent-logs/1/email-log.zip';
+    },
     async send_message({ request }) {
       // `mock.sendDelay` (ms) and `mock.sendError`: a slow core, and a message it won't take.
       await sleep(Number(localStorage.getItem('mock.sendDelay')) || 20);
@@ -4612,6 +4638,11 @@ export function createMockBackend(): Backend {
     async default_mail_status() {
       // `?flatpak`: set in the system's settings, not from here.
       if (mockUpdate.flatpak) return { supported: false, isDefault: false };
+      // Chosen outside the app, for the tests.
+      if ((window as unknown as { __mailDefault?: boolean }).__mailDefault) mailDefault = true;
+      // On Android the user chooses; `?mailapp`: another app is chosen now; `?mailstuck`: only
+      // another can be for always.
+      if (android) return { supported: true, isDefault: mailDefault, asks: { other: !mailDefault && /[?&]mailapp/.test(location.search) ? 'Post' : null, stuck: /[?&]mailstuck/.test(location.search) } };
       return { supported: true, isDefault: mailDefault };
     },
     async make_default_mail() {
@@ -5001,6 +5032,17 @@ export function createMockBackend(): Backend {
       w.__checks = (w.__checks ?? 0) + 1;
       // the servers take a moment to answer
       await new Promise((r) => setTimeout(r, 1500));
+    },
+    async show_status_bar({ shown }) {
+      // for the UI tests
+      ((window as unknown as { __statusBar?: boolean[] }).__statusBar ??= []).push(shown);
+    },
+    async check_folder({ folderId }) {
+      // which ones, for the UI tests; `__offline`: no way to the server
+      const w = window as unknown as { __folderChecks?: number[]; __offline?: boolean };
+      (w.__folderChecks ??= []).push(folderId);
+      await new Promise((r) => setTimeout(r, 1200));
+      if (w.__offline) throw new Error("couldn't connect to the server");
     },
   };
 

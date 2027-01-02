@@ -147,6 +147,19 @@ impl Write for RotatingFile {
     }
 }
 
+/// The log at `path` as a zip file with `name` in it, to save or send: text like this shrinks to
+/// a tenth or so.
+pub fn zipped(path: &Path, name: &str) -> io::Result<Vec<u8>> {
+    let mut log = File::open(path)?;
+    let written = log.metadata()?.modified().map(chrono::DateTime::<chrono::Local>::from).ok();
+    let written = written.and_then(|t| t.naive_local().try_into().ok()).unwrap_or_default();
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).last_modified_time(written);
+    let mut zip = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+    zip.start_file(name, options)?;
+    io::copy(&mut log, &mut zip)?;
+    Ok(zip.finish()?.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +304,25 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(read(&dir, "email.log"), "aaaaaa\nbbbbbb\n");
         assert_eq!(files(&dir), ["email.log"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_log_zipped_is_the_same_text_and_small() {
+        let dir = temp_dir("zipped");
+        let path = dir.join("email.log");
+        let text = "2026-01-02T03:04:05Z  INFO sync: folder checked account=1 folder=INBOX new=0\n".repeat(20_000);
+        std::fs::write(&path, &text).unwrap();
+        let data = zipped(&path, "email-log.txt").unwrap();
+        assert!(data.len() < text.len() / 10, "{} of {}", data.len(), text.len());
+        let mut zip = zip::ZipArchive::new(io::Cursor::new(data)).unwrap();
+        assert_eq!(zip.len(), 1);
+        let mut file = zip.by_name("email-log.txt").unwrap();
+        assert!(file.last_modified().unwrap().year() >= 2026, "dated as the log is");
+        let mut back = String::new();
+        io::Read::read_to_string(&mut file, &mut back).unwrap();
+        assert!(back == text);
+        assert!(zipped(&dir.join("none.log"), "email-log.txt").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

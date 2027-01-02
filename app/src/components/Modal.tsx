@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, onMount, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
+import { backCloses } from '../lib/phone';
 
 // Every dialog (Settings, a confirmation, Export, Add account…) is a Modal: one way of opening
 // them, so dialogs over dialogs behave. Each is put at the end of the page when it opens, so the
@@ -43,6 +44,7 @@ export function Modal(props: {
 }) {
   let back!: HTMLDivElement;
   let card!: HTMLDivElement;
+  backCloses(() => true, () => props.onClose());
   onMount(() => {
     open.push(back);
     setCount(open.length);

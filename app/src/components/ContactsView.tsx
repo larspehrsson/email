@@ -9,6 +9,7 @@ import { newMessageTo } from '../lib/compose';
 import { chipsOf as chips, inSource, isStarred, setSource, where } from '../lib/contactSources';
 import { directoryCard, directoryOf, enough, needsSignIn, searchDirectory } from '../lib/directory';
 import { hint } from '../lib/shortcuts';
+import { showReader } from '../lib/phone';
 import { intlLocale, t } from '../locales';
 import { accounts, setMainView, setSearchQuery, setSearchScope } from '../state';
 import { senderPictures } from '../lib/senderIcons';
@@ -544,7 +545,7 @@ export function ContactList(props: { aside?: boolean }) {
             <PeopleIcon /> {t('addressBook.title')}
           </span>
           <NameOrderButton />
-          <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact()}>
+          <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact().then(showReader)}>
             <PlusIcon />
           </button>
         </header>
@@ -561,7 +562,7 @@ export function ContactList(props: { aside?: boolean }) {
         />
         <Show when={props.aside}>
           <NameOrderButton />
-          <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact()}>
+          <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact().then(showReader)}>
             <PlusIcon />
           </button>
         </Show>
@@ -581,7 +582,10 @@ export function ContactList(props: { aside?: boolean }) {
               aria-selected={form()?.id === c.id}
               class="ct-row"
               classList={{ on: form()?.id === c.id }}
-              onClick={() => void pick(c)}
+              onClick={() => {
+                void pick(c);
+                showReader();
+              }}
             >
               <Show when={senderPictures()}>
                 <Avatar {...face(c)} vouched size={32} class="ct-avatar" lazy />

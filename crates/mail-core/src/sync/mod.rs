@@ -420,8 +420,8 @@ enum Job {
     Body(i64),
     Part(PartRequest),
     /// Sync this folder now (e.g. Sent right after sending), rather than in the headers task's
-    /// turn.
-    Refresh(i64),
+    /// turn. Someone waiting for it (`AccountSync::check_folder`) is told how it went.
+    Refresh(i64, Option<tokio::sync::oneshot::Sender<Result<(), String>>>),
     Folder(FolderRequest),
 }
 
@@ -650,6 +650,48 @@ impl AccountSync {
         let mut answered = sh.checked.subscribe();
         async move {
             let _ = tokio::time::timeout(CHECK_WAIT, answered.wait_for(|done| done.iter().all(|&n| n >= asked))).await;
+        }
+    }
+
+    /// Check this folder now (the user asked: its list pulled down, on a phone), on the
+    /// interactive connection: a new one when that went quiet for good. Where sent mail is too
+    /// (`sent_folder`): what was sent from another device belongs to the conversations in it, and
+    /// no server tells of it. Resolves once what the server has is here; an error when it can't be
+    /// reached, or hasn't answered in `CHECK_WAIT` (for the folder itself, not for sent mail).
+    pub fn check_folder(&self, folder_id: i64) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
+        let sh = self.shared.clone();
+        async move {
+            if sh.auth_failed.load(std::sync::atomic::Ordering::SeqCst) {
+                anyhow::bail!("the sign-in was refused");
+            }
+            let checked = async {
+                // Syncing now would put back what was just archived (see `sync_pushed_folder`).
+                // Waited for here, not there: that connection sends it once its undo window is
+                // over, and gets an opened message meanwhile.
+                while sh.store.has_pending_ops(sh.account.id)? {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                let ask = |id| {
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    let _ = sh.urgent.send(Job::Refresh(id, Some(tx)));
+                    rx
+                };
+                let asked = ask(folder_id);
+                let gmail = *sh.gmail.lock().unwrap();
+                // (One that isn't synced whole yet goes on as it was.)
+                let sent = sent_folder(&sh.store.folders(sh.account.id)?, gmail).filter(|id| *id != folder_id);
+                let sent = match sent {
+                    Some(id) if sh.store.folder_sync_state(id)?.complete => Some(ask(id)),
+                    _ => None,
+                };
+                asked.await.map_err(|_| anyhow::anyhow!("This account isn't connected."))?.map_err(anyhow::Error::msg)?;
+                anyhow::Ok(sent)
+            };
+            let sent = tokio::time::timeout(CHECK_WAIT, checked).await.map_err(|_| anyhow::anyhow!("no answer from the server"))??;
+            if let Some(sent) = sent {
+                let _ = tokio::time::timeout(CHECK_WAIT, sent).await;
+            }
+            Ok(())
         }
     }
 
@@ -1753,7 +1795,8 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
         }
         let mut bodies = Vec::new();
         let mut parts = Vec::new();
-        let mut refresh: Vec<i64> = Vec::new();
+        // The folders to sync, each with who waits for it.
+        let mut refresh: Vec<(i64, Vec<tokio::sync::oneshot::Sender<Result<(), String>>>)> = Vec::new();
         let mut folder_ops = Vec::new();
         for j in jobs {
             match j {
@@ -1764,18 +1807,19 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
                 Job::Body(id) => bodies.push(id),
                 Job::Part(p) => parts.push(p),
                 Job::Folder(f) => folder_ops.push(f),
-                Job::Refresh(f) => {
-                    if !refresh.contains(&f) {
-                        refresh.push(f);
-                    }
-                }
+                Job::Refresh(f, reply) => match refresh.iter_mut().find(|(id, _)| *id == f) {
+                    Some((_, waiting)) => waiting.extend(reply),
+                    None => refresh.push((f, reply.into_iter().collect())),
+                },
             }
         }
         // The user waits on these: a connection quiet for a while is asked first, and without an
-        // answer they go on a new one at once (not after the stall timeout).
+        // answer they go on a new one at once (not after the stall timeout). For a folder checked,
+        // always: whether there's a way to the server is half of what's asked.
+        let checking = refresh.iter().any(|(_, waiting)| !waiting.is_empty());
         if !(bodies.is_empty() && parts.is_empty() && refresh.is_empty()) {
             if let Some(c) = conn.as_mut() {
-                if c.activity().idle_for() > QUIET_CHECK && !answers(c.as_mut()).await {
+                if (checking || c.activity().idle_for() > QUIET_CHECK) && !answers(c.as_mut()).await {
                     tracing::info!(quiet_s = c.activity().idle_for().as_secs(), "the connection didn't answer; a new one for what was asked");
                     conn = None;
                 }
@@ -1902,30 +1946,39 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
             }
             let _ = req.reply.send(result);
         }
-        for folder_id in refresh {
-            if conn.is_none() {
-                match shared.connect().await {
-                    Ok(c) => conn = Some(c),
-                    Err(e) => {
-                        tracing::debug!("refresh: {}", crate::imap::readable(&e));
-                        shared.dirty.lock().unwrap().insert(folder_id);
-                        shared.refresh.notify_one();
-                        continue;
+        for (folder_id, waiting) in refresh {
+            let mut result = Ok(());
+            // With someone waiting, once more on a new connection: the old one may have dropped.
+            for _ in 0..(if waiting.is_empty() { 1 } else { 2 }) {
+                if conn.is_none() {
+                    match shared.connect().await {
+                        Ok(c) => conn = Some(c),
+                        Err(e) => {
+                            tracing::debug!("refresh: {}", crate::imap::readable(&e));
+                            result = Err(e);
+                            break;
+                        }
                     }
                 }
-            }
-            let c = conn.as_mut().unwrap();
-            // Actions queued just before (replied/forwarded markers) go first: the folder sync
-            // waits for them, and this task is the one that sends them.
-            let synced = async {
-                run_outbox(&shared, c.as_mut(), None, None).await?;
-                sync_pushed_folder(&shared, c.as_mut(), folder_id).await
-            };
-            if let Err(e) = synced.await {
-                tracing::debug!("refresh failed: {}", crate::imap::readable(&e));
+                let c = conn.as_mut().unwrap();
+                // Actions queued just before (replied/forwarded markers) go first: the folder sync
+                // waits for them, and this task is the one that sends them.
+                let synced = async {
+                    run_outbox(&shared, c.as_mut(), None, None).await?;
+                    sync_pushed_folder(&shared, c.as_mut(), folder_id).await
+                };
+                result = synced.await;
+                let Err(e) = &result else { break };
+                tracing::debug!("refresh failed: {}", crate::imap::readable(e));
                 conn = None;
+            }
+            if result.is_err() {
                 shared.dirty.lock().unwrap().insert(folder_id);
                 shared.refresh.notify_one();
+            }
+            let told = result.map_err(|e| format!("{e:#}"));
+            for w in waiting {
+                let _ = w.send(told.clone());
             }
         }
     }
@@ -2238,7 +2291,7 @@ async fn send_one(
                     } else {
                         // Gmail and Outlook file it themselves: sync Sent now so their copy takes
                         // over our local one.
-                        let _ = shared.urgent.send(Job::Refresh(sent.id));
+                        let _ = shared.urgent.send(Job::Refresh(sent.id, None));
                     }
                 }
             }

@@ -61,6 +61,10 @@ export interface ExportResult {
 export interface DefaultMail {
   supported: boolean;
   isDefault: boolean;
+  /** Android: the user chooses it, in what `make_default_mail` opens. `other`: the app chosen now
+   *  (its settings open), or null (Android asks which app opens the link). `stuck`: asking, it
+   *  offers Always only for another app, which has to be chosen and undone first. */
+  asks?: { other: string | null; stuck: boolean };
 }
 
 export type FolderRole =
@@ -194,6 +198,10 @@ export interface UpdateStatus {
   error: string | null;
   /** a Flatpak: updated by installing the next one, not by itself */
   flatpak: boolean;
+  /** Android only (not there elsewhere): the version there is, downloaded once the user says so,
+   *  and how much of it is (percent) while that goes on */
+  offered?: string | null;
+  downloading?: number | null;
 }
 
 export interface Addr {
@@ -1074,6 +1082,8 @@ export interface CommandMap {
   set_chat_name: { args: { threadId: number; name: string }; ret: void };
   get_sync_status: { args: undefined; ret: SyncStatus[] };
   check_now: { args: undefined; ret: void };
+  check_folder: { args: { folderId: number }; ret: void };
+  show_status_bar: { args: { shown: boolean }; ret: void };
   set_read: { args: { id: number; read: boolean }; ret: void };
   open_attachment: { args: { messageId: number; index: number }; ret: void };
   attachment_matches: { args: { messageId: number; words: string[] }; ret: number[] };
@@ -1141,6 +1151,8 @@ export interface CommandMap {
     ret: NextUnread | null;
   };
   show_log: { args: undefined; ret: void };
+  save_log: { args: undefined; ret: string };
+  log_to_send: { args: undefined; ret: string };
   send_message: { args: { request: SendRequest }; ret: SendQueued };
   cancel_send: { args: { id: number }; ret: unknown | null };
   unsent: { args: { id: number }; ret: Unsent | null };

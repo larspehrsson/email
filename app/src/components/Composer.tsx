@@ -48,10 +48,11 @@ import { clipboardText, onCloseRequested, onFileDrop, pickFiles, setWindowTitle 
 import { GMAIL_LIMIT } from '../lib/compose';
 import { MOD } from '../lib/shortcuts';
 import { DRAG, platform } from '../lib/platform';
+import { phone } from '../lib/phone';
 import { confirmDialog } from './Actions';
 import { fmtSendAt } from '../lib/format';
 import { SendLaterMenu } from './Snooze';
-import { ChevronIcon, ClockIcon, CloseIcon, ForwardIcon, HighlighterIcon, LinkIcon, MailIcon, PaperclipIcon, ReplyAllIcon, ReplyIcon, SmileIcon, TableIcon, TrashIcon } from './Icons';
+import { BackIcon, ChevronIcon, ClockIcon, CloseIcon, ForwardIcon, HighlighterIcon, LinkIcon, MailIcon, PaperclipIcon, ReplyAllIcon, ReplyIcon, SmileIcon, TableIcon, TrashIcon } from './Icons';
 import { AutoHeightFrame } from './AutoHeightFrame';
 import { buildSrcdoc } from './Reader';
 import { fmtSize } from '../lib/format';
@@ -1576,6 +1577,12 @@ export function Composer() {
     <section class="reader composer" aria-label={t('composer.label')} ref={root}>
       {/* Compact: the subject is in the window title and the field below, not repeated here. */}
       <header class="cmp-bar" data-tauri-drag-region={DRAG}>
+        {/* A phone: no window with a close button. */}
+        <Show when={phone()}>
+          <button class="icon-btn cmp-back" aria-label={t('phone.back')} onClick={() => void close()}>
+            <BackIcon size={20} />
+          </button>
+        </Show>
         <Show
           when={(c().mode === 'reply' || c().mode === 'replyAll') && c().replyingTo != null}
           fallback={
