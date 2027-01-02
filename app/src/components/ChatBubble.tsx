@@ -1,6 +1,8 @@
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js';
 import { api, type Attachment, type FolderRole, type MessageSummary } from '../api';
 import { createMessageBody } from '../lib/body';
+import { newText } from '../lib/chat';
+import { openDraftSummary, type ComposeState } from '../lib/compose';
 import { longDate, timeOfDay } from '../lib/format';
 import { readChangeCount } from '../state';
 import { UnsentActions } from './Unsent';
@@ -38,6 +40,91 @@ export function Unseen(props: { m: MessageSummary; onText: (full: string) => voi
     if (untrack(() => props.m.unread) && readChangeCount() === readAt) api.setRead(props.m.id, true).catch(() => {});
   });
   return null;
+}
+
+/** A draft in the conversation, under its messages: the message it answers, what it says so far,
+ *  and Delete, Edit (in the chat's box) and Send. One the box can't hold (`fits`: files, other
+ *  recipients) has Edit draft, which opens it in a compose window. Not the chat's own: that's in
+ *  the box (#164). */
+export function DraftBubble(props: {
+  m: MessageSummary;
+  /** Whom it answers, and what of theirs. */
+  answers: { name: string; text: string } | null;
+  /** Whether the chat's box can hold it, so it can be edited there and sent from here. */
+  fits: (d: ComposeState) => Promise<boolean>;
+  /** What `fits` and the box's own draft go by: looked at again when it changes. */
+  look: string;
+  onSend: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const body = createMessageBody(props.m.id);
+  const text = createMemo(() => {
+    const s = body.shown();
+    return s ? newText(textOf(s.d), []).text.trim() : null;
+  });
+  // Shown once it's known not to be the box's, and looked at again as it's saved: a box's draft
+  // edited in a compose window is an ordinary one from then on.
+  const [place, setPlace] = createSignal<'box' | 'here' | 'window'>('box');
+  createEffect(
+    on(
+      () => [props.m.draftId, body.shown(), props.look] as const,
+      ([id]) => {
+        // (Written in another app: never the box's.)
+        if (id == null) return void setPlace('window');
+        let stale = false;
+        onCleanup(() => (stale = true));
+        const look = async () => {
+          const d = (await api.openDraft(id)) as ComposeState | null;
+          const at = !d || d.chat ? 'box' : (await props.fits(d).catch(() => false)) ? 'here' : 'window';
+          if (!stale) setPlace(at);
+        };
+        // (Gone: sent or deleted; its row goes as the conversation looks again.)
+        look().catch(() => {});
+      },
+    ),
+  );
+  return (
+    <Show when={place() !== 'box' && text() != null}>
+      <div class="chat-draft">
+        <div class="chat-draft-box">
+          {/* (Unless it starts with a quote of its own, as a reply to one bubble does.) */}
+          <Show when={!text()!.startsWith('>') && props.answers}>
+            {(a) => (
+              <div class="chat-draft-on">
+                <div class="chat-draft-to">{t('chat.answering', { name: a().name })}</div>
+                <div class="chat-answer-text">{a().text}</div>
+              </div>
+            )}
+          </Show>
+          <div class="chat-draft-text">
+            <BubbleText text={text() || props.m.subject || t('common.noSubject')} />
+          </div>
+        </div>
+        <div class="chat-draft-foot">
+          <span>{t('chat.draft')}</span>
+          <Show
+            when={place() === 'here'}
+            fallback={
+              <button type="button" class="link-btn" title={t('chat.draftTitle')} onClick={() => openDraftSummary(props.m)}>
+                {t('messageReader.editDraft')}
+              </button>
+            }
+          >
+            <button type="button" class="link-btn" onClick={() => props.onDelete()}>
+              {t('actions.delete')}
+            </button>
+            <button type="button" class="link-btn" onClick={() => props.onEdit()}>
+              {t('chat.edit')}
+            </button>
+            <button type="button" class="link-btn" onClick={() => props.onSend()}>
+              {t('composer.send')}
+            </button>
+          </Show>
+        </div>
+      </div>
+    </Show>
+  );
 }
 
 /** One message as a bubble: theirs on the left (with an avatar at the end of their group, and

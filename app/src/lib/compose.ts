@@ -548,6 +548,16 @@ export async function letGoChatDraft(draftId: number): Promise<void> {
   if (chat) await api.saveDraft(draftId, request(d, draftId));
 }
 
+/** Send draft `draftId`, as it is, from where it's shown. Waits for Undo as Settings says. */
+export async function sendDraftNow(draftId: number, d: ComposeState): Promise<{ id: number; sendAt: number }> {
+  return api.sendMessage({ ...request(d, draftId), delaySecs: undoSeconds() });
+}
+
+/** A draft sent and taken back: a draft again. Returns its id. */
+export async function draftAgain(d: ComposeState): Promise<number> {
+  return api.saveDraft(null, request({ ...d, edited: true }, null));
+}
+
 /** A message taken back (undo, or edit after a failure): back into a compose window. */
 export function reopen(draft: unknown): void {
   const d = draft as ComposeState | null;

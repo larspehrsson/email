@@ -1334,6 +1334,9 @@ export const en = {
     noChats: 'No chats here. Turn on Chat in a conversation to find it here too: it stays where it is.',
     /** After a reply that didn't go, when something else has been written in the box since. */
     unsentInDrafts: 'What you wrote is in Drafts.',
+    /** Under a draft shown in a chat. */
+    draft: 'Draft',
+    draftTitle: 'Open it in the composer',
   },
   /** The strip with the sender at the top of a message, once its header has scrolled away. */
   whoStrip: {

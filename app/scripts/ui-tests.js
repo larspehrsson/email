@@ -15438,6 +15438,168 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a draft in a chat’s conversation that isn’t in its box (from an AI app, or a compose window) shows under the messages; Edit draft opens it', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const box = page.locator('.chat-box textarea');
+      const draft = page.locator('.chat-draft');
+      assert.equal(await draft.count(), 0);
+      const rows = await page.locator('.chat-row').count();
+      // Saved elsewhere, as an AI app's is: no chat part. A reply to the chat's first message.
+      const save = (id, text) =>
+        page.evaluate(
+          ([id, text]) => {
+            const ids = [...document.querySelectorAll('.chat-row')].map((r) => Number(r.dataset.mid));
+            const to = [{ name: 'Jane Doe', addr: 'jane.doe@example.com' }];
+            const common = { accountId: 1, to, cc: [], bcc: [], subject: 'Re: Seed library', html: text, replyingTo: ids[0] };
+            const all = JSON.parse(localStorage.getItem('mock.drafts') ?? '{}');
+            all[id] = { ...common, attachments: [], forwarding: null, listed: true, draft: { ...common, mode: 'reply', showCc: false, forwarding: null, quoteHtml: null, fwdAttachments: [], edited: true } };
+            localStorage.setItem('mock.drafts', JSON.stringify(all));
+            window.dispatchEvent(new StorageEvent('storage', { key: 'mock.drafts' }));
+          },
+          [id, text],
+        );
+      await save(90, '<p>Shall we say Friday?</p>');
+      await draft.waitFor();
+      assert.equal(await draft.locator('.chat-draft-text').innerText(), 'Shall we say Friday?');
+      assert.match(await draft.innerText(), /Draft/);
+      // What it answers: whose message, and the start of it.
+      const on = draft.locator('.chat-draft-on');
+      assert.equal(await on.locator('.chat-draft-to').innerText(), 'Replying to Jim');
+      assert.match(await on.innerText(), /The seed library opens on Thursday\./);
+      // In sight, under the last message; not in the box, nor counted as a message.
+      assert.ok(await draft.evaluate((el) => el.getBoundingClientRect().bottom <= document.querySelector('.chat-scroll').getBoundingClientRect().bottom + 1), 'in sight');
+      assert.equal(await box.inputValue(), '');
+      assert.equal(await page.locator('.chat-row').count(), rows);
+      // What's written in the box is the box's only.
+      await box.click();
+      await page.keyboard.type('My own words');
+      await page.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).some((r) => r.draft.chat?.text === 'My own words'));
+      await page.waitForTimeout(400);
+      assert.equal(await draft.count(), 1);
+      // Changed elsewhere: its new text.
+      await save(90, '<p>Shall we say Saturday?</p>');
+      await page.waitForFunction(() => document.querySelector('.chat-draft-text')?.textContent === 'Shall we say Saturday?');
+      // One that quotes what it answers itself (a chat's reply to one bubble, let go): that only.
+      await save(90, '<blockquote>Could you bring the tomato seeds?</blockquote><p>Shall we say Saturday?</p>');
+      await draft.locator('.chat-quote', { hasText: 'Could you bring the tomato seeds?' }).waitFor();
+      assert.equal(await on.count(), 0);
+      await save(90, '<p>Shall we say Saturday?</p>');
+      await on.waitFor();
+      // Opened from Drafts: the same chat, the draft in it.
+      await page.locator('.folder', { hasText: /^Drafts/ }).first().click();
+      await page.locator('.folder-layer .row', { hasText: 'Seed library' }).first().click();
+      await draft.waitFor();
+      assert.equal(await draft.locator('.chat-draft-text').innerText(), 'Shall we say Saturday?');
+      await page.waitForFunction(() => document.querySelector('.chat-box textarea')?.value === 'My own words');
+      assert.equal(await draft.count(), 1);
+      // Edit draft: its compose window.
+      const popup = page.context().waitForEvent('page');
+      await draft.locator('button', { hasText: 'Edit draft' }).click();
+      const win = await popup;
+      await win.locator('.ProseMirror, [contenteditable=true]').first().filter({ hasText: 'Shall we say Saturday?' }).waitFor();
+      await win.close();
+      // Deleted or sent: gone.
+      await page.evaluate(() => {
+        const all = JSON.parse(localStorage.getItem('mock.drafts'));
+        delete all[90];
+        localStorage.setItem('mock.drafts', JSON.stringify(all));
+        window.dispatchEvent(new StorageEvent('storage', { key: 'mock.drafts' }));
+      });
+      await draft.waitFor({ state: 'detached' });
+      assert.equal(await box.inputValue(), 'My own words');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a draft under a chat’s messages is sent, edited in the box and deleted right there, without a compose window', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const box = page.locator('.chat-box textarea');
+      const draft = page.locator('.chat-draft');
+      const button = (name) => draft.getByRole('button', { name, exact: true });
+      const texts = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.drafts') ?? '{}')).map((r) => r.draft.chat?.text ?? r.draft.html.replace(/<[^>]*>/g, '')).sort());
+      // From an AI app: a reply to the chat's first message, signed.
+      const save = (more = {}) =>
+        page.evaluate((more) => {
+          const first = Number(document.querySelector('.chat-row').dataset.mid);
+          const common = { accountId: 1, to: [{ name: 'Jim Doe', addr: 'jim.doe@example.net' }], cc: [], bcc: [], subject: 'Re: Seed library', html: '<p>Yes, <strong>gladly</strong>.</p><p>Friday?</p>', replyingTo: first, ...more };
+          const all = JSON.parse(localStorage.getItem('mock.drafts') ?? '{}');
+          all[90] = { ...common, attachments: [], forwarding: null, listed: true, draft: { ...common, mode: 'reply', showCc: false, forwarding: null, quoteHtml: null, fwdAttachments: [], signatureHtml: 'John Doe', edited: true } };
+          localStorage.setItem('mock.drafts', JSON.stringify(all));
+          window.dispatchEvent(new StorageEvent('storage', { key: 'mock.drafts' }));
+        }, more);
+      await save();
+      await button('Send').waitFor();
+      assert.deepEqual(await draft.getByRole('button').allInnerTexts(), ['Delete', 'Edit', 'Send']);
+      // To someone else too: the box would leave them out, so it's the compose window's.
+      await save({ cc: [{ name: 'Jane Doe', addr: 'jane.doe@example.com' }] });
+      await button('Edit draft').waitFor();
+      assert.equal(await draft.getByRole('button').count(), 1);
+      await save();
+      await button('Edit').waitFor();
+      // Edit: in the box, over it the message it answers (not the newest), and no window. What
+      // was in the box is a draft in its turn.
+      await box.click();
+      await page.keyboard.type('My own words');
+      await button('Edit').click();
+      await page.waitForFunction(() => document.querySelector('.chat-box textarea').value === 'Yes, *gladly*.\n\nFriday?');
+      assert.match(await page.locator('.chat-answering .chat-answer-text').innerText(), /The seed library opens on Thursday/);
+      await draft.locator('.chat-draft-text', { hasText: /^My own words$/ }).waitFor();
+      assert.equal(await draft.count(), 1);
+      assert.deepEqual(await texts(), ['My own words', 'Yes, *gladly*.\n\nFriday?']);
+      assert.ok(await box.evaluate((el) => el === document.activeElement && el.selectionStart === el.value.length), 'to write on');
+      assert.equal(page.context().pages().length, 1, 'no window');
+      // Changed there, and swapped for the other: each keeps its text.
+      await page.keyboard.type(' Or Saturday?');
+      await button('Edit').click();
+      await page.waitForFunction(() => document.querySelector('.chat-box textarea').value === 'My own words');
+      assert.equal(await page.locator('.chat-answering').count(), 0, 'it answers the newest');
+      await draft.locator('.chat-draft-text', { hasText: 'Friday? Or Saturday?' }).waitFor();
+      assert.equal(await draft.count(), 1);
+      // Send: a bubble in its place at once, the box left alone. Undo: a draft again.
+      const sent = page.locator('.chat-row.mine', { hasText: 'Friday? Or Saturday?' });
+      await button('Send').click();
+      await sent.waitFor();
+      assert.equal(await draft.count(), 0);
+      await sent.locator('.chat-undo').click();
+      await draft.locator('.chat-draft-text', { hasText: 'Friday? Or Saturday?' }).waitFor();
+      await sent.waitFor({ state: 'detached' });
+      assert.equal((await texts()).length, 2);
+      // Not sent: still a draft, and why.
+      await page.evaluate(() => localStorage.setItem('mock.sendError', 'The server is not answering.'));
+      await button('Send').click();
+      await page.locator('.toast', { hasText: 'The server is not answering.' }).waitFor();
+      await draft.waitFor();
+      assert.equal(await sent.count(), 0);
+      await page.evaluate(() => localStorage.removeItem('mock.sendError'));
+      // Sent: the draft is gone, its message in the chat.
+      await button('Send').click();
+      await sent.waitFor();
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.drafts'))).length === 1);
+      assert.equal(await draft.count(), 0);
+      assert.equal(await box.inputValue(), 'My own words');
+      // Another draft with the same id shows; Delete asks first.
+      await save();
+      await button('Delete').click();
+      const ask = page.getByRole('dialog', { name: 'Delete this draft?' }).or(page.locator('.modal', { hasText: 'Delete this draft?' })).first();
+      await ask.getByRole('button', { name: 'Cancel' }).click();
+      await ask.waitFor({ state: 'detached' });
+      assert.equal(await draft.count(), 1);
+      await button('Delete').click();
+      await ask.getByRole('button', { name: 'Delete draft' }).click();
+      await draft.waitFor({ state: 'detached' });
+      assert.deepEqual(await texts(), ['My own words']);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a chat’s draft that can’t be saved says so once, not at each pause in typing', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
