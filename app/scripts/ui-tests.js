@@ -17115,6 +17115,59 @@ describe('on a phone', () => {
     }
   });
 
+  test('text pressed long on a phone is selected with the phone\'s own handles and Copy; the rest has the app\'s menu', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat', viewport: PHONE, platform: 'android' });
+    try {
+      page.setDefaultTimeout(8000); // so a wait that fails is named
+      /** A long press in the middle of `el`, as Android tells of it: with `word`, one selected first.
+       *  Whether it's left to the phone. */
+      const press = (el, word) =>
+        el.evaluate((e, word) => {
+          const doc = e.ownerDocument;
+          const sel = doc.getSelection();
+          sel.removeAllRanges();
+          if (word) {
+            const text = doc.createTreeWalker(e, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (/\w{3}/.test(n.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) }).nextNode();
+            const at = text.data.search(/\w{3}/);
+            sel.setBaseAndExtent(text, at, text, at + 3);
+          }
+          const r = e.getBoundingClientRect();
+          const press = new (doc.defaultView.MouseEvent)('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
+          return e.dispatchEvent(press);
+        }, word);
+      const menu = page.locator('.ctx-menu, .row-menu, [role="menu"]');
+      const both = async (el, what) => {
+        assert.equal(await press(el, true), true, `${what}: the phone's own`);
+        await page.waitForTimeout(150);
+        assert.equal(await menu.count(), 0, `${what}: no menu over it`);
+        assert.equal(await press(el, false), false, `${what}: nothing selected`);
+        await menu.first().waitFor();
+        await page.keyboard.press('Escape');
+        await menu.first().waitFor({ state: 'detached' });
+      };
+      await page.locator('.folder-layer .row', { hasText: 'Saturday' }).first().tap();
+      await page.locator('.conv-head .chat-switch').waitFor();
+      if (!(await page.locator('.chat-row').count())) await page.locator('.conv-head .chat-switch').tap();
+      await both(page.locator('.chat-row:not(.mine) .chat-text').last(), 'a chat');
+      // A link has more than Copy: its menu, whatever is selected.
+      assert.equal(await press(page.locator('.chat-row a[href="https://maps.example.com/market"]'), true), false);
+      await menu.first().getByText('Copy link address').waitFor();
+      await page.keyboard.press('Escape');
+      await menu.first().waitFor({ state: 'detached' });
+      // The same conversation's messages as cards, and one with a page of its own.
+      await page.locator('.conv-head .chat-switch').tap();
+      await both(page.locator('.conv-cards .plain').last(), 'plain text');
+      await page.locator('.phone-back').first().tap();
+      await page.locator('.folder-layer .row', { hasText: 'Your order' }).first().tap();
+      const body = page.frameLocator('.reader iframe, .card-frame').first().locator('body');
+      await body.getByText(/\w{3}/).first().waitFor();
+      await both(body.locator('p, td, h1, h2').filter({ hasText: /\w{3}/ }).last(), 'an HTML message');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('why a message wasn\u2019t sent is there in full, and Send again moves nothing', async () => {
     const { page, errors, close } = await open({ threaded: false, viewport: PHONE, platform: 'android' });
     try {

@@ -11,7 +11,7 @@ import { ChevronIcon, MoreIcon, ReplyIcon, RoleIcon, SmileIcon } from './Icons';
 import type { ActionTarget, useRowMenu } from './Actions';
 import type { BarCommand } from '../lib/actions';
 import type { Shown } from '../lib/chatTexts';
-import { messageItems, pointItems } from './BodyMenu';
+import { leftToPhone, messageItems, pointItems } from './BodyMenu';
 import { openContextMenu, type MenuItem } from './ContextMenu';
 import { Avatar, AttachmentChips } from './Reader';
 import { SendState } from './MessageList';
@@ -286,6 +286,7 @@ export function Bubble(props: {
             title={longDate(props.m.date)}
             onContextMenu={(e) => {
               // (A right-click is the ⋯ menu, where it was clicked.)
+              if (leftToPhone(document, e.target)) return;
               e.preventDefault();
               openMenu(e);
             }}
