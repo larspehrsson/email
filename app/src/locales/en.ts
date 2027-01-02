@@ -359,6 +359,7 @@ export const en = {
         error: 'Couldn’t look for a new version: {error}',
         upToDate: 'Up to date (looked {when}).',
         schedule: 'Looks shortly after Email starts, then every six hours.',
+        scheduleOnPhone: 'Looks shortly after Email starts, and when you come back to it.',
       },
       log: 'App log',
       logNote: 'Connections, sync, sending: what to look at when something misbehaves.',

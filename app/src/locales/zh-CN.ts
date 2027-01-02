@@ -325,6 +325,7 @@ export const zhCN = {
         error: '无法检查新版本：{error}',
         upToDate: '已是最新（检查于 {when}）。',
         schedule: 'Email 启动后不久检查一次，之后每六小时检查一次。',
+        scheduleOnPhone: 'Email 启动后不久检查一次，返回应用时也会检查。',
       },
       log: '应用日志',
       logNote: '连接、同步、发送：出现问题时查看这里。',

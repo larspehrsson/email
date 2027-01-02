@@ -125,17 +125,26 @@ pub async fn check_for_update(app: AppHandle) -> Result<UpdateStatus, String> {
 /// which asks the user, and the first time whether Email may install apps at all.
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
-    let (Some(state), Some((_, key))) = (app.try_state::<Arc<UpdateState>>().map(|s| s.inner().clone()), source(app.config())) else {
+    let (Some(state), Some((endpoint, key))) = (app.try_state::<Arc<UpdateState>>().map(|s| s.inner().clone()), source(app.config())) else {
         return Err("This copy of Email doesn't update itself.".into());
     };
     let Ok(_busy) = state.busy.try_lock() else {
         return Err("The new version is still being looked for or downloaded: try again in a moment.".into());
     };
-    let Some(release) = state.inner.lock().unwrap().offered.clone() else {
+    let Some(mut release) = state.inner.lock().unwrap().offered.clone() else {
         return Err("There's no new version to install.".into());
     };
     if app.try_state::<Arc<mail_core::Core>>().is_some_and(|c| c.export_status().is_some()) {
         return Err("An export is under way: update when it's done.".into());
+    }
+    // It may have been offered days ago: a newer one can be out since, and its own file gone then.
+    // (Without an answer it's this one: it may be downloaded already.)
+    if let Ok(Some(newest)) = phone_update::newer(&endpoint, &app.package_info().version.to_string()).await
+        && newest != release
+    {
+        state.inner.lock().unwrap().offered = Some(newest.clone());
+        tell(&app);
+        release = newest;
     }
     let have = state.inner.lock().unwrap().file.clone().filter(|(v, path)| *v == release.version && path.exists());
     let path = match have {

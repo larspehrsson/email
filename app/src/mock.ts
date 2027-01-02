@@ -3884,7 +3884,8 @@ export function createMockBackend(): Backend {
       await sleep(3);
       return '0.1.0 (preview)';
     },
-    // `?updates`: a copy that updates itself, with 0.1.999 waiting.
+    // `?updates`: a copy that updates itself, with 0.1.999 waiting (`__updateOut`: another one;
+    // `__updateFails`: no answer).
     async update_status() {
       await sleep(3);
       return { ...mockUpdate };
@@ -3892,13 +3893,16 @@ export function createMockBackend(): Backend {
     async check_for_update() {
       if (!mockUpdate.supported) return { ...mockUpdate };
       await sleep(200);
-      Object.assign(mockUpdate, { [mockUpdate.offered === undefined ? 'ready' : 'offered']: '0.1.999', checked: Math.floor(Date.now() / 1000), error: null });
+      const { __updateOut: out = '0.1.999', __updateFails: error = null } = window as unknown as { __updateOut?: string; __updateFails?: string };
+      Object.assign(mockUpdate, error ? {} : { [mockUpdate.offered === undefined ? 'ready' : 'offered']: out }, { checked: Math.floor(Date.now() / 1000), error });
       emit('update-status', { ...mockUpdate });
       return { ...mockUpdate };
     },
     async install_update() {
       await sleep(10);
       if (mockUpdate.offered) {
+        // (As the app: the newest there is now.)
+        mockUpdate.offered = (window as unknown as { __updateOut?: string }).__updateOut ?? mockUpdate.offered;
         for (const downloading of [0, 42, 100, null]) {
           mockUpdate.downloading = downloading;
           emit('update-status', { ...mockUpdate });

@@ -1625,7 +1625,7 @@ function updateText(): string {
   if (s.offered) return t('settings.troubleshooting.update.offered', { version: s.offered });
   if (s.error) return t('settings.troubleshooting.update.error', { error: s.error });
   if (s.checked) return t('settings.troubleshooting.update.upToDate', { when: smartDate(s.checked) });
-  return t('settings.troubleshooting.update.schedule');
+  return t(updateAsks() ? 'settings.troubleshooting.update.scheduleOnPhone' : 'settings.troubleshooting.update.schedule');
 }
 
 function TroubleshootingSection() {

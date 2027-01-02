@@ -328,6 +328,7 @@ export const da = {
         error: 'Kunne ikke søge efter en ny version: {error}',
         upToDate: 'Opdateret (tjekket {when}).',
         schedule: 'Tjekker kort efter Email starter og derefter hver sjette time.',
+        scheduleOnPhone: 'Tjekker kort efter Email starter, og når du vender tilbage til appen.',
       },
       log: 'Applog',
       logNote: 'Forbindelser, synkronisering, afsendelse: stedet at kigge, når noget driller.',

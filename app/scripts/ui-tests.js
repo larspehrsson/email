@@ -9677,6 +9677,54 @@ describe('updates', () => {
     }
   });
 
+  test('on Android a new version is looked for on coming back to the app, and the newest one is installed', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&updates', viewport: PHONE, platform: 'android' });
+    try {
+      // To another app and back, `minutes` later.
+      const away = (minutes) =>
+        page.evaluate((ms) => {
+          const now = Date.now.bind(Date);
+          const seen = (state) => {
+            Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+            document.dispatchEvent(new Event('visibilitychange'));
+          };
+          seen('hidden');
+          Date.now = () => now() + ms;
+          seen('visible');
+        }, minutes * 60_000);
+      const out = (version, fails) => page.evaluate(([v, f]) => Object.assign(window, { __updateOut: v, __updateFails: f }), [version, fails]);
+      await page.locator('.phone-tab', { hasText: 'Settings' }).tap();
+      await page.locator('.st-nav-item', { hasText: 'Troubleshooting' }).tap();
+      const state = page.locator('.st-update-state');
+      await state.getByText('Looks shortly after Email starts, and when you come back to it.').waitFor();
+      await page.getByRole('button', { name: 'Check now' }).tap();
+      await state.getByText('Version 0.1.999 is out.').waitFor();
+      // Another one comes out. A moment away: not looked for again; longer: offered.
+      await out('0.2.0');
+      await away(2);
+      await page.waitForTimeout(500);
+      assert.equal(await state.innerText(), 'Version 0.1.999 is out.');
+      await away(16);
+      await state.getByText('Version 0.2.0 is out.').waitFor();
+      // Looked without an answer: again the next time, however soon.
+      await out('0.2.1', 'no network');
+      await away(16);
+      await page.waitForTimeout(500);
+      assert.equal(await state.innerText(), 'Version 0.2.0 is out.');
+      await out('0.2.1');
+      await away(0);
+      await state.getByText('Version 0.2.1 is out.').waitFor();
+      // One more since it was offered: that's the one installed.
+      await out('0.2.2');
+      await page.getByRole('button', { name: 'Install…' }).tap();
+      await state.getByText('Downloading version 0.2.2: 42%').waitFor();
+      await page.waitForFunction(() => window.__updateInstalled === '0.2.2');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a Flatpak says it’s updated by installing the next one', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&flatpak' });
     try {

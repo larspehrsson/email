@@ -328,6 +328,7 @@ export const de = {
         error: 'Suche nach einer neuen Version nicht möglich: {error}',
         upToDate: 'Aktuell (gesucht {when}).',
         schedule: 'Sucht kurz nach dem Start von Email, dann alle sechs Stunden.',
+        scheduleOnPhone: 'Sucht kurz nach dem Start von Email und wenn Sie zur App zurückkehren.',
       },
       log: 'App-Protokoll',
       logNote: 'Verbindungen, Synchronisierung, Senden: hier nachsehen, wenn etwas nicht stimmt.',
