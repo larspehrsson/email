@@ -628,6 +628,26 @@ const SCENES = [
     },
   },
   {
+    // A draft written outside the chat (by an AI app, in a compose window), under its messages.
+    name: 'chat-draft',
+    query: '&chat',
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Saturday")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.evaluate(() => {
+        const theirs = [...document.querySelectorAll('.chat-row:not(.mine)')].at(-1);
+        const common = { accountId: 1, to: [{ name: 'Jane Doe', addr: 'jane.doe@example.com' }], cc: [], bcc: [], subject: 'Re: Saturday', html: '<p>I’ll be there at nine. Shall I bring <strong>coffee</strong>?</p>', replyingTo: Number(theirs.dataset.mid) };
+        localStorage.setItem('mock.drafts', JSON.stringify({ 90: { ...common, attachments: [], forwarding: null, listed: true, draft: { ...common, mode: 'reply', showCc: false, forwarding: null, quoteHtml: null, fwdAttachments: [], edited: true } } }));
+        window.dispatchEvent(new StorageEvent('storage', { key: 'mock.drafts' }));
+      });
+      await page.locator('.chat-draft button', { hasText: 'Send' }).waitFor();
+      await page.waitForTimeout(700);
+      await shot(page);
+    },
+  },
+  {
     // A chat as it prints: a transcript, under the user's own name for it.
     name: 'chat-print',
     query: '&chat',
