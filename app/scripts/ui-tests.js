@@ -13750,6 +13750,34 @@ describe('swiping a row sideways', () => {
     }
   });
 
+  test('a selected row let go short slides back over its bar: none of it shows through, or stays', async () => {
+    const { page, errors, close } = await openOn({ threaded: false });
+    try {
+      const { row } = await aRow(page);
+      await row.click();
+      await page.waitForFunction(() => document.querySelector('.folder-layer .row.selected'));
+      const width = (await row.boundingBox()).width;
+      await swipe(page, row, width * 0.2, { n: 5, gap: 20 });
+      // Each frame till its marks are gone: the bar's width, and what the row is painted on.
+      const seen = await row.evaluate(async (el) => {
+        const at = [];
+        const until = performance.now() + 5000;
+        while (el.hasAttribute('data-swipe') && performance.now() < until) {
+          const bar = el.querySelector('.swipe-bar');
+          if (bar) at.push([bar.getBoundingClientRect().width, getComputedStyle(el.querySelector('.row-inner')).backgroundColor]);
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+        return at;
+      });
+      assert.ok(seen.length > 5);
+      assert.deepEqual(seen.filter(([, bg]) => !/^rgb\(/.test(bg)), [], 'opaque');
+      assert.ok(seen.at(-1)[0] < 1, `closed: ${seen.at(-1)[0]}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a swipe left alone short of the bar full slides back, and does nothing', async () => {
     const { page, errors, close } = await openOn({ threaded: false });
     try {

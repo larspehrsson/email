@@ -916,7 +916,6 @@ body.resizing iframe {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 20px;
   overflow: hidden;
   border-radius: 8px;
   background: var(--swipe-bg);
@@ -928,6 +927,8 @@ body.resizing iframe {
 }
 .swipe-bar .icon {
   flex: none;
+  /* (Not the bar's padding, which would keep it 40px wide once closed.) */
+  margin: 0 20px;
   transition: transform 300ms cubic-bezier(0.34, 1.8, 0.64, 1);
 }
 /* Lifting the fingers now would act: the icon pops */
@@ -948,24 +949,29 @@ body.resizing iframe {
 .row[data-swipe] .row-inner {
   transform: translateX(var(--swipe-x, 0px));
   will-change: transform;
-  /* opaque, to cover the bar where the row has been */
-  background: var(--row-bg, var(--bg-list));
+  /* opaque, to cover the bar where the row has been: a selected row's colour is see-through */
+  background: linear-gradient(var(--row-bg, transparent) 0 100%), var(--bg-list);
 }
-/* Let go short of acting, the row springs back, a little past its place and settling there */
+/* Let go short of acting, the row springs back, a little past its place and settling there; the
+   bar closes at the same pace, its edge at the row's */
 .row[data-release] .row-inner {
   transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .row[data-release] .swipe-bar {
-  transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: width 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 /* One that goes (delete, archive) speeds up off the edge */
 .row[data-leaving] .row-inner {
   transition: transform 160ms cubic-bezier(0.5, 0, 1, 0.6);
 }
+.row[data-leaving] .swipe-bar {
+  transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
 @media (prefers-reduced-motion: reduce) {
   .row[data-release] .row-inner,
   .row[data-leaving] .row-inner,
-  .row[data-release] .swipe-bar {
+  .row[data-release] .swipe-bar,
+  .row[data-leaving] .swipe-bar {
     transition: none;
   }
 }
