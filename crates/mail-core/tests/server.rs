@@ -1332,6 +1332,45 @@ async fn snoozed_mail_stays_put_and_comes_back_unread() {
     assert_eq!(page.messages[0].snoozed_until, None);
 }
 
+/// A snooze that went off on one computer, its message read there, while another was off: that one
+/// asks the server as it starts, rather than set it off again and make it unread for all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snooze_that_went_off_on_another_computer_doesnt_again_on_one_started_later() {
+    let Some(s) = servers() else { return };
+    let user = new_user("snooze-two");
+    let mut other = other_client(&s, &user).await;
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Call Jane", 1), Some("(\\Seen)")).await;
+    let mut b = app_on(&s, &user, "b", false, Duration::from_secs(600)).await;
+    folders_listed(&b).await;
+    until("the message", 30, || b.messages(FolderRole::Inbox).len() == 1).await;
+    let id = b.messages(FolderRole::Inbox)[0].id;
+    // Closed, with the snooze still to come as far as it knows.
+    let secrets = Secrets::Memory(std::sync::Mutex::new([(user.clone(), PASSWORD.to_string())].into()));
+    let options = SyncOptions { body_workers: 1, download_bodies: false, refresh_interval: Duration::from_secs(600), ..Default::default() };
+    let again = Core::with_strategy(&b.dir, secrets, Arc::new(mail_core::sync::chunked::ChunkedNewestFirst::new(40)), options).expect("opening the store");
+    drop(std::mem::replace(&mut b.core, Arc::new(again)));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    b.core.store.set_keywords_since(None, &[(id, mail_core::tags::snooze_keyword(now - 3600))]).unwrap();
+    // It went off elsewhere, and was read there.
+    let uid = on_server(&mut other, "INBOX", "Call Jane").await[0];
+    let woke = mail_core::tags::woke_keyword(now - 3600);
+    {
+        other.session.select("INBOX").await.expect("SELECT");
+        let _: Vec<_> = other.session.uid_store(uid.to_string(), format!("FLAGS (\\Seen {woke})")).await.expect("STORE").try_collect().await.expect("STORE");
+    }
+    let mut events = b.core.subscribe();
+    b.core.start().unwrap();
+    until("what the server has", 30, || b.core.store.message_keywords(id).unwrap().contains("$woke-")).await;
+    // (Past the time to undo an action, which goes to the server after it.)
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    while let Ok(e) = events.try_recv() {
+        assert!(!matches!(e, mail_core::model::CoreEvent::SnoozeDue { .. }), "no second reminder");
+    }
+    let flags = flags_on_server(&mut other, "INBOX", uid).await;
+    assert!(flags.iter().any(|f| f.contains("Seen")), "still read: {flags:?}");
+}
+
 /// Mailpit's messages, by subject (its HTTP API, without an HTTP client crate).
 /// A connection is compressed where the server offers it, and everything still works over it: a
 /// large message sent and read back whole, a folder watched (IDLE) and stopped.

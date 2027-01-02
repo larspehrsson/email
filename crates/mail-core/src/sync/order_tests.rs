@@ -199,3 +199,16 @@ fn what_was_sent_elsewhere_comes_before_the_folders_are_counted() {
 fn a_first_sync_doesnt_keep_the_counts_waiting() {
     assert_eq!(before_the_counts(&first_pass("first", true, false)), ["inbox"]);
 }
+
+/// A snooze missed while the app was closed waits for this (`wake_snoozed`).
+#[test]
+fn a_folder_looked_at_whole_is_noted() {
+    let (dir, shared, _) = started("looked", true, true, Duration::from_secs(15));
+    let before = std::time::Instant::now();
+    run(&shared, async {
+        let inbox = shared.store.folders(shared.account.id).unwrap().into_iter().find(|f| f.role == Some(FolderRole::Inbox)).unwrap().id;
+        assert!(shared.looked.lock().unwrap().get(&inbox).is_some_and(|t| *t >= before));
+        tokio::time::timeout(Duration::from_secs(1), shared.snooze.notified()).await.expect("the snooze task is told");
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}

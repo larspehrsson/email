@@ -230,6 +230,13 @@ struct Shared {
     body_failures: Mutex<HashMap<i64, u32>>,
     /// Signalled when new headers arrive (wakes idle body workers).
     new_headers: Notify,
+    /// Per folder, when the last whole look at it on the server began: what's stored of it is at
+    /// least that new (`wake_snoozed`).
+    looked: Mutex<HashMap<i64, std::time::Instant>>,
+    /// The same for a Microsoft account's tags and markers (`graph_sync`).
+    graph_looked: Mutex<Option<std::time::Instant>>,
+    /// Wakes the snooze task: a folder or the markers have been looked at.
+    snooze: Notify,
     /// Something that changes the download progress happened (headers or bodies stored, keeping
     /// attachments turned on): the status task counts again.
     progress_dirty: std::sync::atomic::AtomicBool,
@@ -550,6 +557,9 @@ impl AccountSync {
             announce: Mutex::new(HashMap::new()),
             body_failures: Mutex::new(HashMap::new()),
             new_headers: Notify::new(),
+            looked: Default::default(),
+            graph_looked: Default::default(),
+            snooze: Notify::new(),
             progress_dirty: std::sync::atomic::AtomicBool::new(true),
             dirty: Mutex::new(HashSet::new()),
             sent_due: Default::default(),
@@ -839,9 +849,12 @@ where
 
 async fn header_task(shared: Arc<Shared>) -> Result<()> {
     shared.set_status(SyncPhase::Connecting, None, 0, 0, None);
+    let connected = std::time::Instant::now();
     let mut conn = shared.connect().await?;
     let mut focus = shared.focus.clone();
     let account = &shared.account;
+    // When each folder's look under way began (`Shared::looked`).
+    let mut began: HashMap<i64, std::time::Instant> = HashMap::new();
     // The first pass after connecting, and one the user asked for (checking for new mail).
     let mut reported_pass = true;
     // Checking for new mail starts over as at startup: a new connection (the old one may have
@@ -1007,12 +1020,16 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
                 ask_now = shared.sent_due.swap(false, std::sync::atomic::Ordering::SeqCst);
                 sent_looked = Some(tokio::time::Instant::now());
             }
+            let first_in_pass = started.insert(next);
+            if first_in_pass {
+                began.insert(next, std::time::Instant::now());
+            }
             let ctx = FolderCtx {
                 store: &shared.store,
                 account,
                 folder,
                 label_folders: &label_folders,
-                first_in_pass: started.insert(next),
+                first_in_pass,
                 flags_now: changed.remove(&next) || Some(next) == current_focus || folder.role == Some(FolderRole::Inbox),
                 ask_now,
                 epoch,
@@ -1026,6 +1043,13 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
             match step {
                 Ok(Step::Done) => {
                     done.insert(next);
+                    if let Some(at) = began.get(&next) {
+                        let before = shared.looked.lock().unwrap().insert(next, *at);
+                        // The first look since connecting: a missed snooze may have waited for it.
+                        if before.is_none_or(|b| b < connected) {
+                            shared.snooze.notify_one();
+                        }
+                    }
                 }
                 Ok(Step::More) => {}
                 Err(e) if e.is::<crate::store::SyncSuperseded>() => {
@@ -1153,7 +1177,8 @@ async fn sweep_counts(shared: &Shared, conn: &mut dyn MailSession, only: Option<
 
 /// Snoozes whose time has come go off (see `tags::SNOOZE_PREFIX`): checked every 30 s by the
 /// wall clock, at once after the computer wakes (a time that passed while asleep comes right
-/// after), and whenever headers arrive (a snooze set elsewhere that's already due).
+/// after, once its folder has been looked at), and whenever headers arrive (a snooze set elsewhere
+/// that's already due).
 /// Several clients may set off the same snooze: their commands address it by UID, and doing
 /// it twice changes nothing.
 /// One queued Graph change (`ServerOp::Graph`).
@@ -1209,6 +1234,11 @@ async fn graph_sync(shared: &Shared, graph: &crate::graph::Graph) -> Result<usiz
         return Ok(0);
     }
     let epoch = shared.store.local_epoch();
+    let began = std::time::Instant::now();
+    let looked = || {
+        *shared.graph_looked.lock().unwrap() = Some(began);
+        shared.snooze.notify_one();
+    };
     let snap = graph.snapshot().await?;
     // Each category on a message is a tag: the one with its name, or a new one. Categories no
     // message has (Outlook.com starts every mailbox with six, "Red category" and so on) don't
@@ -1243,10 +1273,12 @@ async fn graph_sync(shared: &Shared, graph: &crate::graph::Graph) -> Result<usiz
         }
     }
     if updates.is_empty() {
+        looked();
         return Ok(0);
     }
     match shared.store.set_keywords_since(Some(epoch), &updates) {
         Ok(folder_ids) => {
+            looked();
             shared.emit(CoreEvent::MessagesChanged { folder_ids });
             // A snooze set elsewhere may be due already.
             shared.new_headers.notify_waiters();
@@ -1258,24 +1290,65 @@ async fn graph_sync(shared: &Shared, graph: &crate::graph::Graph) -> Result<usiz
     }
 }
 
+/// Since when this computer has been up without a break, as `snooze_task` knows it.
+struct Up {
+    at: std::time::Instant,
+    /// The same by the wall clock (Unix seconds).
+    unix: i64,
+}
+
+impl Up {
+    fn now() -> Up {
+        Up { at: std::time::Instant::now(), unix: unix_now() }
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64
+}
+
 async fn snooze_task(shared: Arc<Shared>) {
     let mut woke = imap::wake_watch();
+    let mut up = Up::now();
+    let mut last = up.unix;
     loop {
-        if let Err(e) = wake_snoozed(&shared) {
+        // (The wait ending may come before the wake is noticed: the wall clock tells.)
+        if unix_now() - last > 50 {
+            up = Up::now();
+        }
+        last = unix_now();
+        if let Err(e) = wake_snoozed(&shared, &up) {
             tracing::warn!("waking snoozed mail: {}", crate::imap::readable(&e));
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(30)) => {}
-            _ = woke.changed() => {}
+            _ = woke.changed() => up = Up::now(),
             _ = shared.new_headers.notified() => {}
+            _ = shared.snooze.notified() => {}
         }
     }
 }
 
-fn wake_snoozed(shared: &Shared) -> Result<()> {
+/// Sets off what's due. One whose time passed while the app was closed or the computer asleep
+/// (before `up`) may have gone off on another computer since, and been read or archived there:
+/// it waits until the server has been asked since, or it would come back once more.
+fn wake_snoozed(shared: &Shared, up: &Up) -> Result<()> {
     let account_id = shared.account.id;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
-    let due = shared.store.snoozed_due(account_id, now)?;
+    let mut due = shared.store.snoozed_due(account_id, unix_now())?;
+    if due.is_empty() {
+        return Ok(());
+    }
+    let by_graph = shared.account.graph && shared.graph.is_some();
+    let graph_known = !by_graph || shared.graph_looked.lock().unwrap().is_some_and(|t| t >= up.at);
+    let looked = shared.looked.lock().unwrap().clone();
+    let mut known = Vec::new();
+    for (id, folder) in due {
+        let at = crate::tags::snoozed_until(&shared.store.message_keywords(id)?);
+        if at.is_some_and(|t| t >= up.unix) || graph_known && looked.get(&folder).is_some_and(|t| *t >= up.at) {
+            known.push((id, folder));
+        }
+    }
+    due = known;
     if due.is_empty() {
         return Ok(());
     }
@@ -2801,6 +2874,9 @@ mod outbox_tests;
 
 #[cfg(test)]
 mod order_tests;
+
+#[cfg(test)]
+mod snooze_tests;
 
 #[cfg(test)]
 mod retry_tests {
