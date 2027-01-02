@@ -59,8 +59,9 @@ libc = "0.2.191"
 block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSBundle", "NSArray", "NSError", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "NSURL"] }
-# A file dragged out of the window (drag_out.rs); already in the build, through Tauri.
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
+# A file dragged out of the window (drag_out.rs), and the system's scroll events, for when
+# fingers lift from a trackpad (scroll_lift.rs, with block2); already in the build, through Tauri.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
 # Starting at login as a login item (login_item.rs), not a launch agent written to ~/Library.
 smappservice-rs = "0.1.3"
 objc2-user-notifications = { version = "0.3.2", features = ["block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }

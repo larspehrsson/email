@@ -619,7 +619,12 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   // Live updates: our folder or any folder the conversation touches.
   let refetchTimer: ReturnType<typeof setTimeout> | undefined;
   const unlistenP = events.onMessagesChanged(({ folderIds }) => {
-    const touched = folderIds.includes(thread.folderId) || state.all.some((m) => folderIds.includes(m.folderId));
+    // (Its account's Drafts too: a first reply to it written elsewhere, as by an AI app.)
+    const drafts = (id: number) => {
+      const f = folderById(id);
+      return f?.role === 'drafts' && f.accountId === folderById(thread.folderId)?.accountId;
+    };
+    const touched = folderIds.includes(thread.folderId) || state.all.some((m) => folderIds.includes(m.folderId)) || folderIds.some(drafts);
     if (!touched) return;
     clearTimeout(refetchTimer);
     refetchTimer = setTimeout(() => void refresh(), 80);
@@ -730,6 +735,14 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
       .filter((m) => m.draftId != null)
       .sort((a, b) => b.date - a.date)
       .map((m) => m.draftId!),
+  );
+  /** Its drafts, whoever wrote them (a compose window, an AI app, another device): the chat shows
+   *  those its box doesn't hold. Not one to be sent later. */
+  const chatDrafts = createMemo(() =>
+    state.all.filter((m) => {
+      const role = folderById(m.folderId)?.role;
+      return role !== 'trash' && role !== 'junk' && isDraftMessage(m) && !m.sendAt;
+    }),
   );
   /** It reads like one: the switch suggests it. */
   const chatSuggested = createMemo(() => state.loaded && !chat() && chatLike(chatMessages().map((m) => m.fromAddr)));
@@ -844,7 +857,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
         </div>
       </header>
       <Show when={chat() && state.loaded} fallback={cards()}>
-        <ChatView threadId={thread.id} messages={chatMessages()} me={me()} here={thread.folderId} actions={cardTarget} onSent={() => void refresh()} draftIds={chatDraftIds()} ref={props.ref} />
+        <ChatView threadId={thread.id} messages={chatMessages()} me={me()} here={thread.folderId} actions={cardTarget} onSent={() => void refresh()} draftIds={chatDraftIds()} drafts={chatDrafts()} ref={props.ref} />
       </Show>
     </div>
   );

@@ -259,6 +259,17 @@ const SCENES = [
     },
   },
   {
+    // Settings › Keyboard and trackpad › Trackpad: what swiping does.
+    name: 'trackpad',
+    async run({ page, shot }) {
+      await page.keyboard.press('Control+Comma');
+      await page.click('.st-nav-item:has-text("Keyboard and trackpad")');
+      await page.click('.st-tab:has-text("Trackpad")');
+      await page.waitForSelector('.st-tab.on:has-text("Trackpad")');
+      await shot(page);
+    },
+  },
+  {
     // `?`: the shortcuts sheet.
     name: 'shortcuts',
     async run({ page, shot }) {
@@ -452,6 +463,23 @@ const SCENES = [
     },
   },
   {
+    // A row swiped to the left, partway: the strip behind it names what letting go does.
+    name: 'swipe',
+    async run({ page, shot }) {
+      const box = await page.locator('.folder-layer .row').nth(3).boundingBox();
+      await page.mouse.move(box.x + 150, box.y + 30);
+      for (let i = 0; i < 18; i++) await page.mouse.wheel(10, 0);
+      await page.waitForSelector('.row[data-swipe]');
+      // The row slides back when the wheel has been quiet a moment: keep the gesture going.
+      await page.evaluate(() => {
+        const row = document.querySelector('.row[data-swipe]');
+        setInterval(() => row.dispatchEvent(new WheelEvent('wheel', { deltaX: 0.1, bubbles: true, cancelable: true })), 30);
+      });
+      await page.waitForTimeout(150);
+      await shot(page);
+    },
+  },
+  {
     // Snooze: the times offered, and a day on the calendar with a time typed.
     name: 'snooze',
     async run({ page, shot }) {
@@ -623,6 +651,26 @@ const SCENES = [
       const item = await page.locator('.ctx-menu .vm-item', { hasText: /^Reply$/ }).boundingBox();
       await page.mouse.click(item.x + item.width / 2, item.y + item.height / 2);
       await page.keyboard.type('Sounds good, count me in');
+      await page.waitForTimeout(700);
+      await shot(page);
+    },
+  },
+  {
+    // A draft written outside the chat (by an AI app, in a compose window), under its messages.
+    name: 'chat-draft',
+    query: '&chat',
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Saturday")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.evaluate(() => {
+        const theirs = [...document.querySelectorAll('.chat-row:not(.mine)')].at(-1);
+        const common = { accountId: 1, to: [{ name: 'Jane Doe', addr: 'jane.doe@example.com' }], cc: [], bcc: [], subject: 'Re: Saturday', html: '<p>I’ll be there at nine. Shall I bring <strong>coffee</strong>?</p>', replyingTo: Number(theirs.dataset.mid) };
+        localStorage.setItem('mock.drafts', JSON.stringify({ 90: { ...common, attachments: [], forwarding: null, listed: true, draft: { ...common, mode: 'reply', showCc: false, forwarding: null, quoteHtml: null, fwdAttachments: [], edited: true } } }));
+        window.dispatchEvent(new StorageEvent('storage', { key: 'mock.drafts' }));
+      });
+      await page.locator('.chat-draft button', { hasText: 'Send' }).waitFor();
       await page.waitForTimeout(700);
       await shot(page);
     },

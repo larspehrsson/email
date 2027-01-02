@@ -825,6 +825,8 @@ export function createMockBackend(): Backend {
     if (!set) return;
     setTimeout(() => set.forEach((cb) => cb(payload)), 0);
   };
+  // macOS tells the app when fingers lift from a trackpad; the tests say so with this.
+  window.addEventListener('mock-scroll-lift', () => emit('scroll-lift', null));
 
   const accounts: Account[] = [];
   let chatListReads = 0;
@@ -1710,8 +1712,11 @@ export function createMockBackend(): Backend {
       if (!folder || !acc) continue;
       const snippet = req.html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140) || null;
       const cur = draftCopies.get(did);
+      // As the core: its body is what was written.
+      const body = (id: number) => quoteSampleFor.set(id, { label: 'draft', from: { name: acc.displayName, addr: acc.email }, html: req.html });
       if (cur) {
         Object.assign(cur.m, { subject: req.subject || '(no subject)', snippet, date: Math.floor(Date.now() / 1000) });
+        body(cur.m.id);
         // As the core: its body changed under the same id.
         emit('message-ready', { id: cur.m.id });
       } else {
@@ -1733,6 +1738,7 @@ export function createMockBackend(): Backend {
           sending: false,
           sendFailed: false,
           draftId: did,
+          repliesTo: req.replyingTo ?? null,
         };
         meta.set(m.id, { kind: 'person', seed: m.id, accountId: acc.id, attachments: [], cc: false, threadId: m.id });
         // As the core: a reply's draft is in its original's conversation, as its copy in Sent is.
@@ -1742,6 +1748,7 @@ export function createMockBackend(): Backend {
           if (!threads.has(tid)) threads.set(tid, [original]);
           addToThread(tid, m);
         }
+        body(m.id);
         downloaded.add(m.id);
         byId.set(m.id, m);
         folderMsgs.get(folder.id)?.unshift(m);
@@ -4747,6 +4754,9 @@ export function createMockBackend(): Backend {
       const acc = accounts.find((x) => x.id === accountId);
       if (acc) acc.graph = false;
       emit('folders-changed', { accountId });
+    },
+    async scroll_lift_available() {
+      return false; // the browser has no such thing: the tests say so with an event
     },
     async take_mailto_links() {
       return [];

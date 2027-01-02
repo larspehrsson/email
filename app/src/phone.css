@@ -319,7 +319,7 @@ html.phone .flyout .folder {
   background: var(--swipe);
   color: var(--on-swipe);
 }
-.swipe[data-does='delete'],
+.swipe[data-does='trash'],
 .swipe[data-does='spam'] {
   --swipe: var(--danger);
   --on-swipe: #fff;

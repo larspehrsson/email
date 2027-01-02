@@ -6256,7 +6256,8 @@ mod chat_tests {
         let draft = core.save_draft(None, req).unwrap();
         let scope = ThreadScope { all_folders: true, include_trash: false };
         let view = core.thread_messages(thread, inbox, scope).unwrap();
-        assert!(view.messages.iter().any(|m| m.draft_id == Some(draft)), "in the conversation");
+        let kept = view.messages.iter().find(|m| m.draft_id == Some(draft)).expect("in the conversation");
+        assert_eq!(kept.replies_to, Some(ids[1]), "with what it answers, for the chat to show");
 
         core.set_chat(thread, true).unwrap();
         assert_eq!(core.store.chat_marks(thread).unwrap(), [(ids[1], inbox)], "the mark on the newest message, not the draft");

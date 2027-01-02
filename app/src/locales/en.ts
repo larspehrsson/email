@@ -70,7 +70,7 @@ export const en = {
       ai: 'AI',
       aiapps: 'AI apps',
       notifications: 'Notifications',
-      keyboard: 'Keyboard',
+      keyboard: 'Keyboard and trackpad',
       troubleshooting: 'Troubleshooting',
     },
     nav: {
@@ -83,6 +83,22 @@ export const en = {
     sharedMailbox: 'Shared mailbox',
     remove: 'Remove',
     save: 'Save',
+    input: {
+      keyboard: 'Keyboard',
+      trackpad: 'Trackpad',
+      tabsLabel: 'Keyboard and trackpad',
+    },
+    trackpad: {
+      swipe: 'Swiping',
+      enable: 'Swipe a message in the list to act on it',
+      enableNote: 'Slide a message sideways: with two fingers on a trackpad, or one finger on a Magic Mouse.',
+      left: 'Swipe left',
+      right: 'Swipe right',
+      direction: 'Direction',
+      flip: 'Reverse the direction of swipes',
+      flipNote: 'Turn this on if a message moves the opposite way to your fingers. It depends on your system’s scrolling direction (Natural scrolling on a Mac, the touchpad’s scroll direction on Windows and Linux).',
+      actions: { none: 'Nothing', trash: 'Delete', archive: 'Archive', read: 'Mark read or unread', star: 'Star or unstar' },
+    },
     keyboard: {
       basedOn: 'Based on {preset}’s keys. Click + to add a key (on its own or with {mod}) and × to remove one. Dimmed keys are fixed.',
       search: 'Search shortcuts',
@@ -293,9 +309,6 @@ export const en = {
       chatEnterLineNote: '{keys} sends the message, as in the compose window.',
       /** On a phone: what a message swiped sideways in the list does. */
       swiping: 'Swiping a message',
-      swipeLeft: 'Swipe left',
-      swipeRight: 'Swipe right',
-      swipeNothing: 'Nothing',
       swipeNote: 'In the list of messages. Let go early, or slide it back, and nothing happens.',
       emailLinks: 'Email links',
       defaultApp: 'Default mail app',
@@ -1364,6 +1377,9 @@ export const en = {
     noChats: 'No chats here. Turn on Chat in a conversation to find it here too: it stays where it is.',
     /** After a reply that didn't go, when something else has been written in the box since. */
     unsentInDrafts: 'What you wrote is in Drafts.',
+    /** Under a draft shown in a chat. */
+    draft: 'Draft',
+    draftTitle: 'Open it in the composer',
   },
   /** The strip with the sender at the top of a message, once its header has scrolled away. */
   whoStrip: {

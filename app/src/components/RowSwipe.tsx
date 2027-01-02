@@ -1,7 +1,8 @@
 import { createMemo, createSignal, on, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { followFinger } from '../lib/finger';
 import { phone } from '../lib/phone';
-import { swipeLeft, swipeRight, type SwipeDoes } from '../lib/swipe';
+import type { PhoneSwipeAction } from '../lib/swipe';
+import { phoneSwipeLeft, phoneSwipeRight } from '../lib/swipeActions';
 import { contextMenuOpen } from './ContextMenu';
 import { ArchiveIcon, ClockIcon, FolderIcon, ShieldAlertIcon, StarIcon, TrashIcon, UnreadIcon } from './Icons';
 
@@ -15,21 +16,22 @@ const EDGE = 16;
 /** How long it slides after it's let go (as in phone.css). */
 const SLIDE_MS = 180;
 
-const ICONS: Record<Exclude<SwipeDoes, 'none'>, (p: { size?: number }) => JSX.Element> = {
-  delete: TrashIcon,
+type Does = Exclude<PhoneSwipeAction, 'none'>;
+
+const ICONS: Record<Does, (p: { size?: number }) => JSX.Element> = {
+  trash: TrashIcon,
   archive: ArchiveIcon,
   move: FolderIcon,
-  unread: UnreadIcon,
+  read: UnreadIcon,
   star: StarIcon,
   snooze: ClockIcon,
   spam: ShieldAlertIcon,
 };
 
-type Does = Exclude<SwipeDoes, 'none'>;
-
 interface Swiped {
   id: number;
-  does: Does;
+  /** what the way it is now does: null for nothing, and the row is in its place */
+  does: Does | null;
   /** how far it is from its place: left of it below 0 */
   dx: number;
   /** far enough: let go, and it's done */
@@ -40,33 +42,56 @@ interface Swiped {
 
 /**
  * On a phone: a list's rows swiped sideways with a finger (Settings › General says what each way
- * does). The row goes along with the finger, and what will be done shows where it was. Let go far
- * enough, it's `done`; the row slides out if it `leaves` for that, else back.
+ * does). The row goes along with the finger, back through its place and out the other way too,
+ * and what will be done shows where it was. Let go far enough, it's `done`. If the row `leaves`
+ * for that, it slides out and the ones below move up over it; else it slides back.
  */
 export function useRowSwipe(o: {
   list: () => HTMLElement;
-  /** A row starts to be swiped: what it's done to can be got ready. False: that can't be done to
-   *  it here, so it isn't swiped that way. */
-  starts: (does: Does, id: number) => boolean;
+  /** Whether that can be done to it here: if not, that way does nothing. */
+  can: (does: Does, id: number) => boolean;
+  /** A row starts to be swiped: what it's done to can be got ready. */
+  starts: (id: number) => void;
   leaves: (does: Does, id: number) => boolean;
-  /** `slid`: the row has got where it goes (out: take it off the list in the same moment). */
-  done: (does: Does, id: number, row: HTMLElement, slid: Promise<void>) => void;
+  /** The rows below `row`, which is out, move up over it and stay there (`closed`) until they're
+   *  `letGo`. `now`: they're there at once. */
+  closeGap: (row: HTMLElement) => { closed: Promise<unknown>; now: () => void; letGo: () => void };
+  /** `left`, if it leaves: it's out and the gap is closed. Take it off the list and call what
+   *  this gives, in the same moment: nothing moves then. */
+  done: (does: Does, id: number, row: HTMLElement, left?: Promise<() => void>) => void;
 }) {
   const [swiped, setSwiped] = createSignal<Swiped | null>(null);
-  let sliding: ReturnType<typeof setTimeout> | undefined;
-  let there: (() => void) | undefined;
+  /** What a row let go of still does is over at once (another is swiped). */
+  let hurry: (() => void) | undefined;
+  /** It slides to `dx`. Gives false if it was hurried there. */
   const slide = (s: Swiped, dx: number) =>
-    new Promise<void>((resolve) => {
+    new Promise<boolean>((resolve) => {
       setSwiped({ ...s, dx, held: false });
-      there = () => {
-        clearTimeout(sliding);
-        there = undefined;
-        resolve();
-        // (After what waits for it: a row that's out is off the list before it'd be back.)
-        queueMicrotask(() => queueMicrotask(() => setSwiped(null)));
+      const end = (byItself: boolean) => {
+        clearTimeout(timer);
+        hurry = undefined;
+        resolve(byItself);
       };
-      sliding = setTimeout(there, SLIDE_MS);
+      const timer = setTimeout(() => end(true), SLIDE_MS);
+      hurry = () => end(false);
     });
+  /** (Unless a finger has one by then.) */
+  const over = () => {
+    if (!swiped()?.held) setSwiped(null);
+  };
+  const back = (s: Swiped) => void slide(s, 0).then(over);
+  const out = async (s: Swiped, row: HTMLElement) => {
+    const gap = (await slide(s, Math.sign(s.dx) * row.offsetWidth)) ? o.closeGap(row) : null;
+    if (gap) {
+      hurry = gap.now;
+      await gap.closed;
+      hurry = undefined;
+    }
+    return () => {
+      gap?.letGo();
+      over();
+    };
+  };
 
   onMount(() => {
     const list = o.list();
@@ -77,9 +102,15 @@ export function useRowSwipe(o: {
       if (!s?.held) return;
       // As it is now: it may have been drawn anew under the finger (mail coming in), or be gone.
       const row = list.querySelector<HTMLElement>(`.row[data-id="${s.id}"]`);
-      if (!row) return void setSwiped(null);
-      if (!done || !s.enough) return void slide(s, 0);
-      o.done(s.does, s.id, row, slide(s, o.leaves(s.does, s.id) ? Math.sign(s.dx) * row.offsetWidth : 0));
+      if (!row || !s.does) return void setSwiped(null);
+      if (done && s.enough && o.leaves(s.does, s.id)) return o.done(s.does, s.id, row, out(s, row));
+      back(s);
+      if (done && s.enough) o.done(s.does, s.id, row);
+    };
+    /** What a swipe that way does to it. */
+    const way = (dx: number): Does | null => {
+      const does = dx < 0 ? phoneSwipeLeft() : phoneSwipeRight();
+      return does !== 'none' && o.can(does, id) ? does : null;
     };
     const stop = followFinger(list, {
       start(e) {
@@ -87,8 +118,8 @@ export function useRowSwipe(o: {
         from = { x: f.clientX, y: f.clientY };
         const row = (e.target as Element).closest<HTMLElement>('.row[data-id]');
         id = Number(row?.dataset.id);
-        // The one before still slides (several swiped quickly): it's there now.
-        there?.();
+        // The one before is still on its way (several swiped quickly): it's there now.
+        hurry?.();
         return phone() && !!row && !contextMenuOpen() && f.clientX >= EDGE && f.clientX <= window.innerWidth - EDGE;
       },
       move(e) {
@@ -103,15 +134,15 @@ export function useRowSwipe(o: {
             if (dx && sideways && e.cancelable) e.preventDefault();
             return true;
           }
-          const does = dx < 0 ? swipeLeft() : swipeRight();
-          // Up or down, or it scrolls already; or nothing to do that way.
-          if (!sideways || !e.cancelable || does === 'none' || contextMenuOpen() || !o.starts(does, id)) return false;
-          s = { id, does, dx, enough: false, held: true };
+          // Up or down, or it scrolls already; or nothing to do either way.
+          if (!sideways || !e.cancelable || contextMenuOpen() || !(way(-1) || way(1))) return false;
+          o.starts(id);
+          s = { id, does: null, dx, enough: false, held: true };
         }
         e.preventDefault();
-        // The way it started, and no other: back past its place, it stays there.
-        const at = Math.sign(dx) === Math.sign(s.dx) ? dx : Math.sign(s.dx) * 0.01;
-        setSwiped({ ...s, dx: at, enough: Math.abs(at) >= Math.min(ENOUGH_PX, list.clientWidth * ENOUGH) });
+        const does = way(dx);
+        const enough = !!does && Math.abs(dx) >= Math.min(ENOUGH_PX, list.clientWidth * ENOUGH);
+        setSwiped({ ...s, does, dx: does ? dx : 0, enough });
         return true;
       },
       end: () => letGo(true),
@@ -119,13 +150,13 @@ export function useRowSwipe(o: {
     });
     onCleanup(() => {
       stop();
-      there?.();
+      hurry?.();
     });
   });
 
   const of = (id: number | undefined) => {
     const s = swiped();
-    return s && s.id === id ? s : null;
+    return s?.does && s.id === id ? { ...s, does: s.does } : null;
   };
   return {
     /** For the row's class and style. */

@@ -893,6 +893,83 @@ body.resizing iframe {
    --row-bg, and while the list has the focus --rs-text, --rs-muted, --rs-chip-bg/fg, --rs-mark
    and --rs-ring, which the row's contents inherit. Unset, each use falls back to normal. */
 
+/* A row swiped sideways (MessageList, `onWheel`): it slides over a bar that grows behind it,
+   with the icon of what the swipe does, and fills in as the swipe nears acting (full: it acts). It
+   slides back when left alone short of that. */
+.row[data-swipe] {
+  --swipe-bg: var(--accent);
+}
+.row[data-swipe-kind='trash'] {
+  --swipe-bg: var(--danger);
+}
+.row[data-swipe-kind='star'] {
+  --swipe-bg: #e0900b;
+}
+.row[data-swipe-kind='archive'] {
+  --swipe-bg: #2f9e5f;
+}
+.swipe-bar {
+  position: absolute;
+  top: 0;
+  bottom: 1px;
+  width: var(--swipe-w, 0px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 20px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--swipe-bg);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: calc(0.55 + 0.45 * var(--swipe-p, 0));
+}
+.swipe-bar .icon {
+  flex: none;
+  transition: transform 300ms cubic-bezier(0.34, 1.8, 0.64, 1);
+}
+/* Lifting the fingers now would act: the icon pops */
+.row[data-swipe-armed] .swipe-bar .icon {
+  transform: scale(1.3);
+}
+/* Icon only, as in Mail and Outlook (the words are for the tests and screen readers) */
+.swipe-bar-label {
+  display: none;
+}
+.swipe-bar[data-side='left'] {
+  right: 8px;
+}
+.swipe-bar[data-side='right'] {
+  left: 8px;
+  flex-direction: row-reverse;
+}
+.row[data-swipe] .row-inner {
+  transform: translateX(var(--swipe-x, 0px));
+  will-change: transform;
+  /* opaque, to cover the bar where the row has been */
+  background: var(--row-bg, var(--bg-list));
+}
+/* Let go short of acting, the row springs back, a little past its place and settling there */
+.row[data-release] .row-inner {
+  transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.row[data-release] .swipe-bar {
+  transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* One that goes (delete, archive) speeds up off the edge */
+.row[data-leaving] .row-inner {
+  transition: transform 160ms cubic-bezier(0.5, 0, 1, 0.6);
+}
+@media (prefers-reduced-motion: reduce) {
+  .row[data-release] .row-inner,
+  .row[data-leaving] .row-inner,
+  .row[data-release] .swipe-bar {
+    transition: none;
+  }
+}
+
 .unread-dot {
   position: absolute;
   /* inside the row's highlight, 5px before the text */
@@ -1943,6 +2020,9 @@ body.resizing iframe {
   max-width: 780px;
   margin: 0 auto;
 }
+.chat-log.opening {
+  visibility: hidden;
+}
 .chat-log::before {
   content: '';
   flex: 1 0 0;
@@ -2069,6 +2149,43 @@ body.resizing iframe {
 .chat-row.mine .chat-bubble {
   background: linear-gradient(180deg, color-mix(in srgb, var(--chat-mine) 86%, white), var(--chat-mine));
   color: var(--on-accent);
+}
+/* A draft, under the messages: on the user's side, outlined as it isn't sent. */
+.chat-draft {
+  align-self: flex-end;
+  max-width: min(74%, 560px);
+  margin-top: 12px;
+}
+.chat-draft-box {
+  padding: 7px 11px 8px;
+  border: 1px dashed var(--text-3);
+  border-radius: 12px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+/* The message it answers, two lines of it at most. */
+.chat-draft-on {
+  margin: 2px 0 6px;
+  padding-left: 9px;
+  border-left: 2px solid var(--text-3);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.chat-draft-to {
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.chat-draft-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 3px 4px 0;
+  color: var(--text-3);
+  font-size: 11.5px;
 }
 /* A group's bubbles read as one block, as several picked rows in the list do: rounded at its top
    and bottom only, the gap between them still marking each message. */
@@ -10344,6 +10461,22 @@ body.dragging-message iframe {
 .ob-msg {
   min-height: 1.4em;
   margin: 8px 0 0;
+}
+
+/* Settings › Keyboard and trackpad: its two tabs over the page (which keeps its own scroll and
+   foot). Not `.st-input`: that's Settings' text fields. */
+.st-input-page {
+  flex: 1;
+  align-self: stretch;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.st-input-tabs {
+  flex: none;
+  margin: 0 28px;
+  padding-top: 12px;
 }
 
 /* Print… (components/PrintWindow.tsx): a window with the message or conversation as it prints,
