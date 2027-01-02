@@ -1518,6 +1518,36 @@ describe('the setup questions', () => {
     }
   });
 
+  test('this computer: swiping can be turned on there, as in Settings; not offered on Windows', async () => {
+    for (const platform of ['linux', 'macos', 'windows']) {
+      const { page, errors, close } = await open({
+        threaded: false,
+        platform,
+        query: '&onboarding',
+        init: () => {
+          localStorage.setItem('onboarding.answered', JSON.stringify(['theme', 'keys', 'pictures']));
+          localStorage.setItem('ui.swipeRight', JSON.stringify('archive'));
+        },
+      });
+      try {
+        const dialog = page.locator('.setup-questions');
+        await dialog.waitFor();
+        const swipes = dialog.locator('.st-level', { hasText: 'Swipe a message in the list' });
+        assert.equal(await swipes.count(), platform === 'windows' ? 0 : 1, platform);
+        if (platform !== 'windows') {
+          assert.match(await swipes.textContent(), /To the left: Delete\. To the right: Archive\./);
+          // As it is now: on by default on a Mac only.
+          assert.equal(await swipes.locator('input').isChecked(), platform === 'macos');
+          await swipes.locator('input').click();
+          assert.equal(await page.evaluate(() => localStorage.getItem('ui.swipeOn')), String(platform !== 'macos'));
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
   test('an account added: its name, marker and notifications asked; Don’t ask for new accounts stops it', async () => {
     const { page, errors, close } = await open({
       threaded: false,
@@ -13427,7 +13457,7 @@ describe('swiping a row sideways', () => {
     return app;
   }
 
-  test('on by default on a Mac only, where the fingers lifting is known; elsewhere Settings turns it on', async () => {
+  test('on by default on a Mac only, and elsewhere once Settings turns it on', async () => {
     for (const [platform, on] of [['macos', true], ['linux', false], ['windows', false]]) {
       const { page, errors, close } = await open({ threaded: false, platform });
       try {
@@ -13890,6 +13920,34 @@ describe('swiping a row sideways', () => {
     }
   });
 
+  test('a selected row let go short slides back over its bar: none of it shows through, or stays', async () => {
+    const { page, errors, close } = await openOn({ threaded: false });
+    try {
+      const { row } = await aRow(page);
+      await row.click();
+      await page.waitForFunction(() => document.querySelector('.folder-layer .row.selected'));
+      const width = (await row.boundingBox()).width;
+      await swipe(page, row, width * 0.2, { n: 5, gap: 20 });
+      // Each frame till its marks are gone: the bar's width, and what the row is painted on.
+      const seen = await row.evaluate(async (el) => {
+        const at = [];
+        const until = performance.now() + 5000;
+        while (el.hasAttribute('data-swipe') && performance.now() < until) {
+          const bar = el.querySelector('.swipe-bar');
+          if (bar) at.push([bar.getBoundingClientRect().width, getComputedStyle(el.querySelector('.row-inner')).backgroundColor]);
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+        return at;
+      });
+      assert.ok(seen.length > 5);
+      assert.deepEqual(seen.filter(([, bg]) => !/^rgb\(/.test(bg)), [], 'opaque');
+      assert.ok(seen.at(-1)[0] < 1, `closed: ${seen.at(-1)[0]}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a swipe left alone short of the bar full slides back, and does nothing', async () => {
     const { page, errors, close } = await openOn({ threaded: false });
     try {
@@ -13922,7 +13980,7 @@ describe('swiping a row sideways', () => {
     }
   });
 
-  // On a Mac the app says when the fingers lift (the system's scroll phase: `scroll-lift`), and a
+  // On a Mac and on Linux the app says when the fingers lift (`scroll-lift`), and a
   // swipe acts then, by how far and how fast, not when the bar is full. The tests say it too.
   describe('where the fingers lifting is known', () => {
     const liftMode = async (page) => {
@@ -13943,6 +14001,29 @@ describe('swiping a row sideways', () => {
         await page.waitForTimeout(1200); // held still: nothing happens, and it isn't let back
         assert.equal(await here(page, id).count(), 1, 'taken across, not lifted');
         assert.equal(await here(page, id).evaluate((el) => el.hasAttribute('data-swipe')), true);
+        await lift(page);
+        await here(page, id).waitFor({ state: 'detached' });
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
+
+    test('in the app on Linux the row goes as far as the fingers, a quarter of what the page is told, and acts when they lift', async () => {
+      const { page, errors, close } = await openOn({ threaded: false, platform: 'linux', init: () => localStorage.setItem('mock.scrollLift', 'true') });
+      try {
+        const { row, id } = await aRow(page);
+        const width = (await row.boundingBox()).width;
+        await swipe(page, row, width, { n: 10, gap: 30 });
+        await page.waitForTimeout(900); // held still: it isn't let back
+        const x = await here(page, id).evaluate((el) => Math.abs(parseFloat(getComputedStyle(el).getPropertyValue('--swipe-x'))));
+        assert.ok(Math.abs(x - width / 4) < 3, `a quarter of ${width}: ${x}`);
+        await lift(page);
+        await page.waitForFunction((i) => !document.querySelector(`.folder-layer .row[data-id="${i}"]`).hasAttribute('data-swipe'), id);
+        assert.equal(await here(page, id).count(), 1, 'lifted short of half: back in its place');
+        await swipe(page, row, width * 2.6, { n: 13, gap: 30 });
+        await page.waitForTimeout(300);
+        assert.equal(await here(page, id).count(), 1, 'past half, not lifted');
         await lift(page);
         await here(page, id).waitFor({ state: 'detached' });
         assert.deepEqual(errors, []);

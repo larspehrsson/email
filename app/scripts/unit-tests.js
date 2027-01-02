@@ -24,7 +24,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
 import { translator } from '../src/lib/i18n.ts';
 import { highlightRegex, parseQuery, parseTree, positive } from '../src/lib/query.ts';
-import { computerSwipe, newSwipe, PHONE_SWIPE_ACTIONS, savedSwipe, SWIPE_ACTIONS, swipeActsOnLift, swipeOffset, swipePast, swipeSpeed, swipeProgress, swipeSide, swipeStep, swipeWait, wheelPixels } from '../src/lib/swipe.ts';
+import { computerSwipe, newSwipe, PHONE_SWIPE_ACTIONS, savedSwipe, SWIPE_ACTIONS, swipeActsOnLift, swipeOffset, swipePast, swipeSpeed, swipeProgress, swipeSide, swipeStep, swipeWait, wheelPixels, webkitGtkPace } from '../src/lib/swipe.ts';
 import { en } from '../src/locales/en.ts';
 import { da } from '../src/locales/da.ts';
 import { de } from '../src/locales/de.ts';
@@ -786,6 +786,10 @@ test('wheel lines and pages are taken as pixels', () => {
   assert.deepEqual(wheelPixels({ deltaX: 2, deltaY: 1, deltaMode: 1 }), [32, 16]);
   assert.deepEqual(wheelPixels({ deltaX: 1, deltaY: 0, deltaMode: 2 }, 500), [500, 0]);
   assert.deepEqual(wheelPixels({ deltaX: 3, deltaY: 4, deltaMode: 0 }), [3, 4]);
+  // WebKitGTK's are more than the fingers moved (5 pixels, each of these): four times under
+  // Wayland, by the page's size under X11 (as measured with a page 800 wide).
+  assert.deepEqual(wheelPixels({ deltaX: 20, deltaY: 4, deltaMode: 0 }, 600, webkitGtkPace(false, 800, 700)), [5, 1]);
+  assert.equal(Math.round(wheelPixels({ deltaX: 43, deltaY: 0, deltaMode: 0 }, 600, webkitGtkPace(true, 800, 700))[0]), 5);
 });
 
 // ------------------------------------------------------------- a conversation as a chat (#131)

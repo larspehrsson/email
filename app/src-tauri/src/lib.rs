@@ -3063,6 +3063,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             take_mailto_links,
             scroll_lift::scroll_lift_available,
+            scroll_lift::runs_on_x11,
             close_anyway,
             quit_app,
             minimize_window,

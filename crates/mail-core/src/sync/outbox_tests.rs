@@ -108,10 +108,10 @@ impl MailService for NoService {
 pub(super) struct Fixture {
     dir: std::path::PathBuf,
     pub(super) shared: Shared,
-    events: broadcast::Receiver<CoreEvent>,
-    inbox: i64,
+    pub(super) events: broadcast::Receiver<CoreEvent>,
+    pub(super) inbox: i64,
     archive: i64,
-    ids: Vec<i64>,
+    pub(super) ids: Vec<i64>,
 }
 
 impl Fixture {
@@ -211,6 +211,9 @@ pub(super) fn shared_for(store: Arc<Store>, account: Account, service: Arc<dyn M
         announce: Default::default(),
         body_failures: Default::default(),
         new_headers: Notify::new(),
+        looked: Default::default(),
+        graph_looked: Default::default(),
+        snooze: Notify::new(),
         progress_dirty: Default::default(),
         dirty: Default::default(),
         sent_due: Default::default(),

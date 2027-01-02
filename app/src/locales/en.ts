@@ -2141,6 +2141,8 @@ export const en = {
     computer: {
       title: 'On this computer',
       intro: 'Open Email when you log in, so new mail is noticed, and have email links open in it.',
+      /** {left} and {right}: what each way does, as in Settings (Delete, Mark read or unread…). */
+      swipeNote: 'Slide it sideways with two fingers on a trackpad. To the left: {left}. To the right: {right}. You can change these in Settings › Keyboard and trackpad.',
     },
     /** Asked about each account added. */
     account: {

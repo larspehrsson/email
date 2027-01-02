@@ -15,6 +15,8 @@ import {
   unanswered,
   type Question,
 } from '../lib/onboarding';
+import { platform } from '../lib/platform';
+import { setSwipeOn, swipeLeft, swipeOn, swipeRight } from '../lib/swipeActions';
 import { ownKeys, preset, PRESETS, presetHint, resetKeys, setPreset, type PresetId } from '../lib/shortcuts';
 import { Modal, openDialogs } from './Modal';
 import { Choice, DefaultMailApp, PictureLevels, StartAtLogin, ThemePicker } from './SettingsControls';
@@ -127,6 +129,20 @@ function OnboardingDialog(props: { questions: Question[] }) {
             <div class="ob-gap" />
             <div class="ob-label">{t('settings.general.defaultApp')}</div>
             <DefaultMailApp />
+            {/* (Not on Windows, where a swipe acts before the fingers lift: `lib/swipe.ts`.) */}
+            <Show when={platform !== 'windows'}>
+              <div class="ob-gap" />
+              <div class="ob-label">{t('settings.trackpad.swipe')}</div>
+              <Choice
+                checked={swipeOn()}
+                onChange={setSwipeOn}
+                label={t('settings.trackpad.enable')}
+                note={t('onboarding.computer.swipeNote', {
+                  left: t(`settings.trackpad.actions.${swipeLeft()}`),
+                  right: t(`settings.trackpad.actions.${swipeRight()}`),
+                })}
+              />
+            </Show>
           </Match>
         </Switch>
       </div>

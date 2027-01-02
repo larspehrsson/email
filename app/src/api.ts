@@ -552,6 +552,8 @@ export const api = {
   /** mailto: links from other programs not yet taken (each opens a new message). */
   takeMailtoLinks: (): Promise<string[]> => call('take_mailto_links', {}),
   scrollLiftAvailable: (): Promise<boolean> => call('scroll_lift_available', {}),
+  /** Linux: the app's windows are X11's, not Wayland's. */
+  runsOnX11: (): Promise<boolean> => call('runs_on_x11', {}),
   /** The order accounts are listed in, first to last. */
   setAccountOrder: (ids: number[]): Promise<void> => call('set_account_order', { ids }),
   /** An account's nickname, how the app names it; null or empty: none (its address). */

@@ -7,9 +7,9 @@ import { computerSwipe, savedSwipe, type PhoneSwipeAction, type SwipeAction } fr
 // computer, like the other choices of the window. On a phone, what a finger's swipe does
 // (Settings › General): the same choice, with more to choose from.
 
-/** On by default only on a Mac, where the system says when the fingers lift and a swipe acts
- *  then. Elsewhere a swipe acts the moment its bar is full, which is easy to do by accident;
- *  Settings turns it on. */
+/** On by default only on a Mac, where swiping a message is what people expect. Settings turns it
+ *  on elsewhere. (On Windows a swipe acts the moment its bar is full, as nothing says when the
+ *  fingers lift, which is easy to do by accident.) */
 export const [swipeOn, setSwipeOn] = localSetting<boolean>('ui.swipeOn', (raw) => (typeof raw === 'boolean' ? raw : platform === 'macos'));
 const [savedLeft, setSwipeLeft] = localSetting<PhoneSwipeAction | null>('ui.swipeLeft', savedSwipe);
 const [savedRight, setSwipeRight] = localSetting<PhoneSwipeAction | null>('ui.swipeRight', savedSwipe);

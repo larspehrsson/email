@@ -73,7 +73,8 @@ pub const CHAT_KEYWORD: &str = "$chat";
 /// Snooze is a reminder: the message stays where it is, with `$snooze-YYYYMMDDHHMM` (UTC) on
 /// it. When that time comes, the first client to notice swaps it for `$woke-YYYYMMDDHHMM` (same
 /// time), marks the message unread and brings it back to the Inbox if it left; the other
-/// clients see the swap and leave it alone. The `$woke-` keyword makes every client sort the
+/// clients see the swap and leave it alone. (One that was off or asleep then asks the server
+/// first: `sync::wake_snoozed`.) The `$woke-` keyword makes every client sort the
 /// message in the Inbox by that time (see `store::raise_woken`), and it goes when the message
 /// leaves the Inbox.
 pub const SNOOZE_PREFIX: &str = "$snooze-";

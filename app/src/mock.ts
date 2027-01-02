@@ -4760,7 +4760,10 @@ export function createMockBackend(): Backend {
       emit('folders-changed', { accountId });
     },
     async scroll_lift_available() {
-      return false; // the browser has no such thing: the tests say so with an event
+      return localStorage.getItem('mock.scrollLift') === 'true'; // the browser has no such thing: the tests say so
+    },
+    async runs_on_x11() {
+      return false;
     },
     async take_mailto_links() {
       return [];
